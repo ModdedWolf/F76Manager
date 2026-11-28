@@ -877,8 +877,10 @@ public partial class Form1
     }
 
     internal static string GetDefaultWebViewUserDataFolder() =>
-
         Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2_Cache_v2", "profile_default");
+
+    internal static string GetNoSandboxWebViewUserDataFolder() =>
+        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2_Cache_v2", "profile_no_sandbox");
 
 }
 

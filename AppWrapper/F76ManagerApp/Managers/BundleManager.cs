@@ -32,6 +32,18 @@ namespace F76ManagerApp.Managers
         public string SourceDir { get; set; } = "";
         public string BaseName { get; set; } = "";
         public List<string> OldFiles { get; set; } = new List<string>();
+        /// <summary>
+        /// When true, rewrite archives in place as a normal mod (Mods tab) instead of a creation.
+        /// </summary>
+        public bool KeepAsMod { get; set; }
+        /// <summary>
+        /// When true, rewrite archives onto an existing loose pack without promoting it to a creation or plain mod.
+        /// </summary>
+        public bool KeepAsLoose { get; set; }
+        /// <summary>
+        /// Absolute paths of packable loose assets to delete after a successful loose-pack edit.
+        /// </summary>
+        public List<string> LooseAssetsToRemove { get; set; } = new List<string>();
     }
 
     public class BundleManager
@@ -347,6 +359,22 @@ namespace F76ManagerApp.Managers
                     }
 
                     if (generatedFiles.Count == 0) throw new Exception("No files were packed.");
+
+                    if (editTarget?.KeepAsMod == true || editTarget?.KeepAsLoose == true)
+                    {
+                        var ownedNames = new HashSet<string>(
+                            editTarget.OldFiles
+                                .Select(f => Path.GetFileName((f ?? "").Replace('\\', '/')))
+                                .Where(n => !string.IsNullOrWhiteSpace(n)),
+                            StringComparer.OrdinalIgnoreCase);
+                        foreach (string name in generatedFiles)
+                        {
+                            if (ownedNames.Contains(name)) continue;
+                            string collidePath = Path.Combine(bundlesDir, name);
+                            if (File.Exists(collidePath))
+                                throw new Exception($"A file named '{name}' already exists and is not part of this mod.");
+                        }
+                    }
 
                     foreach (var (packedPath, targetPath) in packedOutputs)
                         File.Move(packedPath, targetPath, overwrite: true);

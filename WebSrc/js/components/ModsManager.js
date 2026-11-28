@@ -29,6 +29,15 @@ function clearDeleteModInFlight() {
     }
 }
 
+function isBa2StudioCreationMod(name) {
+    const norm = String(name || '').replace(/\\/g, '/');
+    if (/^Bundles\//i.test(norm)) return true;
+    const mods = window.app?.realData?.mods;
+    if (!Array.isArray(mods)) return false;
+    const hit = mods.find(m => String(m?.originalName || '').replace(/\\/g, '/') === norm);
+    return !!(hit && hit.isBundle);
+}
+
 async function deleteModWithConfirmation(name) {
     if (!name || _deleteModInFlight) return;
     _deleteModInFlight = true;
@@ -36,12 +45,17 @@ async function deleteModWithConfirmation(name) {
     try {
         const confirmEnabled = !!(window.app?.realData?.managerSettings?.confirmBeforeDeleteMod);
         if (confirmEnabled) {
+            const isCreation = isBa2StudioCreationMod(name);
             const ok = await window.appConfirm({
                 title: 'Confirmation',
-                message: window._t('delete_mod_confirm', name),
-                okText: window._t('delete'),
+                message: isCreation
+                    ? window._t('return_creation_to_ba2_studio_confirm', name)
+                    : window._t('delete_mod_confirm', name),
+                okText: isCreation
+                    ? (window._t('remove_from_list') || window._t('delete'))
+                    : window._t('delete'),
                 cancelText: window._t('cancel'),
-                danger: true
+                danger: !isCreation
             });
             if (!ok) {
                 clearDeleteModInFlight();
@@ -3039,9 +3053,16 @@ export class ModsManager {
                 const hasUpdate = !!updateBtn;
                 const presetMgr = this.modGroupsManager;
                 const rowMod = (window.app?.realData?.mods || []).find(m => m?.originalName === name);
+                const normName = String(name).replace(/\\/g, '/');
                 const canMoveToBundles = Boolean(rowMod) &&
                     !rowMod.isBundle && !rowMod.isLoose &&
-                    /^(Disabled\/)?[^/]+\.ba2$/i.test(String(name).replace(/\\/g, '/'));
+                    /^(Disabled\/)?[^/]+\.ba2$/i.test(normName);
+                const isLooseRow = Boolean(rowMod) && (
+                    !!rowMod.isLoose ||
+                    rowMod.type === 'loose' ||
+                    /^(Disabled\/)?Loose\//i.test(normName)
+                );
+                const canEditInBa2Studio = canMoveToBundles || isLooseRow;
                 const activePreset = presetMgr?.getActiveName?.() || '';
                 const inPreset = !!presetMgr?.isModInActivePreset?.(name);
                 const addTargets = (presetMgr?.listNames?.() || [])
@@ -3082,18 +3103,31 @@ export class ModsManager {
                         <i data-lucide="folder-minus"></i>
                         <span>${escapeAttr(window._t('preset_remove_from', activePreset))}</span>
                     </div>
-                    ${canMoveToBundles ? `
+                    ${canEditInBa2Studio ? `
                     <div class="bundle-menu-divider" role="separator"></div>
+                    <div class="bundle-menu-item" data-action="edit-in-ba2-studio">
+                        <i data-lucide="file-pen"></i>
+                        <span>${escapeAttr(window._t('edit_in_ba2_studio'))}</span>
+                    </div>
+                    ${canMoveToBundles ? `
                     <div class="bundle-menu-item" data-action="move-to-bundles">
                         <i data-lucide="package-plus"></i>
                         <span>${escapeAttr(window._t('move_mod_to_bundles'))}</span>
-                    </div>` : ''}
+                    </div>` : ''}` : ''}
                     <div class="bundle-menu-divider" role="separator"></div>
                     <div class="bundle-menu-item danger" data-action="delete">
                         <i data-lucide="trash-2"></i>
                         <span>${window._t('delete') || 'Delete'}</span>
                     </div>
                 `;
+
+                menu.querySelector('[data-action="edit-in-ba2-studio"]')?.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    this._closeModsContextMenu();
+                    window.app?.navigateTo?.('bundle');
+                    if (isLooseRow) window.app?.sections?.bundle?.startEditLoose?.(name);
+                    else window.app?.sections?.bundle?.startEditBundle?.(name, { keepAsMod: true });
+                });
 
                 menu.querySelector('[data-action="move-to-bundles"]')?.addEventListener('click', async (ev) => {
                     ev.stopPropagation();

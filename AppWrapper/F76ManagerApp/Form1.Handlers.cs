@@ -89,13 +89,17 @@ public partial class Form1
         else
         {
             AddImportedKeysToActivePreset(importedKeys);
-            _modManager.InsertModsAtTopOfLoadOrder(importedKeys);
+            MirrorImportedCreationsToOtherSteamBranch(importedKeys);
+            PlaceImportedModsWithSetting(importedKeys);
         }
 
         _modUpdateCache.Clear();
         if (fromBulkUpdate && _bulkUpdateInProgress)
             AdvanceBulkUpdateQueue(replacedKeys.Count > 0);
     }
+
+    private void PlaceImportedModsWithSetting(IEnumerable<string> keys)
+        => _modManager.PlaceImportedMods(keys, importModPlacement);
 
     private void PropagateModUpdateToPresets(string oldKey, IReadOnlyList<string> newKeys, bool fromBulk)
     {
@@ -1319,6 +1323,40 @@ public partial class Form1
                             string bCompression = (root.TryGetProperty("compression", out var cProp) && cProp.ValueKind == JsonValueKind.String) ? (cProp.GetString() ?? "Default") : "Default";
                             string bFormat = (root.TryGetProperty("format", out var formatProp) && formatProp.ValueKind == JsonValueKind.String) ? (formatProp.GetString() ?? "Auto") : "Auto";
 
+                            if (TryGetString(root, "editLoose", out var editLooseKey) && !string.IsNullOrWhiteSpace(editLooseKey))
+                            {
+                                var editLooseTarget = _modManager.PrepareLooseModEdit(editLooseKey, out string editLooseError);
+                                if (editLooseTarget == null)
+                                {
+                                    SendStatusMessage("error", $"Could not edit mod: {editLooseError}", "bundle_edit_failed", new object[] { editLooseError ?? "" });
+                                    break;
+                                }
+                                _bundleManager.CreateBundle(editLooseTarget.BaseName, bMods, bFolders, bPartial, bFolderPartial, bReplacements, editLooseTarget, bCompression, bFormat, generatedFiles => this.Invoke(() => {
+                                    _modManager.FinishLooseModEdit(editLooseTarget, generatedFiles);
+                                    RefreshConflictCount();
+                                    SendDataToWeb();
+                                }));
+                                break;
+                            }
+
+                            if (TryGetString(root, "editMod", out var editModKey) && !string.IsNullOrWhiteSpace(editModKey))
+                            {
+                                var editModTarget = _modManager.PrepareModArchiveEdit(editModKey, out string editModError);
+                                if (editModTarget == null)
+                                {
+                                    SendStatusMessage("error", $"Could not edit mod: {editModError}", "bundle_edit_failed", new object[] { editModError ?? "" });
+                                    break;
+                                }
+                                _bundleManager.CreateBundle(editModTarget.BaseName, bMods, bFolders, bPartial, bFolderPartial, bReplacements, editModTarget, bCompression, bFormat, generatedFiles => this.Invoke(() => {
+                                    string newKey = _modManager.FinishModArchiveEdit(editModTarget, generatedFiles);
+                                    if (!string.Equals(newKey, editModTarget.Key, StringComparison.OrdinalIgnoreCase))
+                                        ReplaceModKeyEverywhere(editModTarget.Key, newKey);
+                                    RefreshConflictCount();
+                                    SendDataToWeb();
+                                }));
+                                break;
+                            }
+
                             if (TryGetString(root, "editBundle", out var editBundleKey) && !string.IsNullOrWhiteSpace(editBundleKey))
                             {
                                 var editTarget = _modManager.PrepareBundleEdit(editBundleKey, out string editError);
@@ -1450,6 +1488,29 @@ public partial class Form1
                     case "BUNDLE_LIST_FOLDER":
                         if (TryGetString(root, "path", out var listFolderPath, required: true))
                             HandleBundleListFolder(listFolderPath);
+                        break;
+                    case "ESP_SCAN_CATALOG":
+                    case "ESP_GET_CATALOG":
+                    case "ESP_QUERY":
+                    case "ESP_ENTRY":
+                    case "ESP_MATCH_IDS":
+                    case "ESP_PREVIEW_MESH":
+                    case "ESP_BUILD":
+                    case "ESP_LIST_INSTALLED":
+                    case "ESP_UNINSTALL":
+                    case "ESP_IMPORT_BA2":
+                    case "ESP_SAVE_PROJECT":
+                    case "ESP_LOAD_PROJECT":
+                    case "ESP_LIST_PROJECTS":
+                    case "ESP_PICK_IMPORT_BA2":
+                    case "ESP_IMPORT_SHADER_BA2":
+                    case "ESP_STEALTH_GET":
+                    case "ESP_STEALTH_LIST":
+                    case "ESP_STEALTH_DELETE":
+                    case "ESP_STEALTH_PICK_SOURCE":
+                    case "ESP_STEALTH_APPLY":
+                    case "ESP_STEALTH_RESTORE":
+                        HandleEspMessages(type, root);
                         break;
                     case "RENAME_MOD": 
                         if (TryGetString(root, "currentName", out var oldN, required: true) &&
@@ -1793,7 +1854,8 @@ public partial class Form1
                                 if (importedKeys.Count > 0)
                                 {
                                     AddImportedKeysToActivePreset(importedKeys);
-                                    _modManager.InsertModsAtTopOfLoadOrder(importedKeys);
+                                    MirrorImportedCreationsToOtherSteamBranch(importedKeys);
+                                    PlaceImportedModsWithSetting(importedKeys);
                                 }
                                 SendStatusMessage(
                                     "info",
@@ -2786,6 +2848,8 @@ public partial class Form1
                 ApplyWindowChromeFromTheme(uiTheme);
             }
             if (settings.TryGetProperty("archiveKeyName", out var akn)) archiveKeyName = akn.GetString() ?? archiveKeyName;
+            if (settings.TryGetProperty("importModPlacement", out var imp))
+                importModPlacement = ModManager.NormalizeImportModPlacement(imp.GetString());
             if (settings.TryGetProperty("sevenZipPath", out var szp)) sevenZipPath = szp.GetString() ?? sevenZipPath;
             if (settings.TryGetProperty("rarExtractorPath", out var rep)) rarExtractorPath = rep.GetString() ?? rarExtractorPath;
             if (settings.TryGetProperty("keybinds", out var kb) && kb.ValueKind == JsonValueKind.Object)
@@ -3125,7 +3189,8 @@ public partial class Form1
             if (result != null && result.Count > 0)
             {
                 AddImportedKeysToActivePreset(result);
-                _modManager.InsertModsAtTopOfLoadOrder(result);
+                MirrorImportedCreationsToOtherSteamBranch(result);
+                PlaceImportedModsWithSetting(result);
             }
         }); 
         RefreshConflictCount(false, sendDataUpdate: false); 
@@ -3402,7 +3467,8 @@ public partial class Form1
                         if (!isUpdateReplace)
                         {
                             AddImportedKeysToActivePreset(result);
-                            _modManager.InsertModsAtTopOfLoadOrder(result);
+                            MirrorImportedCreationsToOtherSteamBranch(result);
+                            PlaceImportedModsWithSetting(result);
                         }
 
                         string profileContext = activeProfile == "Default Profile" ? "" : $" and added {addedToProfile} to '{activeProfile}'";
@@ -3512,6 +3578,16 @@ public partial class Form1
 
     private void HandleDeleteMod(string name) { 
         try {
+            // Add to Mod List keeps IsBundle + Bundles/ file. Trash on Mods should
+            // return it to Creations. Move to Mods clears IsBundle, so that path
+            // still permanently deletes.
+            if (TryReturnCreationToBa2Studio(name))
+            {
+                SendDataToWeb();
+                RefreshConflictCount(false, sendDataUpdate: true);
+                return;
+            }
+
             bool profilesDirty = false;
             foreach (var p in profiles)
             {
@@ -3539,6 +3615,73 @@ public partial class Form1
         } catch (Exception ex) {
             LogError($"[DELETE_FAIL] {ex}");
             SendStatusMessage("error", $"Delete failed: {ex.Message}", "delete_mod_failed", new object[] { ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// If this Mods-tab delete target is still a BA2 Studio creation, disable it,
+    /// clear staged Data copies, and leave the Bundles archive for Creations.
+    /// </summary>
+    private bool TryReturnCreationToBa2Studio(string name)
+    {
+        string norm = (name ?? "").Replace("\\", "/").Trim();
+        if (string.IsNullOrWhiteSpace(norm)) return false;
+
+        var meta = _modManager.GetMetadataForMod(norm);
+        bool isCreation = (meta?.IsBundle == true) ||
+                          norm.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase);
+        if (!isCreation) return false;
+
+        string display = !string.IsNullOrWhiteSpace(meta?.Name)
+            ? meta!.Name.Trim()
+            : Path.GetFileNameWithoutExtension(norm);
+
+        if (!_modManager.ToggleModEnabled(norm, false, out string? toggleError))
+        {
+            if (!string.IsNullOrWhiteSpace(toggleError))
+                throw new InvalidOperationException(toggleError);
+            throw new InvalidOperationException("Could not disable the creation.");
+        }
+
+        SyncProfileModsAfterToggle(norm, false);
+        RemoveCreationFromPresetEnabledLists(norm);
+        _modManager.RemoveStagedCreationDeployCopies(norm);
+
+        LogActivity($"[HANDLER] Returned creation to BA2 Studio: '{norm}'");
+        SendStatusMessage("success",
+            $"{display} is back in BA2 Studio (Storage Only).",
+            "creation_returned_to_ba2_studio",
+            new object[] { display });
+        return true;
+    }
+
+    private void RemoveCreationFromPresetEnabledLists(string name)
+    {
+        try
+        {
+            EnsureModPresetsInitialized();
+            var presets = LoadModPresetsDictionary();
+            string key = NormalizePresetModKey(name);
+            if (string.IsNullOrWhiteSpace(key)) return;
+
+            bool changed = false;
+            foreach (var preset in presets.Values)
+            {
+                if (preset == null) continue;
+                preset.Enabled ??= new List<string>();
+                int before = preset.Enabled.Count;
+                preset.Enabled.RemoveAll(m =>
+                    string.Equals(NormalizePresetModKey(m), key, StringComparison.OrdinalIgnoreCase));
+                if (preset.Enabled.Count != before)
+                    changed = true;
+            }
+
+            if (changed)
+                PersistModPresets(presets);
+        }
+        catch (Exception ex)
+        {
+            LogError($"[PRESETS] Failed to clear creation from Enabled lists: {ex.Message}");
         }
     }
     private void HandleUpdateModOrder(JsonElement order) {
@@ -4542,6 +4685,11 @@ public partial class Form1
             var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
             var meta = JsonSerializer.Deserialize<F76ManagerApp.Managers.ModManager.ModMetadata>(metadata.GetRawText(), options);
             if (meta != null) {
+                // Partial updates (e.g. Add to List) omit loadOrder. Deserialization fills 0,
+                // which would pin the mod to the top and skip New Mod List Position.
+                if (!JsonElementHasPropertyIgnoreCase(metadata, "loadOrder"))
+                    meta.LoadOrder = ModManager.UnassignedLoadOrder;
+
                 bool hasNexusLinkPayload = rootTryGetNexusLink(
                     metadata,
                     out var parsedModId,
@@ -4571,13 +4719,22 @@ public partial class Form1
                 if (metadata.TryGetProperty("isEnabled", out _))
                 {
                     _modManager.UpdateModMetadata(originalName, meta);
-                    if (meta.IsEnabled)
+                    var bundleKeys = _modManager.GetBundlePresetKeys(originalName);
+                    if (meta.IsEnabled && bundleKeys.Count > 0)
                     {
-                        var bundleKeys = _modManager.GetBundlePresetKeys(originalName);
-                        if (bundleKeys.Count > 0)
+                        AddImportedKeysToActivePreset(bundleKeys, markEnabled: true);
+                        MirrorImportedCreationsToOtherSteamBranch(bundleKeys);
+                        PlaceImportedModsWithSetting(bundleKeys);
+                    }
+                    // Creations only live in the shared Bundles folder until deploy copies
+                    // them into the current platform Data and writes the archive list.
+                    // RedeployDirect no-ops in Virtual Mod Mode (applied at manager launch).
+                    if (bundleKeys.Count > 0)
+                    {
+                        try { _modManager.RedeployDirect(); }
+                        catch (Exception redeployEx)
                         {
-                            AddImportedKeysToActivePreset(bundleKeys, markEnabled: true);
-                            _modManager.InsertModsAtTopOfLoadOrder(bundleKeys);
+                            LogError($"[DEPLOY] Bundle toggle redeploy failed: {redeployEx.Message}");
                         }
                     }
                     string friendlyStatus = meta.IsEnabled ? "Enabled" : "Disabled";
@@ -4599,6 +4756,18 @@ public partial class Form1
             LogError($"Update Metadata Error: {ex.Message}");
             SendStatusMessage("error", "Failed to update mod metadata.", "update_metadata_failed");
         }
+    }
+
+    private static bool JsonElementHasPropertyIgnoreCase(JsonElement element, string name)
+    {
+        if (element.ValueKind != JsonValueKind.Object || string.IsNullOrEmpty(name))
+            return false;
+        foreach (var prop in element.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     private static bool rootTryGetNexusLink(
@@ -5424,7 +5593,7 @@ public partial class Form1
 
     private static readonly HashSet<string> PreviewBinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".ba2", ".wav", ".xwm", ".fuz", ".mp3", ".ogg", ".flac", ".swf", ".hkx", ".pex", ".dll", ".exe",
+        ".ba2", ".wav", ".xwm", ".fuz", ".mp3", ".ogg", ".flac", ".swf", ".gfx", ".hkx", ".pex", ".dll", ".exe",
         ".tri", ".lip", ".dds", ".png", ".jpg", ".jpeg"
     };
 
@@ -5577,6 +5746,19 @@ public partial class Form1
             return;
         }
 
+        if (ext.Equals(".swf", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".gfx", StringComparison.OrdinalIgnoreCase))
+        {
+            SwfPreview.Result swf = SwfPreview.Read(bytes, LogActivity);
+            if (swf.Ok)
+            {
+                SendSwfPreview(requestId, source, entryPath, size, swf);
+                return;
+            }
+            SendHexPreview(requestId, source, entryPath, bytes, size, string.IsNullOrEmpty(swf.Error) ? "swf_parse" : swf.Error);
+            return;
+        }
+
         if (ext.Equals(".hkx", StringComparison.OrdinalIgnoreCase))
         {
             HkxAnimationReader.Result anim = HkxAnimationReader.Read(bytes, entryPath, source, LogActivity, withMatrices: wantModel);
@@ -5643,6 +5825,50 @@ public partial class Form1
         int count = (int)Math.Min(bytes.LongLength, 4096);
         string hex = count == 0 ? "" : Convert.ToBase64String(bytes, 0, count);
         SendBundleFilePreviewMessage(requestId, source, entryPath, "hex", size, null, 0, 0, 0, hex: hex, error: error);
+    }
+
+    private void SendSwfPreview(int requestId, string source, string entryPath, long size, SwfPreview.Result swf)
+    {
+        var images = new List<object>();
+        foreach (SwfPreview.ImageInfo img in swf.Images)
+        {
+            images.Add(new
+            {
+                id = img.Id,
+                name = img.Name,
+                width = img.Width,
+                height = img.Height,
+                format = img.Format,
+                dataUrl = img.DataUrl
+            });
+        }
+
+        var scripts = new List<object>();
+        foreach (SwfPreview.ScriptInfo script in swf.Scripts)
+        {
+            scripts.Add(new
+            {
+                name = script.Name,
+                text = script.Text
+            });
+        }
+
+        SendBundleFilePreviewMessage(requestId, source, entryPath, "swf", size, null, swf.StageWidth, swf.StageHeight, 0,
+            swf: new
+            {
+                version = swf.Version,
+                frameCount = swf.FrameCount,
+                fps = swf.Fps,
+                stageWidth = swf.StageWidth,
+                stageHeight = swf.StageHeight,
+                stageDataUrl = swf.StageDataUrl,
+                stageFrames = swf.StageFrames ?? new List<string>(),
+                images,
+                scripts,
+                texts = swf.Texts,
+                symbols = swf.Symbols,
+                truncated = swf.Truncated
+            });
     }
 
     private void SendMaterialPreview(int requestId, string source, string entryPath, byte[] bytes, long size)
@@ -5953,7 +6179,7 @@ public partial class Form1
     private void SendBundleFilePreviewMessage(int requestId, string source, string? entryPath, string kind, long size,
         string? format, int width, int height, int mips, string? dataUrl = null, string? text = null, bool truncated = false,
         string? error = null, string? hex = null, object material = null, object mesh = null,
-        string? audioUrl = null, string? mime = null, object audio = null)
+        string? audioUrl = null, string? mime = null, object audio = null, object swf = null)
     {
         var post = _previewPostTarget ?? SendMessageToWeb;
         post(JsonSerializer.Serialize(new
@@ -5977,7 +6203,8 @@ public partial class Form1
             mesh,
             audioUrl,
             mime,
-            audio
+            audio,
+            swf
         }));
     }
 

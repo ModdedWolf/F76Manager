@@ -21,6 +21,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="BCnEncoder.Net" Version="2.1.0" />
+    <PackageReference Include="LZMA-SDK" Version="22.1.1" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
     <PackageReference Include="NvAPIWrapper.Net" Version="0.8.1.101" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
@@ -28,6 +29,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\WmaDecoder\WmaDecoder.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="F76ManagerApp.Tests" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Icon.ico">
@@ -38,6 +42,7 @@
       <Link>www\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <EmbeddedResource Include="Managers\Esp\Templates\weaponsrack_glass_white.bgem" />
     <EmbeddedResource Include="..\..\WebSrc\**" Condition="'$(Configuration)' == 'Release'">
       <Link>www\%(RecursiveDir)%(Filename)%(Extension)</Link>
     </EmbeddedResource>

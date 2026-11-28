@@ -499,6 +499,69 @@ public partial class ModManager
         }
     }
 
+    public BundleEditTarget? PrepareModArchiveEdit(string modKey, out string error)
+    {
+        error = "";
+        try
+        {
+            string key = NormalizeMetadataKey(modKey ?? "");
+            if (!IsPlainBa2ModKey(key))
+            {
+                error = "Only BA2 mods can be edited in BA2 Studio.";
+                return null;
+            }
+
+            var metadata = LoadMetadata();
+            string metaKey = ResolveMetadataKey(metadata, key);
+            ModMetadata? meta = !string.IsNullOrEmpty(metaKey) && metadata.TryGetValue(metaKey, out var m) ? m : null;
+            if (meta?.IsBundle == true || key.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Use Edit Mod on the Creations tab for creations.";
+                return null;
+            }
+            if (meta?.IsLoose == true)
+            {
+                error = "Loose mods cannot be edited as BA2 archives.";
+                return null;
+            }
+
+            string resolvedKey = string.IsNullOrEmpty(metaKey) ? key : metaKey;
+            string primaryPath = ResolveArchiveOnDisk(resolvedKey);
+            string sourceDir = Path.GetDirectoryName(primaryPath) ?? "";
+            if (string.IsNullOrWhiteSpace(sourceDir) || !Directory.Exists(sourceDir))
+            {
+                error = "Mod archive folder was not found.";
+                return null;
+            }
+
+            string baseName = Path.GetFileNameWithoutExtension(primaryPath);
+            const string textureSuffix = " - Textures";
+            if (baseName.EndsWith(textureSuffix, StringComparison.OrdinalIgnoreCase))
+                baseName = baseName.Substring(0, baseName.Length - textureSuffix.Length);
+
+            var oldFiles = (meta?.Files ?? new List<string>())
+                .Select(f => NormalizeMetadataKey(f ?? ""))
+                .Where(f => !string.IsNullOrWhiteSpace(f) && f.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (oldFiles.Count == 0) oldFiles.Add(resolvedKey);
+
+            return new BundleEditTarget
+            {
+                Key = resolvedKey,
+                OutputDir = sourceDir,
+                SourceDir = sourceDir,
+                BaseName = baseName,
+                OldFiles = oldFiles.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                KeepAsMod = true
+            };
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return null;
+        }
+    }
+
     public string FinishBundleEdit(BundleEditTarget target, List<string> generatedFiles)
     {
         var metadata = LoadMetadata();
@@ -575,5 +638,218 @@ public partial class ModManager
         SaveMetadata(metadata);
         SyncArchiveListToCustomIni();
         return newKey;
+    }
+
+    public string FinishModArchiveEdit(BundleEditTarget target, List<string> generatedFiles)
+    {
+        var metadata = LoadMetadata();
+        string oldKey = ResolveMetadataKey(metadata, target.Key);
+        ModMetadata meta = !string.IsNullOrEmpty(oldKey) && metadata.TryGetValue(oldKey, out var existing) && existing != null
+            ? existing
+            : new ModMetadata
+            {
+                Name = target.BaseName,
+                Author = "F76 Manager",
+                IsEnabled = !target.Key.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase)
+            };
+
+        var generatedNames = new HashSet<string>(generatedFiles, StringComparer.OrdinalIgnoreCase);
+        foreach (string old in target.OldFiles)
+        {
+            string fileName = Path.GetFileName(old.Replace('\\', '/'));
+            if (string.IsNullOrWhiteSpace(fileName) || generatedNames.Contains(fileName)) continue;
+            string stale = Path.Combine(target.OutputDir, fileName);
+            try
+            {
+                if (File.Exists(stale))
+                {
+                    File.Delete(stale);
+                    _logger($"[BUNDLE] Removed archive no longer produced by mod edit: {fileName}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger($"[BUNDLE] Could not remove old mod archive '{fileName}': {ex.Message}");
+            }
+        }
+
+        string prefix = target.Key.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase) ? "Disabled/" : "";
+        string keepFile = generatedFiles.FirstOrDefault(f =>
+            string.Equals(f, Path.GetFileName(target.Key.Replace('\\', '/')), StringComparison.OrdinalIgnoreCase))
+            ?? generatedFiles[0];
+        string newKey = prefix + keepFile;
+
+        if (!string.IsNullOrEmpty(oldKey) && !string.Equals(oldKey, newKey, StringComparison.OrdinalIgnoreCase))
+            metadata.Remove(oldKey);
+
+        meta.IsBundle = false;
+        meta.IsLoose = false;
+        meta.Files = generatedFiles.Select(f => prefix + f).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        metadata[newKey] = meta;
+        SaveMetadata(metadata);
+        SyncArchiveListToCustomIni();
+        _logger($"[BUNDLE] Saved mod archive edit in place: {newKey}");
+        return newKey;
+    }
+
+    public BundleEditTarget? PrepareLooseModEdit(string looseKey, out string error)
+    {
+        error = "";
+        try
+        {
+            string key = NormalizeMetadataKey(looseKey ?? "");
+            var metadata = LoadMetadata();
+            string metaKey = ResolveMetadataKey(metadata, key);
+            if (string.IsNullOrEmpty(metaKey) || !metadata.TryGetValue(metaKey, out var meta) || meta == null)
+            {
+                error = $"Loose mod not found: {looseKey}";
+                return null;
+            }
+            if (!meta.IsLoose && !metaKey.StartsWith("Loose/", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "Not a loose mod.";
+                return null;
+            }
+
+            var items = CollectLoosePackFilesForBundle(metaKey, out string displayName, out var archives, out string collectError);
+            if (items == null)
+            {
+                error = string.IsNullOrWhiteSpace(collectError) ? "Could not read the loose pack." : collectError;
+                return null;
+            }
+
+            string baseName = SanitizeLoosePackName(!string.IsNullOrWhiteSpace(displayName) ? displayName : meta.Name);
+            if (string.IsNullOrWhiteSpace(baseName))
+                baseName = SanitizeLoosePackName(metaKey);
+
+            var oldFiles = new List<string>();
+            string outputDir;
+            if (archives.Count > 0)
+            {
+                string primary = archives[0];
+                outputDir = Path.GetDirectoryName(primary) ?? "";
+                foreach (string archive in archives)
+                {
+                    string name = Path.GetFileName(archive);
+                    if (!string.IsNullOrWhiteSpace(name)) oldFiles.Add(name);
+                }
+            }
+            else
+            {
+                string safeKey = GetLoosePackSafeKey(metaKey);
+                outputDir = meta.IsEnabled
+                    ? GetActiveDataPath()
+                    : Path.Combine(AppPaths.DisabledModsPath, "Loose", safeKey);
+                foreach (var raw in meta.Files ?? new List<string>())
+                {
+                    string rel = NormalizeMetadataKey(raw ?? "");
+                    if (rel.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase))
+                        oldFiles.Add(Path.GetFileName(rel));
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(outputDir))
+            {
+                error = "Loose pack output folder was not found.";
+                return null;
+            }
+            Directory.CreateDirectory(outputDir);
+
+            return new BundleEditTarget
+            {
+                Key = metaKey,
+                OutputDir = outputDir,
+                SourceDir = outputDir,
+                BaseName = baseName,
+                OldFiles = oldFiles.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                KeepAsLoose = true,
+                LooseAssetsToRemove = items.Select(i => i.AbsolutePath).Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            };
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return null;
+        }
+    }
+
+    public string FinishLooseModEdit(BundleEditTarget target, List<string> generatedFiles)
+    {
+        var metadata = LoadMetadata();
+        string keepKey = ResolveMetadataKey(metadata, target.Key);
+        if (string.IsNullOrEmpty(keepKey)) keepKey = NormalizeMetadataKey(target.Key);
+
+        ModMetadata meta = !string.IsNullOrEmpty(keepKey) && metadata.TryGetValue(keepKey, out var existing) && existing != null
+            ? existing
+            : new ModMetadata
+            {
+                Name = target.BaseName,
+                Author = "F76 Manager",
+                IsEnabled = true,
+                IsLoose = true
+            };
+
+        var generatedNames = new HashSet<string>(generatedFiles, StringComparer.OrdinalIgnoreCase);
+        foreach (string old in target.OldFiles)
+        {
+            string fileName = Path.GetFileName((old ?? "").Replace('\\', '/'));
+            if (string.IsNullOrWhiteSpace(fileName) || generatedNames.Contains(fileName)) continue;
+            string stale = Path.Combine(target.OutputDir, fileName);
+            try
+            {
+                if (File.Exists(stale))
+                {
+                    File.Delete(stale);
+                    _logger($"[BUNDLE] Removed archive no longer produced by loose edit: {fileName}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger($"[BUNDLE] Could not remove old loose archive '{fileName}': {ex.Message}");
+            }
+        }
+
+        foreach (string asset in target.LooseAssetsToRemove ?? new List<string>())
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(asset) && File.Exists(asset))
+                {
+                    File.Delete(asset);
+                    _logger($"[BUNDLE] Removed packed loose asset after edit: {asset}");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger($"[BUNDLE] Could not remove packed loose asset '{asset}': {ex.Message}");
+            }
+        }
+
+        var keepRels = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in meta.Files ?? new List<string>())
+        {
+            string rel = NormalizeMetadataKey(raw ?? "");
+            if (string.IsNullOrWhiteSpace(rel)) continue;
+            if (rel.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!ShouldKeepLooseOutsideBa2(rel)) continue;
+            if (seen.Add(rel)) keepRels.Add(rel);
+        }
+
+        foreach (string ba2 in generatedFiles)
+        {
+            string name = Path.GetFileName(ba2);
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            if (seen.Add(name)) keepRels.Add(name);
+        }
+
+        meta.IsBundle = false;
+        meta.IsLoose = true;
+        meta.Files = keepRels;
+        metadata[keepKey] = meta;
+        SaveMetadata(metadata);
+        SyncArchiveListToCustomIni();
+        _logger($"[BUNDLE] Saved loose mod edit in place: {keepKey}");
+        return keepKey;
     }
 }

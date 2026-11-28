@@ -1,4 +1,4 @@
-import { escapeHtml, escapeAttr } from '../utils/htmlSafe.js';
+import { escapeHtml, escapeAttr, escapeJsSingleQuoted } from '../utils/htmlSafe.js';
 import { renderBa2TextView } from './Ba2TextEditor.js';
 
 function previewNoneMessage(error) {
@@ -8,6 +8,7 @@ function previewNoneMessage(error) {
     if (error === 'hkx_project') return window._t('preview_hkx_project');
     if (error === 'hkx_not_clip') return window._t('preview_hkx_not_clip');
     if (error === 'hkx_no_skeleton') return window._t('preview_hkx_no_skeleton');
+    if (error === 'not_swf' || error === 'swf_parse' || error === 'swf_decompress') return window._t('preview_swf_failed');
     return window._t('preview_unavailable');
 }
 
@@ -595,8 +596,11 @@ function formatSampleRate(hz) {
 function renderPreviewPaneHtml(manager) {
     const canExtract = Boolean(manager.inspectedBa2Path && manager.previewPath);
     const isAudioResult = manager.previewResult?.kind === 'audio';
+    const isSwfResult = manager.previewResult?.kind === 'swf';
+    const extractLabel = isSwfResult ? window._t('preview_extract_swf') : window._t('preview_extract_file');
+    const extractTitle = isSwfResult ? window._t('preview_extract_swf_hint') : window._t('preview_extract_file');
     const extractBtn = canExtract && !isAudioResult
-        ? `<button type="button" class="bundle-text-btn ba2-preview-extract" id="btn-preview-extract">${escapeHtml(window._t('preview_extract_file'))}</button>`
+        ? `<button type="button" class="bundle-text-btn ba2-preview-extract" id="btn-preview-extract" title="${escapeAttr(extractTitle)}">${escapeHtml(extractLabel)}</button>`
         : '';
 
     let body;
@@ -630,6 +634,8 @@ function renderPreviewPaneHtml(manager) {
         body = renderMaterialPreview(manager, manager.previewResult);
     } else if (manager.previewResult?.kind === 'hex') {
         body = renderHexPreview(manager, manager.previewResult);
+    } else if (manager.previewResult?.kind === 'swf') {
+        body = renderSwfPreview(manager, manager.previewResult);
     } else if (manager.previewResult?.kind === 'mesh') {
         body = renderMeshPreview(manager, manager.previewResult);
     } else if (manager.previewResult?.kind === 'text') {
@@ -662,7 +668,7 @@ function renderPreviewPaneHtml(manager) {
     const hidden = !manager.previewPath || (isAudioPreview && !manager._audioInfoOpen)
         ? ' ba2-preview-pane--hidden'
         : '';
-    const popoutKind = !manager.previewLoading && ['mesh', 'image'].includes(manager.previewResult?.kind);
+    const popoutKind = !manager.previewLoading && ['mesh', 'image', 'swf'].includes(manager.previewResult?.kind);
     const popoutBtn = popoutKind
         ? `<button type="button" class="bundle-text-btn ba2-preview-popout" data-preview-popout>${escapeHtml(window._t('bundle_preview_popout'))}</button>`
         : '';
@@ -867,11 +873,130 @@ function renderHexPreview(manager, result) {
                 ? window._t('preview_audio_codec_unsupported')
                 : result.error === 'hkx_unsupported'
                     ? window._t('preview_hkx_unsupported')
-                    : window._t('preview_hex_note', formatBa2Size(shown), formatBa2Size(result.size));
+                    : (result.error === 'not_swf' || result.error === 'swf_parse' || result.error === 'swf_decompress')
+                        ? window._t('preview_swf_failed')
+                        : window._t('preview_hex_note', formatBa2Size(shown), formatBa2Size(result.size));
     return `
         ${previewHeader(manager, formatBa2Size(result.size))}
         <div class="ba2-preview-note">${escapeHtml(note)}</div>
         <pre class="ba2-preview-text ba2-preview-hex">${escapeHtml(formatHexDump(result.hex))}</pre>
+    `;
+}
+
+function renderSwfPreview(manager, result) {
+    const swf = result.swf || {};
+    const tab = manager.previewSwfTab || 'pictures';
+    const images = Array.isArray(swf.images) ? swf.images : [];
+    const scripts = Array.isArray(swf.scripts) ? swf.scripts : [];
+    const texts = Array.isArray(swf.texts) ? swf.texts : [];
+    const symbols = Array.isArray(swf.symbols) ? swf.symbols : [];
+    const meta = [];
+    if (swf.version) meta.push(`SWF ${swf.version}`);
+    if (swf.stageWidth && swf.stageHeight) meta.push(`${swf.stageWidth}×${swf.stageHeight}`);
+    if (swf.frameCount) meta.push(window._t('preview_swf_frames', swf.frameCount));
+    if (result.size) meta.push(formatBa2Size(result.size));
+
+    const tabBtn = (id, label) =>
+        `<button type="button" class="bundle-text-btn ba2-swf-tab${tab === id ? ' ba2-swf-tab--on' : ''}" data-swf-tab="${id}">${escapeHtml(label)}</button>`;
+
+    const tabs = `
+        <div class="ba2-swf-tabs">
+            ${tabBtn('pictures', window._t('preview_swf_pictures'))}
+            ${tabBtn('code', window._t('preview_swf_code'))}
+            ${tabBtn('text', window._t('preview_swf_text'))}
+        </div>
+    `;
+
+    let content = '';
+    if (tab === 'code') {
+        const scriptIndex = Math.min(Math.max(0, Number(manager.previewSwfScriptIndex) || 0), Math.max(0, scripts.length - 1));
+        const options = scripts.map((script, index) =>
+            `<option value="${index}"${index === scriptIndex ? ' selected' : ''}>${escapeHtml(script.name || window._t('preview_swf_script', index + 1))}</option>`
+        ).join('');
+        const text = scripts[scriptIndex]?.text || window._t('preview_swf_no_code');
+        const truncated = swf.truncated
+            ? `<div class="ba2-preview-note">${escapeHtml(window._t('preview_swf_truncated'))}</div>`
+            : '';
+        content = `
+            ${scripts.length > 1 ? `<select class="ba2-swf-script-select" id="ba2-swf-script-select">${options}</select>` : ''}
+            ${truncated}
+            <pre class="ba2-preview-text ba2-swf-code">${escapeHtml(text)}</pre>
+        `;
+    } else if (tab === 'text') {
+        const textRows = texts.map(t => `<li>${escapeHtml(t)}</li>`).join('');
+        const symbolRows = symbols.map(s => `<li>${escapeHtml(s)}</li>`).join('');
+        content = `
+            <div class="ba2-swf-text-block">
+                <div class="ba2-swf-text-title">${escapeHtml(window._t('preview_swf_strings'))}</div>
+                ${textRows ? `<ul class="ba2-swf-text-list">${textRows}</ul>` : `<div class="ba2-preview-empty">${escapeHtml(window._t('preview_swf_no_text'))}</div>`}
+            </div>
+            <div class="ba2-swf-text-block">
+                <div class="ba2-swf-text-title">${escapeHtml(window._t('preview_swf_symbols'))}</div>
+                ${symbolRows ? `<ul class="ba2-swf-text-list">${symbolRows}</ul>` : `<div class="ba2-preview-empty">${escapeHtml(window._t('preview_swf_no_symbols'))}</div>`}
+            </div>
+        `;
+    } else {
+        const zoom = manager.previewSwfImageZoom;
+        const stageFrames = Array.isArray(swf.stageFrames) && swf.stageFrames.length
+            ? swf.stageFrames
+            : (swf.stageDataUrl ? [swf.stageDataUrl] : []);
+        if (zoom === 'stage' && stageFrames[0]) {
+            const fps = Math.max(1, Number(swf.fps) || 12);
+            const hasPlayable = stageFrames.length > 1;
+            const transport = hasPlayable
+                ? renderMeshAnimTransport({ duration: stageFrames.length / fps })
+                : '';
+            content = `
+                <button type="button" class="bundle-text-btn" id="btn-preview-swf-back">${escapeHtml(window._t('preview_material_back'))}</button>
+                <div class="ba2-preview-stage ba2-swf-checker"><img id="ba2-swf-stage-img" alt="" src="${escapeAttr(stageFrames[0])}"></div>
+                ${transport}
+                <div class="ba2-preview-note">${escapeHtml(window._t('preview_swf_stage'))}</div>
+            `;
+        } else if (zoom != null && images[zoom]?.dataUrl) {
+            const img = images[zoom];
+            const label = [img.name, img.width && img.height ? `${img.width}×${img.height}` : '', img.format].filter(Boolean).join(' · ');
+            content = `
+                <button type="button" class="bundle-text-btn" id="btn-preview-swf-back">${escapeHtml(window._t('preview_material_back'))}</button>
+                <div class="ba2-preview-stage ba2-swf-checker"><img alt="" src="${escapeAttr(img.dataUrl)}"></div>
+                <div class="ba2-preview-note">${escapeHtml(label)}</div>
+            `;
+        } else {
+            const stageRow = swf.stageDataUrl
+                ? `<div class="ba2-material-row">
+                    <button type="button" class="ba2-material-thumb ba2-swf-checker" data-swf-image="stage"><img alt="" src="${escapeAttr(swf.stageDataUrl)}"></button>
+                    <div class="ba2-material-copy">
+                        <div class="ba2-material-role">${escapeHtml(window._t('preview_swf_stage'))}</div>
+                        <div class="ba2-material-path">${escapeHtml(`${swf.stageWidth || 0}×${swf.stageHeight || 0}`)}</div>
+                    </div>
+                </div>`
+                : '';
+            const rows = images.map((img, index) => {
+                const thumb = img.dataUrl
+                    ? `<button type="button" class="ba2-material-thumb ba2-swf-checker" data-swf-image="${index}"><img alt="" src="${escapeAttr(img.dataUrl)}"></button>`
+                    : `<div class="ba2-material-thumb ba2-material-thumb--missing">${escapeHtml(window._t('preview_unavailable'))}</div>`;
+                const size = img.width && img.height ? `${img.width}×${img.height}` : '';
+                return `
+                    <div class="ba2-material-row">
+                        ${thumb}
+                        <div class="ba2-material-copy">
+                            <div class="ba2-material-role">${escapeHtml(img.name || window._t('preview_swf_bitmap', img.id ?? index))}</div>
+                            <div class="ba2-material-path">${escapeHtml([size, img.format].filter(Boolean).join(' · '))}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            content = `
+                <div class="ba2-material-list">
+                    ${stageRow}${rows || (!swf.stageDataUrl ? `<div class="ba2-preview-empty">${escapeHtml(window._t('preview_swf_no_pictures'))}</div>` : '')}
+                </div>
+            `;
+        }
+    }
+
+    return `
+        ${previewHeader(manager, meta.join(' · '))}
+        ${tabs}
+        ${content}
     `;
 }
 
@@ -1052,6 +1177,7 @@ export const BundleRenderer = {
     renderInspectorToolbar,
     renderInspectorPathFooter,
     renderMeshPreview,
+    renderSwfPreview,
     formatBa2Size,
     previewNoneMessage,
     renderExplorerTreeHtml,
@@ -1098,75 +1224,123 @@ export const BundleRenderer = {
                 </div>`;
         }
 
-        const getStatusText = (status) => status === 'enabled' ? window._t('in_mod_list') : window._t('storage_only');
+        const searchPlaceholder = window._t('search_creations_placeholder') || window._t('search_mods_placeholder') || 'Search creations…';
+        const lastSearch = String(manager.lastSearchTerm || '');
 
         return `
-            <div class="bundle-page animate-fade" style="padding: 24px; display: flex; flex-direction: column; gap: 24px; height: 100%;" onclick="document.querySelectorAll('.bundle-menu-dropdown').forEach(e => e.remove())">
-                <style>
-                    .staged-item, .picker-item {
-                        transition: transform 0.2s, background 0.2s;
-                    }
-                    .staged-item:hover, .picker-item:hover {
-                        background: rgba(255,255,255,0.06) !important;
-                        transform: translateX(4px);
-                    }
-                    .picker-item.selected {
-                        border: 1px solid var(--primary-green) !important;
-                        background: rgba(var(--primary-rgb), 0.12) !important;
-                    }
-                    #staged-drop-zone.drag-active {
-                        background: rgba(var(--primary-rgb), 0.12) !important;
-                        border: 2px dashed var(--primary-green);
-                    }
-                    .workspace-view .widget {
-                        border: 1px solid rgba(255,255,255,0.05);
-                        box-shadow: 0 8px 32px rgba(0,0,0,0.3);
-                        backdrop-filter: blur(10px);
-                    }
-                </style>
-                <div class="mods-toolbar" style="background: var(--bg-surface); border: 1px solid var(--border-color); padding: 16px 24px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center;">
-                    <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;">
-                        <div class="header-with-icon" style="display: flex; align-items: center; gap: 12px;">
-                            <i data-lucide="archive" style="width: 24px; height: 24px; color: var(--primary-green);"></i>
-                            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 700;">${window._t('bundle_creations')}</h2>
-                            <span class="badge" style="background: rgba(255,255,255,0.1);">${bundles.length}</span>
+            <div class="bundle-page mods-page animate-fade" onclick="document.querySelectorAll('.bundle-menu-dropdown').forEach(e => e.remove())">
+                <div class="mods-toolbar">
+                    <div class="toolbar-left">
+                        <div class="search-box">
+                            <i data-lucide="search"></i>
+                            <input type="text" id="bundles-search" placeholder="${escapeAttr(searchPlaceholder)}" value="${escapeAttr(lastSearch)}">
+                            <button type="button" class="search-clear" id="bundles-search-clear" title="${escapeAttr(window._t('clear_search'))}" aria-label="${escapeAttr(window._t('clear_search'))}">
+                                <i data-lucide="x"></i>
+                            </button>
                         </div>
                     </div>
-                    <div class="tool-buttons">
-                        <button class="btn-secondary" id="btn-show-wizard">
-                            <i data-lucide="plus"></i> ${window._t('create_new_bundle')}
+                    <div class="tool-buttons mods-toolbar-actions">
+                        <button type="button" class="btn-secondary btn-deploy-primary" id="btn-show-wizard">
+                            <i data-lucide="plus"></i>
+                            <span>${window._t('create_new_bundle')}</span>
                         </button>
                     </div>
                 </div>
 
-                <div class="bundles-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px;">
-                    ${bundles.map(b => `
-                        <div class="bundle-card widget" style="padding: 20px; display: flex; flex-direction: column; gap: 16px; position: relative;">
-                            <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-                                <div style="display: flex; gap: 12px; align-items: center;">
-                                    <div style="width: 48px; height: 48px; background: rgba(var(--primary-rgb), 0.12); border-radius: 8px; display: flex; align-items: center; justify-content: center;">
-                                        <i data-lucide="package" style="color: var(--primary-green);"></i>
-                                    </div>
-                                    <div>
-                                        <h3 style="margin: 0; font-size: 1.1rem;">${b.name}</h3>
-                                        <div style="font-size: 0.8rem; color: var(--text-muted);">${b.originalName}</div>
-                                    </div>
-                                </div>
-                                <div style="display: flex; align-items: center; gap: 8px;">
-                                     <button class="btn-icon small bundle-menu-trigger" data-name="${b.originalName.replace(/"/g, "&quot;")}" data-status="${b.status}" onclick="window.nuclearOpenBundleMenu(this); event.stopPropagation();" onpointerdown="event.stopPropagation();" onmousedown="event.stopPropagation();" style="width: 28px; height: 28px; cursor: pointer; pointer-events: auto; z-index: 50; position: relative;">
-                                        <i data-lucide="more-vertical" style="width: 16px;"></i>
-                                     </button>
-                                </div>
-                            </div>
-                            
-                            <div style="display: flex; gap: 8px; margin-top: auto; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.05); font-size: 0.8rem; color: var(--text-muted);">
-                                <span>${getStatusText(b.status)}</span>
-                                <span style="margin-left: auto;">${window._t('ba2_archive')}</span>
-                            </div>
-                        </div>
-                    `).join('')}
+                <div class="mods-list-container">
+                    <div class="mods-table-container">
+                        <table class="mods-table">
+                            <colgroup>
+                                <col class="col-drag-handle">
+                                <col class="col-checkbox">
+                                <col class="col-mod-name">
+                                <col class="col-type">
+                                <col class="col-version">
+                                <col class="col-actions">
+                            </colgroup>
+                            <thead>
+                                <tr>
+                                    <th style="width: 44px"></th>
+                                    <th style="width: 40px"></th>
+                                    <th>${window._t('name')}</th>
+                                    <th class="type-col-header">${window._t('type')}</th>
+                                    <th class="version-col-header">${window._t('version')}</th>
+                                    <th class="actions-col">${window._t('actions')}</th>
+                                </tr>
+                            </thead>
+                            <tbody id="bundles-list-body">
+                                ${bundles.map(b => this.renderBundleRow(b)).join('')}
+                                <tr class="bundle-no-match-row" id="bundles-no-match" hidden>
+                                    <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 24px;">
+                                        ${escapeHtml(window._t('bundles_no_matches') || 'No creations match your search.')}
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
             </div>
+        `;
+    },
+
+    renderBundleRow(b) {
+        const isEnabled = b.status === 'enabled';
+        const originalName = b.originalName || '';
+        const displayName = String(b.name || originalName || '')
+            .replace(/^Bundles\//i, '')
+            .replace(/\.ba2$/i, '');
+        const fileLabel = String(originalName || '').replace(/^Bundles\//i, '');
+        const statusText = isEnabled ? window._t('in_mod_list') : window._t('storage_only');
+        const displayVersion = (b.version && String(b.version).trim()) ? String(b.version).trim() : '-';
+        const searchText = (displayName + ' ' + originalName + ' ' + fileLabel + ' ' + statusText + ' ' + displayVersion).toLowerCase();
+        const safeOriginalNameAttr = escapeAttr(originalName);
+        const safeStatusAttr = escapeAttr(b.status || '');
+        const safeToggleArg = escapeJsSingleQuoted(originalName);
+        const safeStatusArg = escapeJsSingleQuoted(b.status || 'disabled');
+        return `
+            <tr class="mod-row bundle-row ${isEnabled ? '' : 'mod-disabled'}" data-name="${safeOriginalNameAttr}" data-status="${safeStatusAttr}" data-search-text="${escapeAttr(searchText)}" draggable="false">
+                <td class="drag-handle-cell">
+                    <div class="drag-handle-wrapper" data-name="${safeOriginalNameAttr}">
+                        <i data-lucide="grip-vertical"></i>
+                    </div>
+                </td>
+                <td class="checkbox-cell" onclick="event.stopPropagation();">
+                    <input type="checkbox" class="mod-select" ${isEnabled ? 'checked' : ''} onclick="window.handleToggleBundle('${safeToggleArg}', '${safeStatusArg}'); event.stopPropagation();">
+                </td>
+                <td class="mod-name-cell">
+                    <div class="mod-name-wrapper">
+                        <span class="mod-name" title="${escapeAttr(displayName)}">${escapeHtml(displayName)}</span>
+                        <span class="mod-sep" style="display:none">/</span>
+                        <span class="mod-filename" title="${escapeAttr(originalName)}" style="display:none">${escapeHtml(fileLabel)}</span>
+                    </div>
+                </td>
+                <td class="type-cell">
+                    <span class="badge badge-ba2">BA2</span>
+                </td>
+                <td class="version-cell" title="${escapeAttr(displayVersion)}">
+                    <span class="mod-version-text">${escapeHtml(displayVersion)}</span>
+                </td>
+                <td class="actions-cell">
+                    <div class="actions-cell-inner">
+                        <span class="action-slot action-slot-update"></span>
+                        <span class="action-slot action-slot-unverified">
+                            <button type="button" class="btn-icon bundle-menu-trigger" title="${escapeAttr(window._t('actions'))}" data-name="${safeOriginalNameAttr}" data-status="${safeStatusAttr}" onclick="window.nuclearOpenBundleMenu(this); event.stopPropagation();" onpointerdown="event.stopPropagation();" onmousedown="event.stopPropagation();">
+                                <i data-lucide="more-vertical"></i>
+                            </button>
+                        </span>
+                        <span class="action-slot action-slot-edit">
+                            <button type="button" class="btn-icon btn-edit-mod" title="${escapeAttr(window._t('edit_bundle') || 'Edit')}" data-name="${safeOriginalNameAttr}" onclick="window.handleEditBundle('${safeToggleArg}'); event.stopPropagation();" onpointerdown="event.stopPropagation();" onmousedown="event.stopPropagation();">
+                                <i data-lucide="edit-3"></i>
+                            </button>
+                        </span>
+                        <span class="action-slot action-slot-delete">
+                            <button type="button" class="btn-icon btn-delete-mod" title="${escapeAttr(window._t('delete_file') || 'Delete')}" data-name="${safeOriginalNameAttr}" onclick="window.handleDeleteBundleWithConfirm && window.handleDeleteBundleWithConfirm('${safeToggleArg}'); event.stopPropagation();" onpointerdown="event.stopPropagation();" onmousedown="event.stopPropagation();" style="position: relative; z-index: 50; color: var(--danger-red);">
+                                <i data-lucide="trash-2"></i>
+                            </button>
+                        </span>
+                    </div>
+                </td>
+            </tr>
         `;
     },
 
@@ -1189,7 +1363,7 @@ export const BundleRenderer = {
         const createInfoBody = escapeHtml(window._t('create_ba2_info'));
 
         return `
-            <div class="bundle-wizard workspace-view animate-fade">
+            <div class="bundle-wizard workspace-view">
                 <div class="bundle-wizard-toolbar-wrap">
                     <div class="mods-toolbar bundle-wizard-toolbar bundle-wizard-toolbar-main">
                         <div class="toolbar-left bundle-wizard-nav">
@@ -1326,7 +1500,7 @@ export const BundleRenderer = {
         const selectedCount = manager.getStagedModCount();
 
         return `
-            <div class="bundle-wizard workspace-view animate-fade" style="padding: 24px; display: flex; flex-direction: column; gap: 24px; height: 100%;">
+            <div class="bundle-wizard workspace-view" style="padding: 24px; display: flex; flex-direction: column; gap: 24px; height: 100%;">
                 <div class="mods-toolbar" style="background: var(--bg-surface); border: 1px solid var(--border-color); padding: 16px 24px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center;">
                     <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;">
                         <button class="btn-icon" id="btn-close-picker" title="${window._t('finish_selecting')}">

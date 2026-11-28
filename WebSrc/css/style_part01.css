@@ -1182,6 +1182,19 @@ body:not(.no-platform-glow) .platform-badge.xbox {
     position: relative;
 }
 
+#confirm-modal .confirm-prompt-field[hidden] {
+    display: none !important;
+}
+
+#confirm-modal .confirm-prompt-select {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+#confirm-modal .confirm-prompt-select[hidden] {
+    display: none !important;
+}
+
 #confirm-modal .confirm-prompt-clear {
     position: absolute;
     right: 6px;
@@ -1279,6 +1292,12 @@ body:not(.no-platform-glow) .platform-badge.xbox {
     gap: 6px;
 }
 
+#confirm-modal.confirm-modal--compact #confirm-message:not([hidden]) {
+    margin: 0 0 16px;
+    font-size: 0.88rem;
+    line-height: 1.5;
+}
+
 #confirm-modal.confirm-modal--compact .confirm-prompt-input {
     padding: 8px 34px 8px 10px;
     border-radius: 8px;
@@ -1292,6 +1311,15 @@ body:not(.no-platform-glow) .platform-badge.xbox {
 #confirm-modal.confirm-modal--compact .confirm-prompt-input:focus {
     border-color: var(--primary-green);
     box-shadow: 0 0 0 2px rgba(var(--primary-rgb), 0.2);
+}
+
+#confirm-modal.confirm-modal--compact .confirm-prompt-select {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--bg-inset);
+    border: 1px solid var(--border-color);
+    color: var(--text-main);
+    font-size: 0.9rem;
 }
 
 #confirm-modal.confirm-modal--compact .endorsement-modal-footer {

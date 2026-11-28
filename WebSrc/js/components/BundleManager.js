@@ -85,18 +85,24 @@ export class BundleManager {
         this.previewLoading = false;
         this.previewCache = new Map();
         this.previewMaterialZoom = null;
+        this.previewSwfTab = 'pictures';
+        this.previewSwfScriptIndex = 0;
+        this.previewSwfImageZoom = null;
         this._meshViewer = null;
         this._meshWireframe = false;
         this._audioBlobUrl = null;
         this._audioVolume = 1;
         this._audioToggle = null;
         this._meshAnimToggle = null;
+        this._swfStageToggle = null;
+        this._swfStageRaf = null;
         this._audioProgressRaf = null;
         this._audioInfoOpen = false;
         this._audioKeyAbort = null;
         this._audioAutoplay = false;
         this._filterTimer = null;
         this._inspectorMetaMinWidth = 0;
+        this.lastSearchTerm = '';
         this.initGlobalHandlers();
         this.initIpcHandlers();
     }
@@ -132,6 +138,11 @@ export class BundleManager {
             this.refresh();
         };
 
+        if (!this.isCreating) {
+            this.setupCreationsSearch();
+            this.filterCreationRowsInPlace((this.lastSearchTerm || '').trim().toLowerCase());
+        }
+
         if (this.isCreating) {
             const pickerList = document.querySelector('.picker-list');
             const scrollTop = pickerList ? pickerList.scrollTop : 0;
@@ -161,6 +172,40 @@ export class BundleManager {
             this._bundleCreateInfoAbort.abort();
             this._bundleCreateInfoAbort = null;
         }
+    }
+
+    setupCreationsSearch() {
+        const searchInput = document.getElementById('bundles-search');
+        const searchClear = document.getElementById('bundles-search-clear');
+        if (searchInput) {
+            searchInput.addEventListener('input', (e) => {
+                const next = String(e.target.value ?? '');
+                this.lastSearchTerm = next;
+                this.filterCreationRowsInPlace(next.trim().toLowerCase());
+            });
+        }
+        if (searchClear && searchInput) {
+            searchClear.addEventListener('click', () => {
+                searchInput.value = '';
+                this.lastSearchTerm = '';
+                this.filterCreationRowsInPlace('');
+                searchInput.focus();
+            });
+        }
+    }
+
+    filterCreationRowsInPlace(searchTerm) {
+        const rows = document.querySelectorAll('#bundles-list-body tr.bundle-row');
+        const term = (searchTerm || '').trim().toLowerCase();
+        let visible = 0;
+        rows.forEach((row) => {
+            const searchText = (row.dataset.searchText || '').toLowerCase();
+            const show = !term || searchText.includes(term);
+            row.style.display = show ? '' : 'none';
+            if (show) visible += 1;
+        });
+        const noMatch = document.getElementById('bundles-no-match');
+        if (noMatch) noMatch.hidden = !(term && visible === 0 && rows.length > 0);
     }
 
     getTotalStagedCount() {
@@ -546,6 +591,13 @@ export class BundleManager {
         if (key) this.looseStaged.delete(key);
         const name = String(key || '').split('/').pop();
         showBundleStatus('error', window._t('bundle_loose_stage_failed', name, data?.error || ''));
+        if (this.editingBundle?.keepAsLoose &&
+            String(this.editingBundle.key || '') === String(key || '')) {
+            this.exitEditMode();
+            this.isCreating = false;
+            this.refresh();
+            return;
+        }
         if (this.isPickingInternal) this.syncPickerSelection();
     }
 
@@ -565,9 +617,11 @@ export class BundleManager {
         if (countBadge) countBadge.innerText = window._t('n_selected_badge', this.getStagedModCount());
     }
 
-    startEditBundle(originalName) {
+    startEditBundle(originalName, options = {}) {
+        const keepAsMod = !!options?.keepAsMod;
         const mods = this.data?.mods || window.app?.realData?.mods || [];
         const mod = mods.find(m => m?.originalName === originalName);
+        // For mod-list edits, only stage this row's own BA2 files so partners stay separate.
         const files = (mod?.files?.length ? mod.files : [originalName])
             .filter(f => /\.ba2$/i.test(String(f || '')));
         if (files.length === 0) return;
@@ -588,7 +642,7 @@ export class BundleManager {
         const baseName = String(originalName).split('/').pop()
             .replace(/\.ba2$/i, '')
             .replace(/ - Textures$/i, '');
-        this.editingBundle = { key: originalName, name: mod?.name || baseName };
+        this.editingBundle = { key: originalName, name: mod?.name || baseName, keepAsMod };
         this.bundleName = baseName;
         files.forEach(f => this.selectedMods.add(f));
 
@@ -596,6 +650,66 @@ export class BundleManager {
         this.isPickingInternal = false;
         this.pendingAutoInspectPath = this.resolveArchivePath(files[0]);
         this.refresh();
+    }
+
+    /** Stage a rooted .ba2 path (e.g. Settings/esp/output) and inspect it like a drop. */
+    openExternalBa2(fullPath) {
+        const path = String(fullPath || '').trim();
+        if (!path || !/\.ba2$/i.test(path)) return false;
+
+        this._closeFileEntryContextMenu();
+        this.discardAllIsolatedFolders();
+        this.selectedMods.clear();
+        this.externalFiles.clear();
+        this.selectedFolders.clear();
+        this.ba2Selections.clear();
+        this.ba2TotalPaths.clear();
+        this.ba2AllPaths.clear();
+        this.ba2Replacements.clear();
+        this.ba2Removed.clear();
+        this.resetInspector();
+        this.editingBundle = null;
+        this.looseStaged.clear();
+
+        const baseName = path.split(/[/\\]/).pop().replace(/\.ba2$/i, '') || 'External';
+        this.bundleName = baseName;
+        this.externalFiles.add(path);
+        this.isCreating = true;
+        this.isPickingInternal = false;
+        this.pendingAutoInspectPath = path;
+        this.refresh();
+        return true;
+    }
+
+    startEditLoose(originalName) {
+        if (!originalName || !this.isLooseModKey(originalName)) return;
+
+        const mods = this.data?.mods || window.app?.realData?.mods || [];
+        const mod = mods.find(m => m?.originalName === originalName);
+        const baseName = String(mod?.name || originalName).split('/').pop()
+            .replace(/\.ba2$/i, '')
+            .replace(/ - Textures$/i, '');
+
+        if (!this.editingBundle) this._nameBeforeEdit = this.bundleName;
+        this._closeFileEntryContextMenu();
+        this.discardAllIsolatedFolders();
+        this.selectedMods.clear();
+        this.externalFiles.clear();
+        this.selectedFolders.clear();
+        this.looseStaged?.clear();
+        this.ba2Selections.clear();
+        this.ba2TotalPaths.clear();
+        this.ba2AllPaths.clear();
+        this.ba2Replacements.clear();
+        this.ba2Removed.clear();
+        this.resetInspector();
+
+        this.editingBundle = { key: originalName, name: mod?.name || baseName, keepAsLoose: true };
+        this.bundleName = baseName;
+        this.isCreating = true;
+        this.isPickingInternal = false;
+        this.refresh();
+        this.stageLooseMod(originalName);
     }
 
     exitEditMode() {
@@ -1598,7 +1712,11 @@ export class BundleManager {
             compression,
             format
         };
-        if (this.editingBundle) payload.editBundle = this.editingBundle.key;
+        if (this.editingBundle) {
+            if (this.editingBundle.keepAsLoose) payload.editLoose = this.editingBundle.key;
+            else if (this.editingBundle.keepAsMod) payload.editMod = this.editingBundle.key;
+            else payload.editBundle = this.editingBundle.key;
+        }
 
         if (payload.mods.length === 0 && payload.ba2Partial.length === 0 && payload.folders.length === 0 && payload.folderPartial.length === 0) {
             if (window.chrome?.webview) {
@@ -1746,6 +1864,7 @@ export class BundleManager {
 
     clearPreview() {
         this.disposeMeshViewer();
+        this.disposeSwfStagePlayer();
         this.disposeAudioPlayer();
         this._textView?.destroy();
         this._textView = null;
@@ -1754,6 +1873,9 @@ export class BundleManager {
         this.previewResult = null;
         this.previewLoading = false;
         this.previewMaterialZoom = null;
+        this.previewSwfTab = 'pictures';
+        this.previewSwfScriptIndex = 0;
+        this.previewSwfImageZoom = null;
         this._meshWireframe = false;
         this.previewRequestId += 1;
     }
@@ -1764,6 +1886,14 @@ export class BundleManager {
             this._meshViewer = null;
         }
         this._meshAnimToggle = null;
+    }
+
+    disposeSwfStagePlayer() {
+        if (this._swfStageRaf != null) {
+            cancelAnimationFrame(this._swfStageRaf);
+            this._swfStageRaf = null;
+        }
+        this._swfStageToggle = null;
     }
 
     disposeAudioPlayer() {
@@ -1928,6 +2058,11 @@ export class BundleManager {
             if (this._meshAnimToggle && document.getElementById('ba2-mesh-anim')) {
                 event.preventDefault();
                 this._meshAnimToggle();
+                return;
+            }
+            if (this._swfStageToggle && document.getElementById('ba2-mesh-anim')) {
+                event.preventDefault();
+                this._swfStageToggle();
                 return;
             }
             if (!this._audioToggle) return;
@@ -2098,6 +2233,9 @@ export class BundleManager {
         this.previewPath = path;
         if (!quiet) {
             this.previewMaterialZoom = null;
+            this.previewSwfTab = 'pictures';
+            this.previewSwfScriptIndex = 0;
+            this.previewSwfImageZoom = null;
             this._meshWireframe = false;
             if (!this._meshModelRequest) {
                 this._meshModelVisible = false;
@@ -2230,6 +2368,35 @@ export class BundleManager {
             };
         }
 
+        document.querySelectorAll('[data-swf-tab]').forEach(btn => {
+            btn.onclick = () => {
+                this.previewSwfTab = btn.dataset.swfTab || 'pictures';
+                this.previewSwfImageZoom = null;
+                this.updatePreviewPane();
+            };
+        });
+        document.querySelectorAll('[data-swf-image]').forEach(btn => {
+            btn.onclick = () => {
+                const raw = btn.dataset.swfImage;
+                this.previewSwfImageZoom = raw === 'stage' ? 'stage' : Number(raw);
+                this.updatePreviewPane();
+            };
+        });
+        const swfBack = document.getElementById('btn-preview-swf-back');
+        if (swfBack) {
+            swfBack.onclick = () => {
+                this.previewSwfImageZoom = null;
+                this.updatePreviewPane();
+            };
+        }
+        const scriptSelect = document.getElementById('ba2-swf-script-select');
+        if (scriptSelect) {
+            scriptSelect.onchange = () => {
+                this.previewSwfScriptIndex = Number(scriptSelect.value) || 0;
+                this.updatePreviewPane();
+            };
+        }
+
         const wireBtn = document.getElementById('btn-mesh-wire');
         if (wireBtn) {
             wireBtn.classList.toggle('ba2-preview-mesh-tool--on', this._meshWireframe);
@@ -2246,6 +2413,7 @@ export class BundleManager {
         const resetBtn = document.getElementById('btn-mesh-reset');
         if (resetBtn) resetBtn.onclick = () => this._meshViewer?.reset();
         this.bindMeshAnimControls();
+        this.bindSwfStagePlayer();
     }
 
     toggleMeshModel() {
@@ -2370,8 +2538,130 @@ export class BundleManager {
         if (viewer.isPlaying()) startProgress();
     }
 
+    bindSwfStagePlayer() {
+        this.disposeSwfStagePlayer();
+        const swf = this.previewResult?.kind === 'swf' ? this.previewResult.swf : null;
+        const frames = Array.isArray(swf?.stageFrames) ? swf.stageFrames.filter(Boolean) : [];
+        const img = document.getElementById('ba2-swf-stage-img');
+        const root = document.getElementById('ba2-mesh-anim');
+        if (!swf || !img || !root || frames.length < 2 || this.previewSwfImageZoom !== 'stage') return;
+
+        const fps = Math.max(1, Number(swf.fps) || 12);
+        const duration = frames.length / fps;
+        const playBtn = document.getElementById('ba2-mesh-anim-play');
+        const playIcon = document.getElementById('ba2-mesh-anim-icon-play');
+        const pauseIcon = document.getElementById('ba2-mesh-anim-icon-pause');
+        const seek = document.getElementById('ba2-mesh-anim-seek');
+        const timeLabel = document.getElementById('ba2-mesh-anim-time');
+        const loopBtn = document.getElementById('ba2-mesh-anim-loop');
+
+        let frame = 0;
+        let playing = true;
+        let looping = true;
+        let lastTick = performance.now();
+        let accum = 0;
+
+        const formatTime = (sec) => {
+            const total = Math.max(0, Math.floor(sec || 0));
+            const m = Math.floor(total / 60);
+            const s = total % 60;
+            return `${m}:${String(s).padStart(2, '0')}`;
+        };
+
+        const applyFrame = () => {
+            const url = frames[frame];
+            if (url && img.getAttribute('src') !== url) img.src = url;
+            const t = frame / fps;
+            const pct = duration > 0 ? Math.min(100, Math.max(0, (t / duration) * 100)) : 0;
+            if (seek) {
+                seek.value = String(Math.round(pct * 10));
+                seek.style.setProperty('--value', `${pct}%`);
+            }
+            if (timeLabel) timeLabel.textContent = `${formatTime(t)} / ${formatTime(duration)}`;
+        };
+
+        const renderPlay = () => {
+            if (playIcon) playIcon.hidden = playing;
+            if (pauseIcon) pauseIcon.hidden = !playing;
+            if (playBtn) {
+                const label = window._t(playing ? 'preview_audio_pause' : 'preview_audio_play');
+                playBtn.title = window._t('preview_shortcut_space', label);
+                playBtn.setAttribute('aria-label', label);
+            }
+        };
+
+        const startProgress = () => {
+            if (this._swfStageRaf != null) return;
+            lastTick = performance.now();
+            const tick = () => {
+                if (!playing) {
+                    this._swfStageRaf = null;
+                    return;
+                }
+                const now = performance.now();
+                accum += now - lastTick;
+                lastTick = now;
+                const frameMs = 1000 / fps;
+                let advanced = false;
+                while (accum >= frameMs) {
+                    accum -= frameMs;
+                    frame += 1;
+                    if (frame >= frames.length) {
+                        if (looping) frame = 0;
+                        else {
+                            frame = frames.length - 1;
+                            playing = false;
+                            renderPlay();
+                        }
+                    }
+                    advanced = true;
+                    if (!playing) break;
+                }
+                if (advanced) applyFrame();
+                this._swfStageRaf = playing ? requestAnimationFrame(tick) : null;
+            };
+            this._swfStageRaf = requestAnimationFrame(tick);
+        };
+
+        const toggle = () => {
+            playing = !playing;
+            renderPlay();
+            if (playing) {
+                accum = 0;
+                startProgress();
+            } else if (this._swfStageRaf != null) {
+                cancelAnimationFrame(this._swfStageRaf);
+                this._swfStageRaf = null;
+            }
+        };
+
+        if (playBtn) playBtn.onclick = () => toggle();
+        if (loopBtn) {
+            loopBtn.onclick = () => {
+                looping = !looping;
+                loopBtn.classList.toggle('ba2-audio-icon-btn--on', looping);
+                loopBtn.setAttribute('aria-pressed', looping ? 'true' : 'false');
+            };
+        }
+        if (seek) {
+            seek.oninput = () => {
+                const pct = Number(seek.value) / 1000;
+                frame = Math.min(frames.length - 1, Math.max(0, Math.floor(pct * frames.length)));
+                accum = 0;
+                applyFrame();
+            };
+        }
+
+        this._swfStageToggle = toggle;
+        this.ensureAudioSpaceHandler();
+        applyFrame();
+        renderPlay();
+        startProgress();
+    }
+
     updatePreviewPane() {
         this.disposeMeshViewer();
+        this.disposeSwfStagePlayer();
         this.disposeAudioPlayer();
         const dockSlot = document.getElementById('ba2-audio-dock-slot');
         if (dockSlot) {
@@ -2559,7 +2849,15 @@ export class BundleManager {
             this.gameBa2List = Array.isArray(data.files) ? data.files : [];
             if (data.dataPath) this.gameDataPath = data.dataPath;
             this.syncInspectorWithStaged();
-            this.updateInspectorPanel({ preserveScroll: false });
+            // Empty create workspace already shows the empty state; rewriting it again flashes.
+            const nothingStaged = this.selectedMods.size === 0
+                && this.externalFiles.size === 0
+                && this.selectedFolders.size === 0
+                && !this.inspectedBa2Path
+                && !this.inspectedFolderPath;
+            if (!nothingStaged) {
+                this.updateInspectorPanel({ preserveScroll: false });
+            }
         }
     }
 
@@ -3194,6 +3492,20 @@ export class BundleManager {
                 document.querySelectorAll('.bundle-menu-dropdown').forEach(d => d.remove());
                 console.log("[BUNDLE] Requesting delete for file:", name);
                 window.chrome.webview.postMessage({ type: 'DELETE_BUNDLE_FILE', name: name });
+            };
+        }
+
+        if (!window.handleDeleteBundleWithConfirm) {
+            window.handleDeleteBundleWithConfirm = async (name) => {
+                document.querySelectorAll('.bundle-menu-dropdown').forEach(d => d.remove());
+                const ok = await window.appConfirm({
+                    title: 'Confirmation',
+                    message: window._t('delete_bundle_confirm', name),
+                    okText: window._t('delete'),
+                    cancelText: window._t('cancel'),
+                    danger: true
+                });
+                if (ok) window.handleDeleteBundleFile(name);
             };
         }
 
