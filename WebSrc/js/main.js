@@ -2,6 +2,7 @@ import { Dashboard } from './components/Dashboard.js';
 import { ModsManager } from './components/ModsManager.js';
 import { ConfigManager } from './components/ConfigManager.js';
 import { TweaksManager } from './components/TweaksManager.js';
+import { EspManager } from './components/EspManager.js';
 import { PipBoy } from './components/PipBoy.js';
 import { Profiles } from './components/Profiles.js';
 import { Logs } from './components/Logs.js';
@@ -599,6 +600,11 @@ export class App {
             if (this.currentSection === 'bundle' && bundle?.isCreating && typeof bundle.handleInspectorMessage === 'function') {
                 bundle.handleInspectorMessage(data);
             }
+            return;
+        }
+
+        if (typeof data.type === 'string' && data.type.startsWith('ESP_')) {
+            this.sections?.esp?.handleMessage?.(data);
             return;
         }
 
@@ -1591,6 +1597,7 @@ export class App {
         if (window.__THEME_STUDIO_PREVIEW) return [];
         const views = [];
         document.querySelectorAll('.sidebar-nav [data-section]').forEach((link) => {
+            if (link.hidden) return;
             const sectionId = link.getAttribute('data-section');
             const section = this.sections[sectionId];
             if (!section?.render) return;
@@ -1700,6 +1707,7 @@ window.app.registerSection('dashboard', new Dashboard());
 window.app.registerSection('mods', new ModsManager(window.app.modGroups));
 window.app.registerSection('config', new ConfigManager());
 window.app.registerSection('bundle', new BundleManager());
+window.app.registerSection('esp', new EspManager());
 window.app.registerSection('tweaks', new TweaksManager());
 window.app.registerSection('pipboy', new PipBoy());
 window.app.registerSection('profiles', new Profiles());

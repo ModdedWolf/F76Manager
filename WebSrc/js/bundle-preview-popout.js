@@ -20,6 +20,8 @@ let textView = null;
 let meshViewer = null;
 let wireframe = false;
 let meshAnimKeyAbort = null;
+let swfStageRaf = null;
+let swfStageKeyAbort = null;
 let modelVisible = false;
 let modelLoading = false;
 let modelRequest = false;
@@ -105,11 +107,23 @@ function setFontPrefs(size, family) {
     if (family != null) ms.configEditorFontFamily = family;
 }
 
+function disposeSwfStagePlayer() {
+    if (swfStageRaf != null) {
+        cancelAnimationFrame(swfStageRaf);
+        swfStageRaf = null;
+    }
+    if (swfStageKeyAbort) {
+        swfStageKeyAbort.abort();
+        swfStageKeyAbort = null;
+    }
+}
+
 function disposeViews() {
     textView?.destroy();
     textView = null;
     meshViewer?.dispose();
     meshViewer = null;
+    disposeSwfStagePlayer();
     if (meshAnimKeyAbort) {
         meshAnimKeyAbort.abort();
         meshAnimKeyAbort = null;
@@ -211,6 +225,177 @@ function requestPreview({ model = false, quiet = false } = {}) {
     post(payload);
 }
 
+const swfUi = {
+    previewSwfTab: 'pictures',
+    previewSwfScriptIndex: 0,
+    previewSwfImageZoom: null,
+    previewPath: '',
+    previewResult: null
+};
+
+function bindSwfPopoutEvents(root) {
+    root.querySelectorAll('[data-swf-tab]').forEach(btn => {
+        btn.onclick = () => {
+            swfUi.previewSwfTab = btn.dataset.swfTab || 'pictures';
+            swfUi.previewSwfImageZoom = null;
+            mountSwfPreview(swfUi.previewResult);
+        };
+    });
+    root.querySelectorAll('[data-swf-image]').forEach(btn => {
+        btn.onclick = () => {
+            const raw = btn.dataset.swfImage;
+            swfUi.previewSwfImageZoom = raw === 'stage' ? 'stage' : Number(raw);
+            mountSwfPreview(swfUi.previewResult);
+        };
+    });
+    const swfBack = root.querySelector('#btn-preview-swf-back');
+    if (swfBack) {
+        swfBack.onclick = () => {
+            swfUi.previewSwfImageZoom = null;
+            mountSwfPreview(swfUi.previewResult);
+        };
+    }
+    const scriptSelect = root.querySelector('#ba2-swf-script-select');
+    if (scriptSelect) {
+        scriptSelect.onchange = () => {
+            swfUi.previewSwfScriptIndex = Number(scriptSelect.value) || 0;
+            mountSwfPreview(swfUi.previewResult);
+        };
+    }
+}
+
+function bindSwfStagePlayer(root, result) {
+    disposeSwfStagePlayer();
+    const swf = result?.swf || {};
+    const frames = Array.isArray(swf.stageFrames) ? swf.stageFrames.filter(Boolean) : [];
+    const img = root.querySelector('#ba2-swf-stage-img');
+    const transport = root.querySelector('#ba2-mesh-anim');
+    if (!img || !transport || frames.length < 2 || swfUi.previewSwfImageZoom !== 'stage') return;
+
+    const fps = Math.max(1, Number(swf.fps) || 12);
+    const duration = frames.length / fps;
+    const playBtn = root.querySelector('#ba2-mesh-anim-play');
+    const playIcon = root.querySelector('#ba2-mesh-anim-icon-play');
+    const pauseIcon = root.querySelector('#ba2-mesh-anim-icon-pause');
+    const seek = root.querySelector('#ba2-mesh-anim-seek');
+    const timeLabel = root.querySelector('#ba2-mesh-anim-time');
+    const loopBtn = root.querySelector('#ba2-mesh-anim-loop');
+
+    let frame = 0;
+    let playing = true;
+    let looping = true;
+    let lastTick = performance.now();
+    let accum = 0;
+
+    const formatTime = (sec) => {
+        const total = Math.max(0, Math.floor(sec || 0));
+        return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+    };
+    const applyFrame = () => {
+        const url = frames[frame];
+        if (url && img.getAttribute('src') !== url) img.src = url;
+        const t = frame / fps;
+        const pct = duration > 0 ? Math.min(100, Math.max(0, (t / duration) * 100)) : 0;
+        if (seek) {
+            seek.value = String(Math.round(pct * 10));
+            seek.style.setProperty('--value', `${pct}%`);
+        }
+        if (timeLabel) timeLabel.textContent = `${formatTime(t)} / ${formatTime(duration)}`;
+    };
+    const renderPlay = () => {
+        if (playIcon) playIcon.hidden = playing;
+        if (pauseIcon) pauseIcon.hidden = !playing;
+        if (playBtn) {
+            const label = window._t(playing ? 'preview_audio_pause' : 'preview_audio_play');
+            playBtn.title = window._t('preview_shortcut_space', label);
+            playBtn.setAttribute('aria-label', label);
+        }
+    };
+    const startProgress = () => {
+        if (swfStageRaf != null) return;
+        lastTick = performance.now();
+        const tick = () => {
+            if (!playing) {
+                swfStageRaf = null;
+                return;
+            }
+            const now = performance.now();
+            accum += now - lastTick;
+            lastTick = now;
+            const frameMs = 1000 / fps;
+            let advanced = false;
+            while (accum >= frameMs) {
+                accum -= frameMs;
+                frame += 1;
+                if (frame >= frames.length) {
+                    if (looping) frame = 0;
+                    else {
+                        frame = frames.length - 1;
+                        playing = false;
+                        renderPlay();
+                    }
+                }
+                advanced = true;
+                if (!playing) break;
+            }
+            if (advanced) applyFrame();
+            swfStageRaf = playing ? requestAnimationFrame(tick) : null;
+        };
+        swfStageRaf = requestAnimationFrame(tick);
+    };
+    const toggle = () => {
+        playing = !playing;
+        renderPlay();
+        if (playing) {
+            accum = 0;
+            startProgress();
+        } else if (swfStageRaf != null) {
+            cancelAnimationFrame(swfStageRaf);
+            swfStageRaf = null;
+        }
+    };
+    if (playBtn) playBtn.onclick = () => toggle();
+    if (loopBtn) {
+        loopBtn.onclick = () => {
+            looping = !looping;
+            loopBtn.classList.toggle('ba2-audio-icon-btn--on', looping);
+            loopBtn.setAttribute('aria-pressed', looping ? 'true' : 'false');
+        };
+    }
+    if (seek) {
+        seek.oninput = () => {
+            const pct = Number(seek.value) / 1000;
+            frame = Math.min(frames.length - 1, Math.max(0, Math.floor(pct * frames.length)));
+            accum = 0;
+            applyFrame();
+        };
+    }
+    if (swfStageKeyAbort) swfStageKeyAbort.abort();
+    swfStageKeyAbort = new AbortController();
+    document.addEventListener('keydown', (event) => {
+        if (event.code !== 'Space') return;
+        if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        const el = event.target;
+        if (el && typeof el.closest === 'function'
+            && el.closest('input, textarea, select, [contenteditable], button')) return;
+        if (!root.querySelector('#ba2-mesh-anim')) return;
+        event.preventDefault();
+        toggle();
+    }, { signal: swfStageKeyAbort.signal });
+    applyFrame();
+    renderPlay();
+    startProgress();
+}
+
+function mountSwfPreview(result) {
+    swfUi.previewResult = result;
+    swfUi.previewPath = target?.path || target?.name || '';
+    const html = BundleRenderer.renderSwfPreview(swfUi, result);
+    const root = setBody(html);
+    bindSwfPopoutEvents(root);
+    bindSwfStagePlayer(root, result);
+}
+
 function renderPreview(result) {
     if (result.kind === 'text') {
         const root = setBody(renderBa2TextView({
@@ -247,6 +432,13 @@ function renderPreview(result) {
         if (result.format) meta.push(result.format);
         if (result.size) meta.push(BundleRenderer.formatBa2Size(result.size));
         setBody(`${headerHtml(meta.join(' · '))}<div class="ba2-preview-stage"><img alt="" src="${escapeAttr(result.dataUrl)}"></div>`);
+        return;
+    }
+    if (result.kind === 'swf') {
+        swfUi.previewSwfTab = 'pictures';
+        swfUi.previewSwfScriptIndex = 0;
+        swfUi.previewSwfImageZoom = null;
+        mountSwfPreview(result);
         return;
     }
     const message = result.kind === 'none'

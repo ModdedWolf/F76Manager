@@ -11,6 +11,17 @@ static class Program
 {
     private static Mutex? _mutex = null;
 
+    internal const string WebViewNoSandboxArg = "--webview-no-sandbox";
+    internal const string WebViewNoSandboxBrowserArgs =
+        "--no-sandbox --disable-gpu --disable-features=RendererCodeIntegrity";
+
+    /// <summary>
+    /// True when this process was started so the first WebView2 CreateAsync
+    /// already includes --no-sandbox. A sandboxed browser that already failed
+    /// cannot pick that flag up later in the same process.
+    /// </summary>
+    internal static bool WebViewNoSandbox { get; private set; }
+
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
@@ -22,6 +33,10 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        args ??= Array.Empty<string>();
+        WebViewNoSandbox = args.Any(a =>
+            string.Equals(a, WebViewNoSandboxArg, StringComparison.OrdinalIgnoreCase));
+
         const string appName = "F76ManagerApp-SingleInstance-Mutex";
         bool createdNew;
 
@@ -29,7 +44,19 @@ static class Program
 
         if (!createdNew)
         {
-            string message = args != null && args.Length > 0 && args[0].StartsWith("nxm://") ? args[0] : "SHOW";
+            string message = args.Length > 0 && args[0].StartsWith("nxm://", StringComparison.OrdinalIgnoreCase)
+                ? args[0]
+                : "SHOW";
+            // Prefer an nxm link that is not the sandbox flag.
+            foreach (var a in args)
+            {
+                if (a.StartsWith("nxm://", StringComparison.OrdinalIgnoreCase))
+                {
+                    message = a;
+                    break;
+                }
+            }
+
             var deadline = DateTime.UtcNow.AddSeconds(15);
             while (true)
             {
@@ -60,9 +87,6 @@ static class Program
                         ShowWindow(handle, SW_RESTORE);
                         SetForegroundWindow(handle);
                     }
-                    else
-                    {
-                    }
                     break;
                 }
             }
@@ -71,43 +95,70 @@ static class Program
 
         StartupTrace.BeginSession(Form1.CurrentVersion);
         StartupTrace.Mark("Main: single-instance mutex acquired");
+        if (WebViewNoSandbox)
+            StartupTrace.Mark("Main: WebView no-sandbox relaunch");
 
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-        Application.ThreadException += (_, args) => LogUnhandled("UI", args.Exception);
-        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
-            LogUnhandled("AppDomain", args.ExceptionObject as Exception);
+        Application.ThreadException += (_, e) => LogUnhandled("UI", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            LogUnhandled("AppDomain", e.ExceptionObject as Exception);
         StartupTrace.Mark("Main: ApplicationConfiguration.Initialize done");
         
         Application.ApplicationExit += (s, e) => {
-            if (_mutex != null) {
-                _mutex.ReleaseMutex();
-                _mutex.Dispose();
-                _mutex = null;
-            }
+            ReleaseSingleInstanceMutex();
         };
 
         var webViewEnvironment = BeginPrewarmWebViewEnvironment();
         StartupTrace.Mark("Main: WebView2 environment prewarm started");
         var form = new Form1(webViewEnvironment);
         StartupTrace.Mark("Main: Form1 constructed");
-        if (args != null && args.Length > 0 && args[0].StartsWith("nxm://"))
+        foreach (var a in args)
         {
-             form.InitialNxmLink = args[0];
+            if (a.StartsWith("nxm://", StringComparison.OrdinalIgnoreCase))
+            {
+                form.InitialNxmLink = a;
+                break;
+            }
         }
 
         Application.Run(form);
     }
 
-    private static Task<CoreWebView2Environment> BeginPrewarmWebViewEnvironment()
+    /// <summary>
+    /// Drop the single-instance lock so a relaunched copy can start before
+    /// this process has fully exited.
+    /// </summary>
+    internal static void ReleaseSingleInstanceMutex()
     {
         try
         {
-            Directory.CreateDirectory(Form1.GetDefaultWebViewUserDataFolder());
+            if (_mutex != null)
+            {
+                try { _mutex.ReleaseMutex(); } catch { }
+                try { _mutex.Dispose(); } catch { }
+                _mutex = null;
+            }
+        }
+        catch { }
+    }
+
+    private static Task<CoreWebView2Environment> BeginPrewarmWebViewEnvironment()
+    {
+        string userData = WebViewNoSandbox
+            ? Form1.GetNoSandboxWebViewUserDataFolder()
+            : Form1.GetDefaultWebViewUserDataFolder();
+        try
+        {
+            Directory.CreateDirectory(userData);
         }
         catch { }
 
-        return CoreWebView2Environment.CreateAsync(null, Form1.GetDefaultWebViewUserDataFolder(), null);
+        CoreWebView2EnvironmentOptions? options = null;
+        if (WebViewNoSandbox)
+            options = new CoreWebView2EnvironmentOptions(WebViewNoSandboxBrowserArgs);
+
+        return CoreWebView2Environment.CreateAsync(null, userData, options);
     }
 
     private static void LogUnhandled(string source, Exception? ex)

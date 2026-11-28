@@ -216,6 +216,41 @@ namespace F76ManagerApp.Managers
             return (type, records);
         }
 
+        private sealed class CachedArchiveIndex
+        {
+            public long Ticks;
+            public long Length;
+            public string Type = "";
+            public Dictionary<string, BA2FileRecord> ByName = new(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, CachedArchiveIndex> IndexCache =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Parsed name → record map per archive, reused until the file changes.
+        /// Game archives hold tens of thousands of entries; reparsing per read is slow.
+        /// </summary>
+        private static CachedArchiveIndex GetCachedIndex(string ba2Path, FileStream fs, BinaryReader br)
+        {
+            var info = new FileInfo(ba2Path);
+            long ticks = info.LastWriteTimeUtc.Ticks;
+            long length = info.Length;
+            if (IndexCache.TryGetValue(ba2Path, out var cached) && cached.Ticks == ticks && cached.Length == length)
+                return cached;
+
+            var (type, records) = ReadArchiveIndex(fs, br);
+            var fresh = new CachedArchiveIndex { Ticks = ticks, Length = length, Type = type };
+            foreach (var rec in records)
+            {
+                string key = (rec.Name ?? "").Replace("\\", "/").TrimStart('/');
+                if (key.Length > 0)
+                    fresh.ByName.TryAdd(key, rec);
+            }
+            IndexCache[ba2Path] = fresh;
+            return fresh;
+        }
+
         public static BA2ListResult ListEntries(string ba2Path, Action<string> logger = null)
         {
             try
@@ -263,10 +298,9 @@ namespace F76ManagerApp.Managers
             {
                 using var fs = new FileStream(ba2Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 using var br = new BinaryReader(fs);
-                var (type, records) = ReadArchiveIndex(fs, br);
-                var rec = records.FirstOrDefault(r =>
-                    (r.Name ?? "").Replace("\\", "/").TrimStart('/').Equals(want, StringComparison.OrdinalIgnoreCase));
-                if (rec == null)
+                var index = GetCachedIndex(ba2Path, fs, br);
+                string type = index.Type;
+                if (!index.ByName.TryGetValue(want, out var rec))
                     throw new FileNotFoundException($"BA2 entry not found: {entryPath}");
 
                 long size = EstimateRecordSize(type, rec);
@@ -297,13 +331,11 @@ namespace F76ManagerApp.Managers
             {
                 using var fs = new FileStream(ba2Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 using var br = new BinaryReader(fs);
-                var (type, records) = ReadArchiveIndex(fs, br);
-                var rec = records.FirstOrDefault(r =>
-                    (r.Name ?? "").Replace("\\", "/").TrimStart('/').Equals(want, StringComparison.OrdinalIgnoreCase));
-                if (rec == null)
+                var index = GetCachedIndex(ba2Path, fs, br);
+                if (!index.ByName.TryGetValue(want, out var rec))
                     throw new FileNotFoundException($"BA2 entry not found: {entryPath}");
 
-                byte[] payload = ReadRecordPayload(fs, br, type, rec, logger);
+                byte[] payload = ReadRecordPayload(fs, br, index.Type, rec, logger);
                 if (payload == null)
                     throw new InvalidDataException($"Could not read BA2 entry: {entryPath}");
 

@@ -70,24 +70,34 @@ public partial class Form1
         }
     }
 
+    private int _webViewAttemptIndex;
+    private int _webViewHandlerGeneration;
+    private bool _webViewRestartQueued;
+    private bool _webViewFailureShown;
+    private bool _webViewPageLoaded;
+    private int _lastWebViewExitCode;
+    private string _lastWebViewFailReason = "";
+
     private List<WebViewAttempt> BuildWebViewAttempts()
     {
-        var cacheRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2_Cache_v2");
-        var tempRoot = Path.Combine(Path.GetTempPath(), "F76Manager_WebView2");
-        try { Directory.CreateDirectory(cacheRoot); } catch { }
-        try { Directory.CreateDirectory(tempRoot); } catch { }
+        try { Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2_Cache_v2")); } catch { }
+
+        // --no-sandbox only sticks when it is on the first CreateAsync in the
+        // process. A failed sandboxed browser cannot adopt it later.
+        if (Program.WebViewNoSandbox)
+        {
+            return new List<WebViewAttempt>
+            {
+                new WebViewAttempt(
+                    "no_sandbox",
+                    GetNoSandboxWebViewUserDataFolder(),
+                    Program.WebViewNoSandboxBrowserArgs)
+            };
+        }
 
         return new List<WebViewAttempt>
         {
-            new WebViewAttempt("default", Path.Combine(cacheRoot, "profile_default"), null),
-
-            new WebViewAttempt("disable_gpu", Path.Combine(tempRoot, "profile_disable_gpu"), "--disable-gpu --disable-gpu-compositing"),
-
-            new WebViewAttempt("swiftshader", Path.Combine(tempRoot, "profile_swiftshader"), "--disable-gpu --use-gl=swiftshader --disable-gpu-compositing"),
-
-            new WebViewAttempt("rc_integrity_off", Path.Combine(tempRoot, "profile_rc_integrity_off"), "--disable-features=RendererCodeIntegrity --disable-gpu --disable-gpu-compositing"),
-
-            new WebViewAttempt("no_sandbox", Path.Combine(tempRoot, "profile_no_sandbox"), "--no-sandbox --disable-gpu --disable-gpu-compositing --disable-features=RendererCodeIntegrity"),
+            new WebViewAttempt("default", GetDefaultWebViewUserDataFolder(), null),
         };
     }
 
@@ -97,13 +107,18 @@ public partial class Form1
         if (!string.IsNullOrWhiteSpace(attempt.BrowserArgs))
             options = new CoreWebView2EnvironmentOptions(attempt.BrowserArgs);
 
-        if (attempt.Name == "default" && options == null && _prewarmedWebViewEnvironment != null)
+        bool canUsePrewarm =
+            _prewarmedWebViewEnvironment != null &&
+            ((attempt.Name == "default" && options == null && !Program.WebViewNoSandbox) ||
+             (attempt.Name == "no_sandbox" && Program.WebViewNoSandbox));
+
+        if (canUsePrewarm)
         {
             var prewarm = _prewarmedWebViewEnvironment;
             _prewarmedWebViewEnvironment = null;
             try
             {
-                return await prewarm.ConfigureAwait(true);
+                return await prewarm!.ConfigureAwait(true);
             }
             catch (Exception ex)
             {
@@ -257,6 +272,7 @@ public partial class Form1
     private void AttachWebViewCoreHandlersAndNavigate()
     {
         if (webView?.CoreWebView2 == null) return;
+        int generation = _webViewHandlerGeneration;
 
         webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
         webView.CoreWebView2.Settings.AreDevToolsEnabled = false;
@@ -279,6 +295,7 @@ public partial class Form1
         webView.CoreWebView2.FrameNavigationStarting += CoreWebView2_FrameNavigationStarting;
         webView.CoreWebView2.ProcessFailed += (s, e) =>
         {
+            if (generation != _webViewHandlerGeneration) return;
             try
             {
                 LogActivity($"[WEBVIEW] ProcessFailed: Kind={e.ProcessFailedKind}");
@@ -302,49 +319,37 @@ public partial class Form1
                 LogActivity("[WEBVIEW] ProcessFailed (exception while logging).");
             }
 
+            try { _lastWebViewExitCode = e.ExitCode; } catch { }
+            try { _lastWebViewFailReason = e.Reason.ToString(); } catch { }
+
             if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.GpuProcessExited)
             {
                 try { LogActivity("[WEBVIEW] GPU process exited (WebView2 will restart it)."); } catch { }
                 return;
             }
 
-            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited
+            bool launchFailed = IsWebViewLaunchFailed(e) || _lastWebViewExitCode == 18;
+            bool renderer = e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited
                 || (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.FrameRenderProcessExited
-                    && IsMainFrameAffectedByProcessFailure(e)))
+                    && IsMainFrameAffectedByProcessFailure(e));
+            bool browserGone = e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited;
+
+            // Sandbox could not create the renderer. GPU profile switches in
+            // this process cannot fix that — relaunch with --no-sandbox.
+            if (!_webViewPageLoaded && (launchFailed || browserGone || renderer))
+            {
+                HandleWebViewStartupFailure($"{e.ProcessFailedKind} {_lastWebViewFailReason} exit={_lastWebViewExitCode}");
+                return;
+            }
+
+            if (renderer)
             {
                 TryReloadAfterRendererCrash();
                 return;
             }
 
-            if (!_webViewRecoveryAttempted && e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
-            {
-                _webViewRecoveryAttempted = true;
-                try { LogActivity("[WEBVIEW] Attempting recovery with next startup profile/flags."); } catch { }
-                try
-                {
-                    this.Invoke(() =>
-                    {
-                        TearDownWebView();
-                        _ = InitializeWebViewFromAttemptList(startIndex: 1);
-                    });
-                }
-                catch { }
-                return;
-            }
-
-            if (_webViewRecoveryAttempted && e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
-            {
-                ShowStartupError(
-                    "WebView2 failed to start (browser process exited).\r\n\r\n" +
-                    "Fixes to try:\r\n" +
-                    "1) Install/repair Microsoft Edge WebView2 Runtime\r\n" +
-                    "2) Update GPU drivers (or try a different GPU)\r\n" +
-                    "3) Delete the app's WebView2 cache folder and relaunch\r\n\r\n" +
-                    $"Cache folders:\r\n- {Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2_Cache_v2")}\r\n" +
-                    $"- {Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2_Cache_v2_recover")}\r\n\r\n" +
-                    "A detailed log was written to Release/Logs/activity.log.",
-                    "WebView2 Startup Failure");
-            }
+            if (browserGone)
+                HandleWebViewStartupFailure($"BrowserProcessExited exit={_lastWebViewExitCode}");
         };
 
         webView.CoreWebView2.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
@@ -353,6 +358,8 @@ public partial class Form1
         webView.CoreWebView2.NavigationCompleted += CoreWebView2_NavigationCompleted;
         webView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
 
+        // This profile is live. A failure while navigating may start the next one.
+        _webViewRestartQueued = false;
         webView.Source = new Uri("https://f76manager.app/index.html");
         LogActivity("[WEBVIEW] Navigating to https://f76manager.app/index.html");
 
@@ -387,6 +394,7 @@ public partial class Form1
         if (_webViewRendererReloadCount >= maxReloads)
         {
             try { LogActivity($"[WEBVIEW] Renderer crash recovery exhausted ({maxReloads} reloads)."); } catch { }
+            HandleWebViewStartupFailure("renderer reloads exhausted");
             return;
         }
 
@@ -400,6 +408,7 @@ public partial class Form1
             catch (Exception ex)
             {
                 try { LogActivity($"[WEBVIEW] Renderer reload failed: {ex.Message}"); } catch { }
+                HandleWebViewStartupFailure("renderer reload failed");
             }
         }
 
@@ -424,6 +433,7 @@ public partial class Form1
             {
                 try { Directory.CreateDirectory(attempt.UserDataFolder); } catch { }
                 await InitializeWebViewWithAttempt(attempt);
+                _webViewAttemptIndex = i;
                 return;
             }
             catch (Exception ex)
@@ -438,23 +448,92 @@ public partial class Form1
                 }
                 catch { }
 
-                if (attempt.Name == "default" && !defaultRetried)
+                if (attempt.Name == "default" && !defaultRetried && !Program.WebViewNoSandbox)
                 {
                     defaultRetried = true;
                     try { LogActivity("[WEBVIEW] Retrying default profile after short delay."); } catch { }
                     await Task.Delay(750).ConfigureAwait(true);
                     i--;
+                    continue;
                 }
             }
         }
 
+        HandleWebViewStartupFailure("all init attempts failed");
+    }
+
+    private static bool IsWebViewLaunchFailed(CoreWebView2ProcessFailedEventArgs e)
+    {
+        try { return e.Reason == CoreWebView2ProcessFailedReason.LaunchFailed; }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Sandbox launch failure (exit 18) cannot be fixed inside this process.
+    /// Relaunch once with --webview-no-sandbox so the first CreateAsync has the flag.
+    /// </summary>
+    private void HandleWebViewStartupFailure(string why)
+    {
+        if (_webViewFailureShown || _webViewRestartQueued) return;
+
+        if (Program.WebViewNoSandbox)
+        {
+            ShowWebViewGiveUp();
+            return;
+        }
+
+        _webViewRestartQueued = true;
+        _webViewHandlerGeneration++;
+        try { LogActivity($"[WEBVIEW] {why}; relaunching with {Program.WebViewNoSandboxArg}."); } catch { }
+
+        try
+        {
+            string exe = Environment.ProcessPath
+                ?? Process.GetCurrentProcess().MainModule?.FileName
+                ?? Application.ExecutablePath;
+            var args = new List<string> { Program.WebViewNoSandboxArg };
+            if (!string.IsNullOrWhiteSpace(InitialNxmLink))
+                args.Add(InitialNxmLink);
+
+            var psi = new ProcessStartInfo(exe)
+            {
+                UseShellExecute = false,
+                WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory
+            };
+            foreach (var a in args)
+                psi.ArgumentList.Add(a);
+
+            Program.ReleaseSingleInstanceMutex();
+            Process.Start(psi);
+            RequestGracefulExit(0);
+        }
+        catch (Exception ex)
+        {
+            _webViewRestartQueued = false;
+            try { LogActivity($"[WEBVIEW] Relaunch failed: {ex.Message}"); } catch { }
+            ShowWebViewGiveUp();
+        }
+    }
+
+    private void ShowWebViewGiveUp()
+    {
+        if (_webViewFailureShown) return;
+        _webViewFailureShown = true;
+        string detail = string.IsNullOrWhiteSpace(_lastWebViewFailReason)
+            ? ""
+            : $"Last failure: {_lastWebViewFailReason}, exit {_lastWebViewExitCode}.\r\n\r\n";
+        string modeNote = Program.WebViewNoSandbox
+            ? "Already relaunched without the WebView2 sandbox.\r\n\r\n"
+            : "Tried the normal profile, then a no-sandbox relaunch.\r\n\r\n";
         ShowStartupError(
-            "WebView2 failed to start after multiple launch attempts.\r\n\r\n" +
-            "This is usually caused by a broken WebView2 Runtime install, GPU/driver issues, or security/injection software.\r\n\r\n" +
+            "WebView2 failed to start (browser process exited).\r\n\r\n" +
+            detail +
+            modeNote +
             "Fixes to try:\r\n" +
-            "1) Repair/reinstall Microsoft Edge WebView2 Runtime\r\n" +
-            "2) Update GPU drivers\r\n" +
-            "3) Temporarily disable overlays / antivirus web protection\r\n\r\n" +
+            "1) Install/repair Microsoft Edge WebView2 Runtime\r\n" +
+            "2) Update GPU drivers (or try a different GPU)\r\n" +
+            "3) Delete the app's WebView2 cache folder and relaunch\r\n\r\n" +
+            $"Cache folder:\r\n- {Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2_Cache_v2")}\r\n\r\n" +
             "A detailed log was written to Release/Logs/activity.log.",
             "WebView2 Startup Failure");
     }
@@ -463,8 +542,14 @@ public partial class Form1
     {
         try 
         {
-            _webViewRecoveryAttempted = false;
+            _webViewAttemptIndex = 0;
+            _webViewHandlerGeneration = 0;
+            _webViewRestartQueued = false;
+            _webViewFailureShown = false;
+            _webViewPageLoaded = false;
             _webViewRendererReloadCount = 0;
+            _lastWebViewExitCode = 0;
+            _lastWebViewFailReason = "";
             await InitializeWebViewFromAttemptList(startIndex: 0);
         }
         catch (Exception ex)
@@ -483,6 +568,7 @@ public partial class Form1
     {
         if (e.IsSuccess)
         {
+            _webViewPageLoaded = true;
             StartupTrace.Mark($"WebView2: NavigationCompleted (appReady={_applicationReady})");
             LogActivity("[WEBVIEW] Navigation Completed. Sending initial data...");
             if (_applicationReady)
@@ -499,16 +585,22 @@ public partial class Form1
             return;
         }
 
+        string status = "(unknown)";
+        string src = "(unknown)";
         try
         {
-            var status = e.WebErrorStatus.ToString();
-            var src = webView?.Source?.ToString() ?? "(unknown)";
+            status = e.WebErrorStatus.ToString();
+            src = webView?.Source?.ToString() ?? "(unknown)";
             LogActivity($"[WEBVIEW] Navigation FAILED. Status={status} Source={src}");
         }
         catch
         {
             LogActivity("[WEBVIEW] Navigation FAILED (exception while logging status).");
         }
+
+        // Empty black window: the control came up but the page never loaded.
+        if (!_webViewPageLoaded)
+            HandleWebViewStartupFailure($"Navigation FAILED Status={status}");
     }
 
     private void CoreWebView2_NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)

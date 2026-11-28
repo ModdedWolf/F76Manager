@@ -259,7 +259,8 @@ public partial class ModManager
             foreach (var (abs, rel) in normalized)
             {
                 string ext = Path.GetExtension(rel).ToLowerInvariant();
-                if (ext is ".dll" or ".ba2") continue;
+                if (ext == ".ba2") continue;
+                if (ext == ".dll" && !IsXscalPluginDll(rel)) continue;
                 incoming[NormalizeStaticRel(rel)] = abs;
             }
             emptyDirs.AddRange(dirs);

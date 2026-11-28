@@ -192,7 +192,8 @@ public partial class ModManager
                     if (!VirtualModMode && normalizedPath.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
                     {
                         string sourcePath = GetFullPath(normalizedPath);
-                        string destPath = Path.Combine(AppPaths.DataPath, normalizedPath.Replace("/", "\\"));
+                        // Stage into Data root so the game can load the bare filename from the INI.
+                        string destPath = Path.Combine(AppPaths.DataPath, Path.GetFileName(normalizedPath));
                         
                         if (File.Exists(sourcePath))
                         {
@@ -208,7 +209,19 @@ public partial class ModManager
                                         TrackManagedFileArtifact(destPath);
                                     }
                                     File.Copy(sourcePath, destPath, true);
-                                    _logger($"[DEPLOY] Staged bundle: {normalizedPath}");
+                                    _logger($"[DEPLOY] Staged bundle: {normalizedPath} -> {Path.GetFileName(normalizedPath)}");
+                                }
+
+                                // Remove stale Data\Bundles\ copy from older deploys.
+                                string staleSubfolder = Path.Combine(AppPaths.DataPath, "Bundles", Path.GetFileName(normalizedPath));
+                                if (File.Exists(staleSubfolder) &&
+                                    !string.Equals(Path.GetFullPath(staleSubfolder), Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
+                                {
+                                    try { File.Delete(staleSubfolder); }
+                                    catch (Exception delEx)
+                                    {
+                                        _logger($"[DEPLOY] Could not remove stale Data\\Bundles copy: {delEx.Message}");
+                                    }
                                 }
                             }
                             catch (Exception ex)
@@ -642,7 +655,8 @@ public partial class ModManager
 
         if (normalizedPath.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
         {
-            return Path.Combine(AppPaths.DataPath, normalizedPath.Replace("/", "\\"));
+            // Game loads archives from Data root, not Data\Bundles.
+            return Path.Combine(AppPaths.DataPath, Path.GetFileName(normalizedPath));
         }
 
         if (normalizedPath.StartsWith("Strings/", StringComparison.OrdinalIgnoreCase))
@@ -704,6 +718,11 @@ public partial class ModManager
         if (name.Equals("Project76Custom.ini", StringComparison.OrdinalIgnoreCase)) return false;
         if (name.Equals("Project76Prefs.ini", StringComparison.OrdinalIgnoreCase)) return false;
 
+        // DLLs: only game-folder shipped libraries are vanilla. Injectors and plugin
+        // DLLs (including Fallout76_*.dll under XSCAL) are mod files.
+        if (Path.GetExtension(name).Equals(".dll", StringComparison.OrdinalIgnoreCase))
+            return IsVanillaGameRootDll(name);
+
         if (name.StartsWith("SeventySix", StringComparison.OrdinalIgnoreCase)) {
              string ext = Path.GetExtension(name).ToLowerInvariant();
              if (ext != ".strings" && ext != ".dlstrings" && ext != ".ilstrings") return true;
@@ -720,6 +739,22 @@ public partial class ModManager
 
         var vanilla = GetBaseArchives();
         return vanilla.Any(v => v.Equals(name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// True when <paramref name="fileName"/> is a DLL that ships beside Fallout76.exe
+    /// and is not a managed game-root injector (dxgi.dll / d3d11.dll).
+    /// </summary>
+    private static bool IsVanillaGameRootDll(string? fileName)
+    {
+        string name = Path.GetFileName(fileName ?? "");
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        if (!Path.GetExtension(name).Equals(".dll", StringComparison.OrdinalIgnoreCase)) return false;
+        if (IsGameRootInjectorName(name)) return false;
+
+        string installRoot = AppPaths.GameInstallRoot;
+        if (string.IsNullOrEmpty(installRoot)) return false;
+        return File.Exists(Path.Combine(installRoot, name));
     }
 
     private List<string> GetBaseArchives()
@@ -784,8 +819,7 @@ public partial class ModManager
         string n = path.Replace("\\", "/").Trim();
         if (n.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase))
             n = n.Substring("Disabled/".Length);
-        if (n.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
-            return n;
+        // Game Data only loads bare archive names (not Bundles/ subpaths).
         return Path.GetFileName(n);
     }
 
@@ -812,6 +846,14 @@ public partial class ModManager
                 string potentialPath = Path.Combine(GetActiveDataPath(), modName);
                 if (File.Exists(potentialPath))
                     filesResult.Add(modName);
+            }
+
+            // Stealth outline creations replace SeventySix - Shaders.ba2; they are not archive-list entries.
+            if (metadata.TryGetValue(key, out var deployMeta) && IsStealthShaderCreation(key, deployMeta))
+            {
+                foreach (string relativePath in filesResult)
+                    processedFiles.Add(relativePath.Replace("\\", "/"));
+                continue;
             }
 
             foreach (string relativePath in filesResult)

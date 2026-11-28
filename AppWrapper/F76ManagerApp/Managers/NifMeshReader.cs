@@ -211,7 +211,7 @@ namespace F76ManagerApp.Managers
             for (int i = 0; i < blockCount; i++)
             {
                 string type = blockTypeIndex[i] >= 0 && blockTypeIndex[i] < types.Length ? types[blockTypeIndex[i]] : "";
-                if (type != "NiNode" && type != "BSFadeNode" && type != "BSLeafAnimNode") continue;
+                if (type != "NiNode" && type != "BSFadeNode" && type != "BSLeafAnimNode" && type != "NiBillboardNode") continue;
                 var block = new BinaryCursor(file) { Position = blockOffset[i] };
                 int blockEnd = blockOffset[i] + blockSizes[i];
                 if (TryReadNode(block, blockEnd, bsVersion, strings, out Xform node))
@@ -319,7 +319,7 @@ namespace F76ManagerApp.Managers
                 string type = blockTypeIndex[i] >= 0 && blockTypeIndex[i] < types.Length ? types[blockTypeIndex[i]] : "";
                 var block = new BinaryCursor(file) { Position = blockOffset[i] };
                 int blockEnd = blockOffset[i] + blockSizes[i];
-                if (type == "NiNode" || type == "BSFadeNode" || type == "BSLeafAnimNode")
+                if (type == "NiNode" || type == "BSFadeNode" || type == "BSLeafAnimNode" || type == "NiBillboardNode")
                 {
                     if (TryReadNode(block, blockEnd, bsVersion, strings, out Xform node))
                         xforms[i] = node;

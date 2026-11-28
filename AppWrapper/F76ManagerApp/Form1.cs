@@ -50,7 +50,6 @@ public partial class Form1 : Form, IMessageFilter
     }
 
     private WebView2? webView;
-    private bool _webViewRecoveryAttempted = false;
     private int _webViewRendererReloadCount;
     private bool _ipcServerStarted;
     private bool _ipcHandleCreatedHooked;
@@ -261,6 +260,7 @@ public partial class Form1 : Form, IMessageFilter
     private string applicationLanguage = "en-US";
     private string uiTheme = "fallout";
     private string archiveKeyName = "auto";
+    private string importModPlacement = "top";
     private string keybindsJson = "";
     private string sevenZipPath = "";
     private string rarExtractorPath = "";

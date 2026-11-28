@@ -130,6 +130,8 @@ public partial class Form1
             if (!deferHeavyWork)
                 SyncTweakValuesFromIni();
             long tIni = swTotal.ElapsedMilliseconds;
+            if (!deferModScan)
+                TrySweepOrphanEspModsIntoActivePreset();
             var modsPayload = deferModScan ? new List<object>() : SafeGetRealMods();
             long tMods = swTotal.ElapsedMilliseconds - tIni;
             var statsPayload = deferModScan ? BuildStatsQuick() : SafeGetRealStats(modsPayload);
@@ -166,6 +168,7 @@ public partial class Form1
                     uiTheme = NormalizeUiTheme(uiTheme),
                     nexusLoggedIn = nexusLoggedIn,
                     archiveKeyName = archiveKeyName,
+                    importModPlacement = ModManager.NormalizeImportModPlacement(importModPlacement),
                     keybinds = ParseKeybindsForWeb(),
                     sevenZipPath = sevenZipPath,
                     rarExtractorPath = rarExtractorPath
@@ -891,6 +894,8 @@ public partial class Form1
                     uiTheme = ThemeIds.Default;
 
                 if (root.TryGetProperty("archiveKeyName", out var akn)) archiveKeyName = akn.GetString() ?? archiveKeyName;
+                if (root.TryGetProperty("importModPlacement", out var imp))
+                    importModPlacement = ModManager.NormalizeImportModPlacement(imp.GetString());
                 if (root.TryGetProperty("keybinds", out var kb) && kb.ValueKind == JsonValueKind.Object)
                     keybindsJson = kb.GetRawText();
                 if (root.TryGetProperty("sevenZipPath", out var szp)) sevenZipPath = szp.GetString() ?? sevenZipPath;
@@ -1331,6 +1336,7 @@ public partial class Form1
             s["gameIntegrityRepairV1"] = gameIntegrityRepairV1;
             s["looseConfigDeployRepairV1"] = looseConfigDeployRepairV1;
             s["archiveKeyName"] = archiveKeyName;
+            s["importModPlacement"] = ModManager.NormalizeImportModPlacement(importModPlacement);
 
             if (!string.IsNullOrWhiteSpace(keybindsJson))
             {
@@ -2163,6 +2169,91 @@ public partial class Form1
         catch (Exception ex)
         {
             LogError($"[PRESETS] Failed to attach imports to active preset: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Shared creations belong on both Steam branches. After a drop on one branch,
+    /// attach Bundles/ keys to the other branch's active preset and enable them there.
+    /// </summary>
+    private void MirrorImportedCreationsToOtherSteamBranch(IEnumerable<string> importedKeys)
+    {
+        if (importedKeys == null) return;
+        if (_platformManager?.CurrentPlatform != GamePlatform.Steam) return;
+
+        var bundleKeys = importedKeys
+            .Select(k => (k ?? "").Replace('\\', '/').Trim())
+            .Where(k => k.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (bundleKeys.Count == 0) return;
+
+        try
+        {
+            _modManager?.EnableSharedCreationKeysOnOtherBranch(bundleKeys);
+
+            bool currentIsPts = _platformManager.IsPts;
+            StashActiveModPresetsForBranch(currentIsPts);
+
+            string otherPresetsJson = currentIsPts ? liveModPresetsJson : ptsModPresetsJson;
+            string otherActive = currentIsPts ? liveActiveModPreset : ptsActiveModPreset;
+            if (string.IsNullOrWhiteSpace(otherPresetsJson))
+                otherPresetsJson = BuildDefaultModPresetsJson();
+            if (string.IsNullOrWhiteSpace(otherActive))
+                otherActive = DefaultModPresetName;
+
+            Dictionary<string, ModPresetState> otherPresets;
+            try
+            {
+                otherPresets = JsonSerializer.Deserialize<Dictionary<string, ModPresetState>>(otherPresetsJson)
+                    ?? new Dictionary<string, ModPresetState>(StringComparer.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                otherPresets = new Dictionary<string, ModPresetState>(StringComparer.OrdinalIgnoreCase);
+            }
+
+            if (!otherPresets.TryGetValue(otherActive, out var preset) || preset == null)
+            {
+                preset = new ModPresetState();
+                otherPresets[otherActive] = preset;
+            }
+
+            preset.Mods ??= new List<string>();
+            preset.Enabled ??= new List<string>();
+            var mods = new HashSet<string>(preset.Mods, StringComparer.OrdinalIgnoreCase);
+            var enabled = new HashSet<string>(preset.Enabled, StringComparer.OrdinalIgnoreCase);
+            int added = 0;
+            foreach (var key in bundleKeys)
+            {
+                if (AppPaths.IsProtectedCoreIniListKey(key)) continue;
+                if (mods.Add(key))
+                {
+                    preset.Mods.Add(key);
+                    added++;
+                }
+                if (enabled.Add(key))
+                    preset.Enabled.Add(key);
+            }
+
+            string serialized = JsonSerializer.Serialize(otherPresets);
+            if (currentIsPts)
+            {
+                liveModPresetsJson = serialized;
+                liveActiveModPreset = otherActive;
+            }
+            else
+            {
+                ptsModPresetsJson = serialized;
+                ptsActiveModPreset = otherActive;
+            }
+
+            SaveSettings();
+            LogActivity($"[PRESETS] Mirrored {added} shared creation(s) to {(currentIsPts ? "Live" : "PTS")} preset '{otherActive}'.");
+        }
+        catch (Exception ex)
+        {
+            LogError($"[PRESETS] Failed to mirror shared creations to the other Steam branch: {ex.Message}");
         }
     }
 

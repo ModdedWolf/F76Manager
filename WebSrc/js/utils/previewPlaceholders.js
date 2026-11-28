@@ -161,41 +161,70 @@ function previewNoticeFooter() {
 
 function renderBundlePlaceholder() {
     return `
-        <div class="bundle-page animate-fade" style="padding:24px;display:flex;flex-direction:column;gap:24px;height:100%;">
-            <div class="mods-toolbar" style="background:var(--bg-surface);border:1px solid var(--border-color);padding:16px 24px;border-radius:12px;display:flex;justify-content:space-between;align-items:center;">
-                <div class="toolbar-left" style="display:flex;align-items:center;gap:16px;">
-                    <div class="header-with-icon" style="display:flex;align-items:center;gap:12px;">
-                        <i data-lucide="archive" style="width:24px;height:24px;color:var(--primary-green);"></i>
-                        <h2 style="margin:0;font-size:1.25rem;font-weight:700;">${t('bundle_creations', 'Creations')}</h2>
-                        <span class="badge" style="background:rgba(255,255,255,0.1);">1</span>
+        <div class="bundle-page mods-page animate-fade">
+            <div class="mods-toolbar">
+                <div class="toolbar-left">
+                    <div class="search-box">
+                        <i data-lucide="search"></i>
+                        <input type="text" disabled placeholder="${t('search_creations_placeholder', 'Search creations…')}" value="">
                     </div>
                 </div>
-                <div class="tool-buttons">
-                    <button type="button" class="btn-secondary" disabled>
-                        <i data-lucide="plus"></i> ${t('create_new_bundle', 'Create New Mod')}
+                <div class="tool-buttons mods-toolbar-actions">
+                    <button type="button" class="btn-secondary btn-deploy-primary" disabled>
+                        <i data-lucide="plus"></i>
+                        <span>${t('create_new_bundle', 'Create New Mod')}</span>
                     </button>
                 </div>
             </div>
-            <div class="bundles-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;flex:1;min-height:0;align-content:start;">
-                <div class="bundle-card widget" style="padding:20px;display:flex;flex-direction:column;gap:16px;position:relative;">
-                    <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-                        <div style="display:flex;gap:12px;align-items:center;">
-                            <div style="width:48px;height:48px;background:rgba(var(--primary-rgb),0.12);border-radius:8px;display:flex;align-items:center;justify-content:center;">
-                                <i data-lucide="package" style="color:var(--primary-green);"></i>
-                            </div>
-                            <div>
-                                <h3 style="margin:0;font-size:1.1rem;">Preview Texture Bundle</h3>
-                                <div style="font-size:0.8rem;color:var(--text-muted);">PreviewBundle.ba2</div>
-                            </div>
-                        </div>
-                        <button type="button" class="btn-icon small" disabled style="width:28px;height:28px;opacity:0.5;">
-                            <i data-lucide="more-vertical" style="width:16px;"></i>
-                        </button>
-                    </div>
-                    <div style="display:flex;gap:8px;margin-top:auto;padding-top:12px;border-top:1px solid rgba(255,255,255,0.05);font-size:0.8rem;color:var(--text-muted);">
-                        <span>${t('in_mod_list', 'In mod list')}</span>
-                        <span style="margin-left:auto;">${t('ba2_archive', 'BA2 archive')}</span>
-                    </div>
+            <div class="mods-list-container">
+                <div class="mods-table-container">
+                    <table class="mods-table">
+                        <colgroup>
+                            <col class="col-drag-handle">
+                            <col class="col-checkbox">
+                            <col class="col-mod-name">
+                            <col class="col-type">
+                            <col class="col-version">
+                            <col class="col-actions">
+                        </colgroup>
+                        <thead>
+                            <tr>
+                                <th style="width:44px"></th>
+                                <th style="width:40px"></th>
+                                <th>${t('name', 'Name')}</th>
+                                <th class="type-col-header">${t('type', 'Type')}</th>
+                                <th class="version-col-header">${t('version', 'Version')}</th>
+                                <th class="actions-col">${t('actions', 'Actions')}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr class="mod-row">
+                                <td class="drag-handle-cell">
+                                    <div class="drag-handle-wrapper"><i data-lucide="grip-vertical"></i></div>
+                                </td>
+                                <td class="checkbox-cell">
+                                    <input type="checkbox" class="mod-select" checked disabled>
+                                </td>
+                                <td class="mod-name-cell">
+                                    <div class="mod-name-wrapper">
+                                        <span class="mod-name">Preview Texture Bundle</span>
+                                        <span class="mod-sep" style="display:none">/</span>
+                                        <span class="mod-filename" style="display:none">PreviewBundle.ba2</span>
+                                    </div>
+                                </td>
+                                <td class="type-cell"><span class="badge badge-ba2">BA2</span></td>
+                                <td class="version-cell"><span class="mod-version-text">1.0</span></td>
+                                <td class="actions-cell">
+                                    <div class="actions-cell-inner">
+                                        <span class="action-slot"></span>
+                                        <span class="action-slot"><button type="button" class="btn-icon" disabled><i data-lucide="more-vertical"></i></button></span>
+                                        <span class="action-slot"><button type="button" class="btn-icon" disabled><i data-lucide="edit-3"></i></button></span>
+                                        <span class="action-slot"><button type="button" class="btn-icon" disabled style="color:var(--danger-red);"><i data-lucide="trash-2"></i></button></span>
+                                    </div>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
             </div>
             ${previewNoticeFooter()}

@@ -95,6 +95,7 @@ export class Settings {
             logsPopoutReopenOnLaunch: true,
             logsPopoutKeepOpen: false
         };
+
         const togglesHtml = Settings.TOGGLES.map(p => {
             const val = ms[p.key];
             const checked = val !== undefined ? val : toggleDefaults[p.key];
@@ -111,8 +112,50 @@ export class Settings {
                     <input type="checkbox" id="${p.id}" ${checked ? 'checked' : ''}>
                     <span class="slider"></span>
                 </label>
-            </div>
-        `; }).join('');
+            </div>`;
+        }).join('');
+
+        const choiceHtml = (label, desc, control) => `
+            <div class="tweak-item">
+                <div class="tweak-info">
+                    <div class="tweak-label">${label}</div>
+                    <div class="tweak-desc">${desc}</div>
+                </div>
+                ${control}
+            </div>`;
+
+        const choicesHtml = [
+            choiceHtml(
+                t('import_mod_placement_label'),
+                t('import_mod_placement_desc'),
+                `<select class="tweak-select" id="import-mod-placement-select">
+                    <option value="top" ${(ms.importModPlacement || 'top') === 'top' ? 'selected' : ''}>${t('import_mod_placement_top')}</option>
+                    <option value="bottom" ${ms.importModPlacement === 'bottom' ? 'selected' : ''}>${t('import_mod_placement_bottom')}</option>
+                    <option value="random" ${ms.importModPlacement === 'random' ? 'selected' : ''}>${t('import_mod_placement_random')}</option>
+                </select>`
+            ),
+            choiceHtml(
+                t('archive_key_label'),
+                t('archive_key_desc'),
+                `<select class="tweak-select" id="archive-key-select">
+                    <option value="auto" ${(ms.archiveKeyName || 'auto') === 'auto' ? 'selected' : ''}>${t('archive_key_auto')}</option>
+                    <option value="sResourceArchive2List" ${ms.archiveKeyName === 'sResourceArchive2List' ? 'selected' : ''}>sResourceArchive2List</option>
+                    <option value="sResourceIndexFileList" ${ms.archiveKeyName === 'sResourceIndexFileList' ? 'selected' : ''}>sResourceIndexFileList</option>
+                </select>`
+            ),
+            choiceHtml(
+                t('config_editor_font_size'),
+                t('config_editor_font_size_desc'),
+                `<input type="number" class="tweak-select" id="config-editor-font-size" min="${CONFIG_EDITOR_FONT_MIN}" max="${CONFIG_EDITOR_FONT_MAX}" step="1" value="${editorFont.size}">`
+            ),
+            choiceHtml(
+                t('config_editor_font_family'),
+                t('config_editor_font_family_desc'),
+                `<select class="tweak-select" id="config-editor-font-family">
+                    ${CONFIG_EDITOR_FONT_FAMILIES.map(f => `<option value="${escapeAttr(f.id)}" ${f.id === editorFont.family ? 'selected' : ''}>${escapeHtml(configEditorFontFamilyLabel(f))}</option>`).join('')}
+                </select>`
+            )
+        ].join('');
 
         const renderPathsPanel = () => `
             <div class="settings-card-inner">
@@ -123,38 +166,9 @@ export class Settings {
 
         const renderPreferencesPanel = () => `
             <div class="settings-card-inner settings-preferences-panel">
-                <div class="preferences-row">
+                <div class="prefs-columns">
                     ${togglesHtml}
-                </div>
-
-                <div class="tweak-item" style="border-top: 1px solid var(--border-color); padding-top: 10px; margin-top: 4px;">
-                    <div class="tweak-info">
-                        <div class="tweak-label">${t('archive_key_label')}</div>
-                        <div class="tweak-desc">${t('archive_key_desc')}</div>
-                    </div>
-                    <select class="tweak-select" id="archive-key-select">
-                        <option value="auto" ${(ms.archiveKeyName || 'auto') === 'auto' ? 'selected' : ''}>${t('archive_key_auto')}</option>
-                        <option value="sResourceArchive2List" ${ms.archiveKeyName === 'sResourceArchive2List' ? 'selected' : ''}>sResourceArchive2List</option>
-                        <option value="sResourceIndexFileList" ${ms.archiveKeyName === 'sResourceIndexFileList' ? 'selected' : ''}>sResourceIndexFileList</option>
-                    </select>
-                </div>
-
-                <div class="tweak-item">
-                    <div class="tweak-info">
-                        <div class="tweak-label">${t('config_editor_font_size')}</div>
-                        <div class="tweak-desc">${t('config_editor_font_size_desc')}</div>
-                    </div>
-                    <input type="number" class="tweak-select" id="config-editor-font-size" min="${CONFIG_EDITOR_FONT_MIN}" max="${CONFIG_EDITOR_FONT_MAX}" step="1" value="${editorFont.size}" style="width: 90px;">
-                </div>
-
-                <div class="tweak-item">
-                    <div class="tweak-info">
-                        <div class="tweak-label">${t('config_editor_font_family')}</div>
-                        <div class="tweak-desc">${t('config_editor_font_family_desc')}</div>
-                    </div>
-                    <select class="tweak-select" id="config-editor-font-family">
-                        ${CONFIG_EDITOR_FONT_FAMILIES.map(f => `<option value="${escapeAttr(f.id)}" ${f.id === editorFont.family ? 'selected' : ''}>${escapeHtml(configEditorFontFamilyLabel(f))}</option>`).join('')}
-                    </select>
+                    ${choicesHtml}
                 </div>
             </div>`;
 
@@ -420,6 +434,10 @@ export class Settings {
             themeEl.value = nextTheme;
         }
 
+        const placementEl = document.getElementById('import-mod-placement-select');
+        const nextPlacement = hostVal('importModPlacement', 'top');
+        if (shouldApply(placementEl, last.importModPlacement, nextPlacement)) placementEl.value = nextPlacement;
+
         const archiveEl = document.getElementById('archive-key-select');
         const nextArchive = hostVal('archiveKeyName', 'auto');
         if (shouldApply(archiveEl, last.archiveKeyName, nextArchive)) archiveEl.value = nextArchive;
@@ -541,6 +559,7 @@ export class Settings {
             };
             Settings.PATHS.forEach(p => { const el = document.getElementById(p.id); if (el) settings[p.key] = el.value; });
             Settings.TOGGLES.forEach(p => { const el = document.getElementById(p.id); if (el) settings[p.key] = el.checked; });
+            settings.importModPlacement = document.getElementById('import-mod-placement-select')?.value ?? 'top';
             settings.archiveKeyName = document.getElementById('archive-key-select')?.value ?? 'auto';
             const fontSizeEl = document.getElementById('config-editor-font-size');
             const fontFamilyEl = document.getElementById('config-editor-font-family');
