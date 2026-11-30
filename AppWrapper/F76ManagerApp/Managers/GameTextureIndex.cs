@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace F76ManagerApp.Managers
 {
@@ -26,6 +28,12 @@ namespace F76ManagerApp.Managers
         private static string _fingerprint = "";
         private static Dictionary<string, IndexedFile> _files = new Dictionary<string, IndexedFile>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, Dictionary<string, string>> ArchiveListings = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+
+        public static int UpdateArchiveNumber(string fileName, string kind)
+        {
+            var m = Regex.Match(Path.GetFileName(fileName ?? ""), @"^SeventySix - (\d+)Update" + Regex.Escape(kind) + @"\.ba2$", RegexOptions.IgnoreCase);
+            return m.Success ? int.Parse(m.Groups[1].Value) : -1;
+        }
 
         public static string Normalize(string path)
         {
@@ -202,13 +210,16 @@ namespace F76ManagerApp.Managers
         private static IEnumerable<string> OrderArchives(List<string> archives)
         {
             var mods = new List<string>();
+            var updates = new List<string>();
             var vanilla = new List<string>();
             foreach (string archive in archives)
             {
                 string name = Path.GetFileName(archive);
                 if (name.StartsWith("SeventySix - ", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (IsVanillaTextureArchive(name) || name.Equals("SeventySix - Materials.ba2", StringComparison.OrdinalIgnoreCase))
+                    if (UpdateArchiveNumber(name, "Textures") >= 0)
+                        updates.Add(archive);
+                    else if (IsVanillaTextureArchive(name) || name.Equals("SeventySix - Materials.ba2", StringComparison.OrdinalIgnoreCase))
                         vanilla.Add(archive);
                 }
                 else
@@ -217,6 +228,7 @@ namespace F76ManagerApp.Managers
                 }
             }
             foreach (string archive in mods) yield return archive;
+            foreach (string archive in updates.OrderByDescending(a => UpdateArchiveNumber(a, "Textures"))) yield return archive;
             foreach (string archive in vanilla) yield return archive;
         }
 

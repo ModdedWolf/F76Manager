@@ -58,11 +58,11 @@ export function mountConfigFontPopover(btn, {
         pop = document.createElement('div');
         pop.className = 'config-font-popover';
         pop.setAttribute('role', 'dialog');
-        pop.setAttribute('aria-label', t('config_editor_font', 'Editor font'));
+        pop.setAttribute('aria-label', t('config_editor_font', 'Editor Font'));
         const hintText = t('config_editor_font_hint', 'Tip: Ctrl + Mouse Wheel in the editor changes the size. Ctrl + 0 resets it.');
         pop.innerHTML = `
             <div class="config-font-head">
-                <h3>${escapeHtml(t('config_editor_font', 'Editor font'))}</h3>
+                <h3>${escapeHtml(t('config_editor_font', 'Editor Font'))}</h3>
                 <div class="config-font-info-wrap">
                     <button type="button" class="config-font-info" id="${idPrefix}-info" aria-expanded="false" aria-controls="${idPrefix}-hint" aria-label="${escapeAttr(hintText)}">
                         <i data-lucide="info"></i>
@@ -70,7 +70,7 @@ export function mountConfigFontPopover(btn, {
                     <div class="config-font-hint" id="${idPrefix}-hint" role="tooltip" hidden>${escapeHtml(hintText)}</div>
                 </div>
             </div>
-            <span class="config-font-label">${escapeHtml(t('config_editor_font_size_label', 'Font size'))}</span>
+            <span class="config-font-label">${escapeHtml(t('config_editor_font_size_label', 'Font Size'))}</span>
             <div class="config-font-stepper">
                 <button type="button" data-font-step="-1" aria-label="-"><i data-lucide="minus"></i></button>
                 <span id="${idPrefix}-size-value" class="config-font-value">${cur.size}px</span>

@@ -49,9 +49,9 @@ export function installPageFind({ views = null } = {}) {
             <button type="button" class="config-find-clear" hidden aria-label="${escapeAttr(t('config_editor_find_clear', 'Clear'))}"><i data-lucide="x"></i></button>
         </div>
         <span class="config-find-count" aria-live="polite"></span>
-        <button type="button" class="config-find-btn" data-find="prev" title="${escapeAttr(t('config_editor_find_prev', 'Previous match'))}" aria-label="${escapeAttr(t('config_editor_find_prev', 'Previous match'))}"><i data-lucide="arrow-up"></i></button>
-        <button type="button" class="config-find-btn" data-find="next" title="${escapeAttr(t('config_editor_find_next', 'Next match'))}" aria-label="${escapeAttr(t('config_editor_find_next', 'Next match'))}"><i data-lucide="arrow-down"></i></button>
-        <button type="button" class="config-find-btn" data-find="case" aria-pressed="false" title="${escapeAttr(t('config_editor_find_case', 'Match case'))}" aria-label="${escapeAttr(t('config_editor_find_case', 'Match case'))}">Aa</button>
+        <button type="button" class="config-find-btn" data-find="prev" title="${escapeAttr(t('config_editor_find_prev', 'Previous Match'))}" aria-label="${escapeAttr(t('config_editor_find_prev', 'Previous Match'))}"><i data-lucide="arrow-up"></i></button>
+        <button type="button" class="config-find-btn" data-find="next" title="${escapeAttr(t('config_editor_find_next', 'Next Match'))}" aria-label="${escapeAttr(t('config_editor_find_next', 'Next Match'))}"><i data-lucide="arrow-down"></i></button>
+        <button type="button" class="config-find-btn" data-find="case" aria-pressed="false" title="${escapeAttr(t('config_editor_find_case', 'Match Case'))}" aria-label="${escapeAttr(t('config_editor_find_case', 'Match Case'))}">Aa</button>
         <button type="button" class="config-find-btn" data-find="close" title="${escapeAttr(t('config_editor_find_close', 'Close'))}" aria-label="${escapeAttr(t('config_editor_find_close', 'Close'))}"><i data-lucide="x"></i></button>
         <div class="page-find-hint" hidden></div>`;
     document.body.appendChild(bar);

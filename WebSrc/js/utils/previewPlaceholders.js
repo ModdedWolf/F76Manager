@@ -62,7 +62,7 @@ function renderModsPlaceholder() {
                 <div class="tool-buttons mods-toolbar-actions">
                     <button type="button" class="btn-secondary btn-deploy-primary" disabled>
                         <i data-lucide="zap"></i>
-                        <span>${t('deploy_mods', 'Deploy mods')}</span>
+                        <span>${t('deploy_mods', 'Deploy Mods')}</span>
                     </button>
                     <button type="button" class="btn-secondary" disabled><i data-lucide="more-horizontal"></i></button>
                 </div>

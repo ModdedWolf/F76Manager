@@ -33,11 +33,39 @@ namespace F76ManagerApp.Managers.Esp
             if (field.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
             return normalizedQuery.Length > 0 && Normalize(field).Contains(normalizedQuery, StringComparison.Ordinal);
         }
+
+        public static string[] Words(string? query)
+        {
+            if (string.IsNullOrWhiteSpace(query)) return Array.Empty<string>();
+            return query
+                .Split(new[] { ' ', '_', '-', '\t' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(w => Singular(Normalize(w)))
+                .Where(w => w.Length > 0)
+                .Distinct()
+                .ToArray();
+        }
+
+        public static bool MatchesWords(string[] words, params string?[] fields)
+        {
+            if (words.Length == 0) return false;
+            string haystack = string.Concat(fields.Select(Normalize));
+            return haystack.Length > 0 && words.All(w => haystack.Contains(w, StringComparison.Ordinal));
+        }
+
+        private static string Singular(string word)
+        {
+            if (word.Length > 4 && word.EndsWith("ies", StringComparison.Ordinal)) return word[..^3] + "y";
+            if (word.Length > 4 && (word.EndsWith("ches", StringComparison.Ordinal) || word.EndsWith("shes", StringComparison.Ordinal) ||
+                                    word.EndsWith("xes", StringComparison.Ordinal) || word.EndsWith("sses", StringComparison.Ordinal)))
+                return word[..^2];
+            if (word.Length > 3 && word.EndsWith('s') && !word.EndsWith("ss", StringComparison.Ordinal)) return word[..^1];
+            return word;
+        }
     }
 
     public sealed class EspCatalog
     {
-        public const string CurrentVersion = "14";
+        public const string CurrentVersion = "15";
         public string Version { get; set; } = CurrentVersion;
         public string SourceEsm { get; set; } = "";
         public long SourceEsmTicks { get; set; }
@@ -198,7 +226,8 @@ namespace F76ManagerApp.Managers.Esp
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
         };
 
-        public static string CachePath => Path.Combine(AppPaths.SettingsFolder, "esp", "catalog.json");
+        public static string CachePath => Path.Combine(AppPaths.SettingsFolder, "esp",
+            AppPaths.IsXbox ? "catalog-xbox.json" : AppPaths.IsPts ? "catalog-pts.json" : "catalog.json");
         public static string ProjectsFolder => Path.Combine(AppPaths.SettingsFolder, "esp", "projects");
 
         public static EspCatalog LoadOrBuild(Action<string>? progress = null, bool force = false)
@@ -213,14 +242,16 @@ namespace F76ManagerApp.Managers.Esp
 
             long esmTicks = File.GetLastWriteTimeUtc(esm).Ticks;
             long stringsTicks = GetStringsTicks(dataPath);
+            string cachePath = CachePath;
 
-            if (!force && File.Exists(CachePath))
+            if (!force && File.Exists(cachePath))
             {
                 try
                 {
-                    var cached = JsonSerializer.Deserialize<EspCatalog>(File.ReadAllText(CachePath), JsonOpts);
+                    var cached = JsonSerializer.Deserialize<EspCatalog>(File.ReadAllText(cachePath), JsonOpts);
                     if (cached != null &&
                         string.Equals(cached.Version, EspCatalog.CurrentVersion, StringComparison.Ordinal) &&
+                        string.Equals(cached.SourceEsm, esm, StringComparison.OrdinalIgnoreCase) &&
                         cached.SourceEsmTicks == esmTicks &&
                         cached.SourceStringsTicks == stringsTicks &&
                         cached.Entries.Count > 0)
@@ -237,6 +268,8 @@ namespace F76ManagerApp.Managers.Esp
             var strings = LoadStrings(dataPath);
             progress?.Invoke("Scanning SeventySix.esm...");
             var catalog = ScanEsm(esm, strings, progress);
+            progress?.Invoke("Checking game meshes...");
+            PruneMissingMeshes(catalog, dataPath);
             catalog.Version = EspCatalog.CurrentVersion;
             catalog.SourceEsm = esm;
             catalog.SourceEsmTicks = esmTicks;
@@ -244,14 +277,14 @@ namespace F76ManagerApp.Managers.Esp
             FinalizeMeshSharing(catalog);
             BuildCategories(catalog);
 
-            Directory.CreateDirectory(Path.GetDirectoryName(CachePath)!);
+            Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
             string json = JsonSerializer.Serialize(catalog, JsonOpts);
             // Parallel tests may race on catalog.json — retry a few times.
             for (int attempt = 0; ; attempt++)
             {
                 try
                 {
-                    File.WriteAllText(CachePath, json);
+                    File.WriteAllText(cachePath, json);
                     break;
                 }
                 catch (IOException) when (attempt < 8)
@@ -1376,12 +1409,24 @@ namespace F76ManagerApp.Managers.Esp
 
         private static string NormalizeMesh(string path)
         {
-            string n = (path ?? "").Replace('\\', '/').Trim().TrimStart('/');
-            if (!n.EndsWith(".nif", StringComparison.OrdinalIgnoreCase))
-                return "";
-            if (!n.StartsWith("meshes/", StringComparison.OrdinalIgnoreCase))
-                n = "meshes/" + n;
-            return n.ToLowerInvariant();
+            string n = EspMeshResolver.NormalizeMesh(path);
+            return n.EndsWith(".nif", StringComparison.Ordinal) ? n : "";
+        }
+
+        private static void PruneMissingMeshes(EspCatalog catalog, string dataPath)
+        {
+            var known = EspMeshResolver.MeshNamesFor(dataPath);
+            if (known.Count == 0) return;
+            bool hasLoose = Directory.Exists(Path.Combine(dataPath, "meshes"));
+            bool Exists(string mesh) =>
+                known.Contains(mesh) ||
+                (hasLoose && File.Exists(Path.Combine(dataPath, mesh.Replace('/', Path.DirectorySeparatorChar))));
+            catalog.Entries.RemoveAll(e =>
+            {
+                if (e.RecordType == "NPC_") return false;
+                e.Parts.RemoveAll(p => !Exists(p.Mesh));
+                return e.Parts.Count == 0;
+            });
         }
 
         private static string Categorize(RawRecord raw)

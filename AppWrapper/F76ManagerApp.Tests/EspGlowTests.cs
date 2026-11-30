@@ -881,7 +881,7 @@ public class EspGlowTests
             minZ = Math.Min(minZ, beamPos[i]);
             maxZ = Math.Max(maxZ, beamPos[i]);
         }
-        Assert.True(maxZ - minZ >= 4000f, $"beam height {maxZ - minZ} should be >= 4000");
+        Assert.True(maxZ - minZ >= EspMarkerFactory.BeamHeight - 1f, $"beam height {maxZ - minZ} should reach {EspMarkerFactory.BeamHeight}");
     }
 
     [Fact]

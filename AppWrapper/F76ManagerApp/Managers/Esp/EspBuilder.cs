@@ -308,10 +308,6 @@ namespace F76ManagerApp.Managers.Esp
             }
         }
 
-        /// <summary>
-        /// Same output as a normal ESP build: a named <c>ESP_*.ba2</c> in BA2 Studio.
-        /// Does not replace any game archive.
-        /// </summary>
         public static EspBuildResult BuildNamedMeshes(string name, EspLook look, IReadOnlyList<string> meshPaths, Action<string>? log = null)
         {
             var result = new EspBuildResult();
@@ -408,7 +404,6 @@ namespace F76ManagerApp.Managers.Esp
         public const string StealthShaderEntry = "shadersfx/shaders012.fxp";
         public const string StealthShaderArchiveName = "SeventySix - Shaders.ba2";
 
-        /// <summary>Meshes win over the shader entry so mixed archives keep the normal item import.</summary>
         public static string ClassifyImportArchive(IEnumerable<string> entryPaths)
         {
             bool hasShader = false;

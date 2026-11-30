@@ -540,6 +540,8 @@ public partial class Form1
             }
         }
 
+        EnsurePtsCreationsSeparated();
+
         await RunVirtualModModeStartupSelfHealAsync().ConfigureAwait(true);
 
         RestoreNexusSession();

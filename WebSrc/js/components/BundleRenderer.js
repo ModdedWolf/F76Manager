@@ -1172,6 +1172,38 @@ function renderFolderChildrenHtml(manager, folderPath) {
     return renderTreeNode(node, folderPath, manager, depth, false);
 }
 
+function getBundleDisplayName(b) {
+    return String(b?.name || b?.originalName || '')
+        .replace(/^Bundles\//i, '')
+        .replace(/\.ba2$/i, '');
+}
+
+function compareBundlesByName(a, b) {
+    const opts = { sensitivity: 'base', numeric: true };
+    const byName = getBundleDisplayName(a).localeCompare(getBundleDisplayName(b), undefined, opts);
+    if (byName !== 0) return byName;
+    return String(a?.originalName || '').localeCompare(String(b?.originalName || ''), undefined, opts);
+}
+
+function sortBundles(manager, bundles) {
+    const list = [...bundles];
+    if (manager.bundlesSortField === 'index') {
+        const orderIndex = new Map();
+        (Array.isArray(manager.bundlesCustomOrder) ? manager.bundlesCustomOrder : []).forEach((key, idx) => {
+            const k = String(key || '');
+            if (k && !orderIndex.has(k)) orderIndex.set(k, idx);
+        });
+        return list.sort((a, b) => {
+            const ai = orderIndex.get(String(a?.originalName || '')) ?? Number.POSITIVE_INFINITY;
+            const bi = orderIndex.get(String(b?.originalName || '')) ?? Number.POSITIVE_INFINITY;
+            if (ai !== bi) return ai - bi;
+            return compareBundlesByName(a, b);
+        });
+    }
+    const dir = manager.bundlesSortOrder === 'desc' ? -1 : 1;
+    return list.sort((a, b) => dir * compareBundlesByName(a, b));
+}
+
 export const BundleRenderer = {
     renderInspectorContent,
     renderInspectorToolbar,
@@ -1192,7 +1224,7 @@ export const BundleRenderer = {
             return this.renderWizard(manager, data);
         }
 
-        const bundles = (data?.mods ?? []).filter(m => m.isBundle);
+        const bundles = sortBundles(manager, (data?.mods ?? []).filter(m => m.isBundle));
 
         if (bundles.length === 0) {
             return `
@@ -1262,7 +1294,7 @@ export const BundleRenderer = {
                                 <tr>
                                     <th style="width: 44px"></th>
                                     <th style="width: 40px"></th>
-                                    <th>${window._t('name')}</th>
+                                    <th class="sortable" data-sort="name">${window._t('name')} ${this.renderBundlesSortIcon(manager, 'name')}</th>
                                     <th class="type-col-header">${window._t('type')}</th>
                                     <th class="version-col-header">${window._t('version')}</th>
                                     <th class="actions-col">${window._t('actions')}</th>
@@ -1286,9 +1318,7 @@ export const BundleRenderer = {
     renderBundleRow(b) {
         const isEnabled = b.status === 'enabled';
         const originalName = b.originalName || '';
-        const displayName = String(b.name || originalName || '')
-            .replace(/^Bundles\//i, '')
-            .replace(/\.ba2$/i, '');
+        const displayName = getBundleDisplayName(b);
         const fileLabel = String(originalName || '').replace(/^Bundles\//i, '');
         const statusText = isEnabled ? window._t('in_mod_list') : window._t('storage_only');
         const displayVersion = (b.version && String(b.version).trim()) ? String(b.version).trim() : '-';
@@ -1300,7 +1330,7 @@ export const BundleRenderer = {
         return `
             <tr class="mod-row bundle-row ${isEnabled ? '' : 'mod-disabled'}" data-name="${safeOriginalNameAttr}" data-status="${safeStatusAttr}" data-search-text="${escapeAttr(searchText)}" draggable="false">
                 <td class="drag-handle-cell">
-                    <div class="drag-handle-wrapper" data-name="${safeOriginalNameAttr}">
+                    <div class="drag-handle-wrapper" draggable="true" data-name="${safeOriginalNameAttr}">
                         <i data-lucide="grip-vertical"></i>
                     </div>
                 </td>
@@ -1342,6 +1372,11 @@ export const BundleRenderer = {
                 </td>
             </tr>
         `;
+    },
+
+    renderBundlesSortIcon(manager, field) {
+        if (manager.bundlesSortField !== field) return '<i data-lucide="chevrons-up-down" class="sort-icon-muted"></i>';
+        return manager.bundlesSortOrder === 'desc' ? '<i data-lucide="chevron-down" class="sort-icon-active"></i>' : '<i data-lucide="chevron-up" class="sort-icon-active"></i>';
     },
 
     renderWizard(manager, data) {

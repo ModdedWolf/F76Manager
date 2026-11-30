@@ -103,6 +103,17 @@ export class BundleManager {
         this._filterTimer = null;
         this._inspectorMetaMinWidth = 0;
         this.lastSearchTerm = '';
+        this.bundlesSortField = localStorage.getItem('bundles_sort_field') === 'index' ? 'index' : 'name';
+        this.bundlesSortOrder = localStorage.getItem('bundles_sort_order') === 'desc' ? 'desc' : 'asc';
+        this.bundlesCustomOrder = this._loadBundlesCustomOrder();
+        this._bundlesDnd = {
+            draggedRow: null,
+            placeholder: null,
+            isReordering: false,
+            dropped: false,
+        };
+        this._bundlesContextRootAbort = null;
+        this._bundlesContextAbort = null;
         this.initGlobalHandlers();
         this.initIpcHandlers();
     }
@@ -140,7 +151,12 @@ export class BundleManager {
 
         if (!this.isCreating) {
             this.setupCreationsSearch();
+            this.setupBundlesSorting();
+            this.setupBundlesRowReordering();
+            this._mountBundlesContextMenu();
             this.filterCreationRowsInPlace((this.lastSearchTerm || '').trim().toLowerCase());
+        } else {
+            this._closeBundlesContextMenu();
         }
 
         if (this.isCreating) {
@@ -206,6 +222,292 @@ export class BundleManager {
         });
         const noMatch = document.getElementById('bundles-no-match');
         if (noMatch) noMatch.hidden = !(term && visible === 0 && rows.length > 0);
+    }
+
+    _loadBundlesCustomOrder() {
+        try {
+            const raw = localStorage.getItem('bundles_custom_order');
+            if (!raw) return [];
+            const parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed.map(String) : [];
+        } catch (_) {
+            return [];
+        }
+    }
+
+    _saveBundlesCustomOrder(next) {
+        try {
+            const arr = Array.isArray(next) ? next.map(String).filter(Boolean) : [];
+            localStorage.setItem('bundles_custom_order', JSON.stringify(arr));
+            this.bundlesCustomOrder = arr;
+        } catch (_) {
+        }
+    }
+
+    _saveBundlesSortPrefs() {
+        try {
+            localStorage.setItem('bundles_sort_field', this.bundlesSortField);
+            localStorage.setItem('bundles_sort_order', this.bundlesSortOrder);
+        } catch (_) {
+        }
+    }
+
+    _syncBundlesSortIcons() {
+        document.querySelectorAll('.bundle-page .mods-table th.sortable').forEach((th) => {
+            th.querySelectorAll('.sort-icon-muted, .sort-icon-active').forEach(icon => icon.remove());
+            th.insertAdjacentHTML('beforeend', BundleRenderer.renderBundlesSortIcon(this, th.dataset.sort));
+        });
+        if (window.lucide) window.lucide.createIcons();
+    }
+
+    setupBundlesSorting() {
+        document.querySelectorAll('.bundle-page .mods-table th.sortable').forEach((th) => {
+            th.addEventListener('click', () => {
+                const field = th.dataset.sort;
+                if (this.bundlesSortField === field) {
+                    this.bundlesSortOrder = this.bundlesSortOrder === 'asc' ? 'desc' : 'asc';
+                } else {
+                    this.bundlesSortField = field;
+                    this.bundlesSortOrder = 'asc';
+                }
+                this._saveBundlesSortPrefs();
+                this.refresh();
+            });
+        });
+    }
+
+    setupBundlesRowReordering() {
+        const tbody = document.getElementById('bundles-list-body');
+        if (!tbody) return;
+
+        tbody.addEventListener('dragstart', (e) => {
+            const handle = e.target.closest('.drag-handle-wrapper');
+            if (!handle) return;
+            const row = handle.closest('tr.bundle-row');
+            if (!row) return;
+
+            this._bundlesDnd.draggedRow = row;
+            this._bundlesDnd.isReordering = true;
+            this._bundlesDnd.dropped = false;
+
+            if (this.bundlesSortField !== 'index') {
+                this.bundlesSortField = 'index';
+                this.bundlesSortOrder = 'asc';
+                this._saveBundlesSortPrefs();
+                this._syncBundlesSortIcons();
+            }
+
+            try {
+                e.dataTransfer?.setData('text/plain', row.dataset.name || '');
+                if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+                if (e.dataTransfer?.setDragImage) e.dataTransfer.setDragImage(row, 0, 0);
+            } catch (_) { }
+
+            setTimeout(() => {
+                if (this._bundlesDnd.draggedRow) {
+                    this._createBundlesPlaceholder(this._bundlesDnd.draggedRow);
+                    this._bundlesDnd.draggedRow.style.display = 'none';
+                }
+            }, 0);
+        });
+
+        tbody.addEventListener('dragover', (e) => {
+            if (!this._bundlesDnd.isReordering) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+            if (!this._bundlesDnd.placeholder) return;
+
+            const afterElement = this._getBundlesDragAfterElement(tbody, e.clientY);
+            const anchor = afterElement || document.getElementById('bundles-no-match');
+            if (anchor && anchor.parentNode === tbody) tbody.insertBefore(this._bundlesDnd.placeholder, anchor);
+            else tbody.appendChild(this._bundlesDnd.placeholder);
+        });
+
+        tbody.addEventListener('drop', (e) => {
+            if (!this._bundlesDnd.isReordering) return;
+            e.preventDefault();
+            e.stopPropagation();
+
+            if (this._bundlesDnd.placeholder && this._bundlesDnd.placeholder.parentNode && this._bundlesDnd.draggedRow) {
+                this._bundlesDnd.placeholder.parentNode.insertBefore(this._bundlesDnd.draggedRow, this._bundlesDnd.placeholder);
+                this._bundlesDnd.placeholder.remove();
+                this._bundlesDnd.draggedRow.style.display = '';
+                this._bundlesDnd.dropped = true;
+
+                const newOrder = Array.from(tbody.querySelectorAll('tr.bundle-row')).map(r => r.dataset.name).filter(Boolean);
+                this._saveBundlesCustomOrder(newOrder);
+            }
+
+            this._cleanupBundlesDrag();
+        });
+
+        tbody.addEventListener('dragend', () => {
+            if (!this._bundlesDnd.isReordering) return;
+            if (!this._bundlesDnd.dropped && this._bundlesDnd.placeholder && this._bundlesDnd.placeholder.parentNode && this._bundlesDnd.draggedRow) {
+                this._bundlesDnd.placeholder.parentNode.insertBefore(this._bundlesDnd.draggedRow, this._bundlesDnd.placeholder);
+            }
+            this._cleanupBundlesDrag();
+        });
+    }
+
+    _createBundlesPlaceholder(row) {
+        if (this._bundlesDnd.placeholder) this._bundlesDnd.placeholder.remove();
+        const ph = document.createElement('tr');
+        ph.classList.add('placeholder');
+        const rect = row.getBoundingClientRect();
+        ph.style.height = `${rect.height}px`;
+        ph.innerHTML = `<td colspan="6"></td>`;
+        this._bundlesDnd.placeholder = ph;
+        row.parentNode?.insertBefore(ph, row);
+    }
+
+    _cleanupBundlesDrag() {
+        if (this._bundlesDnd.placeholder && this._bundlesDnd.placeholder.parentNode) this._bundlesDnd.placeholder.remove();
+        this._bundlesDnd.placeholder = null;
+
+        if (this._bundlesDnd.draggedRow) {
+            this._bundlesDnd.draggedRow.style.display = '';
+            this._bundlesDnd.draggedRow = null;
+        }
+
+        this._bundlesDnd.isReordering = false;
+        this._bundlesDnd.dropped = false;
+    }
+
+    _getBundlesDragAfterElement(container, y) {
+        const draggableElements = [...container.querySelectorAll('tr.bundle-row')].filter(r => r.style.display !== 'none');
+        return draggableElements.reduce((closest, child) => {
+            const box = child.getBoundingClientRect();
+            const offset = y - box.top - box.height / 2;
+            if (offset < 0 && offset > closest.offset) return { offset, element: child };
+            return closest;
+        }, { offset: Number.NEGATIVE_INFINITY }).element;
+    }
+
+    _getCreationTransferTarget() {
+        const data = window.app?.realData || this.data;
+        if (data?.platform !== 'Steam') return null;
+        const target = data?.steamBranch === 'pts' ? 'live' : 'pts';
+        const available = target === 'pts' ? data?.ptsAvailable : data?.liveAvailable;
+        return available === true ? target : null;
+    }
+
+    _getBundleMenuItems(name, status) {
+        const items = [
+            { action: 'edit', icon: 'file-pen', label: window._t('edit_bundle'), run: () => this.startEditBundle(name) },
+            { action: 'rename', icon: 'edit-2', label: window._t('rename'), run: () => window.handleRenameBundle(name) },
+            {
+                action: 'toggle',
+                icon: status === 'enabled' ? 'minus-circle' : 'plus-circle',
+                label: status === 'enabled' ? window._t('remove_from_list') : window._t('add_to_list'),
+                run: () => window.handleToggleBundle(name, status)
+            },
+            { action: 'open-folder', icon: 'folder-open', label: window._t('bundle_open_folder'), run: () => window.handleOpenBundleFolder(name) },
+            { action: 'share', icon: 'share-2', label: window._t('bundle_share'), run: () => window.handleShareBundle(name) },
+            { action: 'promote', icon: 'arrow-right-circle', label: window._t('move_bundle_to_mods'), run: () => window.handlePromoteBundleToMod(name) },
+        ];
+        const transferTarget = this._getCreationTransferTarget();
+        if (transferTarget) {
+            const key = transferTarget === 'pts' ? 'bundle_copy_to_pts' : 'bundle_copy_to_live';
+            const fallback = transferTarget === 'pts' ? 'Copy to PTS' : 'Copy to Live';
+            const translated = window._t(key);
+            items.push({ divider: true });
+            items.push({
+                action: 'transfer',
+                icon: 'arrow-right-left',
+                label: translated && translated !== key ? translated : fallback,
+                run: () => window.chrome?.webview?.postMessage({ type: 'TRANSFER_CREATION', name, target: transferTarget })
+            });
+        }
+        items.push({ divider: true });
+        items.push({ action: 'delete', icon: 'trash-2', label: window._t('delete_file'), danger: true, run: () => window.handleDeleteBundleWithConfirm(name) });
+        return items;
+    }
+
+    _appendBundleMenuItems(menu, name, status, close) {
+        this._getBundleMenuItems(name, status).forEach((item) => {
+            if (item.divider) {
+                const divider = document.createElement('div');
+                divider.className = 'bundle-menu-divider';
+                divider.setAttribute('role', 'separator');
+                menu.appendChild(divider);
+                return;
+            }
+            const el = document.createElement('div');
+            el.className = item.danger ? 'bundle-menu-item danger' : 'bundle-menu-item';
+            el.dataset.action = item.action;
+            el.innerHTML = `<i data-lucide="${escapeMenuText(item.icon)}"></i><span>${escapeMenuText(item.label)}</span>`;
+            el.addEventListener('click', (e) => {
+                e.stopPropagation();
+                close();
+                void item.run();
+            });
+            menu.appendChild(el);
+        });
+    }
+
+    _closeBundlesContextMenu() {
+        document.querySelectorAll('.bundles-row-context-menu').forEach(m => m.remove());
+        if (this._bundlesContextAbort) {
+            this._bundlesContextAbort.abort();
+            this._bundlesContextAbort = null;
+        }
+    }
+
+    _mountBundlesContextMenu() {
+        const tbody = document.getElementById('bundles-list-body');
+        if (this._bundlesContextRootAbort) this._bundlesContextRootAbort.abort();
+        this._bundlesContextRootAbort = null;
+        if (!tbody) return;
+
+        this._bundlesContextRootAbort = new AbortController();
+        const { signal } = this._bundlesContextRootAbort;
+
+        tbody.addEventListener('contextmenu', (e) => {
+            const row = e.target.closest('tr.bundle-row');
+            if (!row || !tbody.contains(row)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            document.querySelectorAll('.bundle-menu-dropdown').forEach(d => d.remove());
+            this._closeBundlesContextMenu();
+
+            this._bundlesContextAbort = new AbortController();
+            const dismissSignal = this._bundlesContextAbort.signal;
+
+            const name = row.dataset.name || '';
+            const status = row.dataset.status || '';
+            const menu = document.createElement('div');
+            menu.className = 'bundle-menu-dropdown file-entry-context-menu bundles-row-context-menu';
+            this._appendBundleMenuItems(menu, name, status, () => this._closeBundlesContextMenu());
+
+            document.body.appendChild(menu);
+            if (window.lucide) window.lucide.createIcons();
+
+            const pad = 8;
+            let left = e.clientX;
+            let top = e.clientY;
+            const mw = menu.offsetWidth || 220;
+            const mh = menu.offsetHeight || 200;
+            if (left + mw > window.innerWidth - pad) left = window.innerWidth - mw - pad;
+            if (top + mh > window.innerHeight - pad) top = window.innerHeight - mh - pad;
+            menu.style.position = 'fixed';
+            menu.style.left = `${Math.max(pad, left)}px`;
+            menu.style.top = `${Math.max(pad, top)}px`;
+            menu.style.zIndex = '10060';
+
+            const closeOnDismiss = (ev) => {
+                if (!menu.contains(ev.target)) this._closeBundlesContextMenu();
+            };
+            setTimeout(() => {
+                document.addEventListener('click', closeOnDismiss, { signal: dismissSignal });
+                document.addEventListener('contextmenu', closeOnDismiss, { signal: dismissSignal });
+                document.addEventListener('scroll', () => this._closeBundlesContextMenu(), { signal: dismissSignal, capture: true });
+                document.addEventListener('keydown', (ev) => {
+                    if (ev.key === 'Escape') this._closeBundlesContextMenu();
+                }, { signal: dismissSignal });
+            }, 0);
+        }, { signal });
     }
 
     getTotalStagedCount() {
@@ -3615,82 +3917,9 @@ export class BundleManager {
 
                 console.log("[NUCLEAR] Opening Bundle Menu for:", name);
 
-                const toggleAction = status === 'enabled' ? window._t('remove_from_list') : window._t('add_to_list');
                 const menu = document.createElement('div');
                 menu.className = 'bundle-menu-dropdown';
-
-                const itemEdit = document.createElement('div');
-                itemEdit.className = 'bundle-menu-item';
-                itemEdit.innerHTML = `<i data-lucide="file-pen" style="width: 14px;"></i> ${window._t('edit_bundle')}`;
-                itemEdit.onclick = (e) => {
-                    e.stopPropagation();
-                    menu.remove();
-                    this.startEditBundle(name);
-                };
-                menu.appendChild(itemEdit);
-                
-                const itemRename = document.createElement('div');
-                itemRename.className = 'bundle-menu-item';
-                itemRename.innerHTML = `<i data-lucide="edit-2" style="width: 14px;"></i> ${window._t('rename')}`;
-                itemRename.onclick = (e) => {
-                    e.stopPropagation();
-                    window.handleRenameBundle(name);
-                };
-                menu.appendChild(itemRename);
-
-                const itemToggle = document.createElement('div');
-                itemToggle.className = 'bundle-menu-item';
-                itemToggle.innerHTML = `<i data-lucide="${status === 'enabled' ? 'minus-circle' : 'plus-circle'}" style="width: 14px;"></i> ${toggleAction}`;
-                itemToggle.onclick = (e) => {
-                     e.stopPropagation();
-                     window.handleToggleBundle(name, status);
-                };
-                menu.appendChild(itemToggle);
-
-                const itemOpenFolder = document.createElement('div');
-                itemOpenFolder.className = 'bundle-menu-item';
-                itemOpenFolder.innerHTML = `<i data-lucide="folder-open" style="width: 14px;"></i> ${window._t('bundle_open_folder')}`;
-                itemOpenFolder.onclick = (e) => {
-                    e.stopPropagation();
-                    window.handleOpenBundleFolder(name);
-                };
-                menu.appendChild(itemOpenFolder);
-
-                const itemShare = document.createElement('div');
-                itemShare.className = 'bundle-menu-item';
-                itemShare.innerHTML = `<i data-lucide="share-2" style="width: 14px;"></i> ${window._t('bundle_share')}`;
-                itemShare.onclick = (e) => {
-                    e.stopPropagation();
-                    window.handleShareBundle(name);
-                };
-                menu.appendChild(itemShare);
-
-                const itemPromote = document.createElement('div');
-                itemPromote.className = 'bundle-menu-item';
-                itemPromote.innerHTML = `<i data-lucide="arrow-right-circle" style="width: 14px;"></i> ${window._t('move_bundle_to_mods')}`;
-                itemPromote.onclick = (e) => {
-                    e.stopPropagation();
-                    void window.handlePromoteBundleToMod(name);
-                };
-                menu.appendChild(itemPromote);
-
-                const itemDelete = document.createElement('div');
-                itemDelete.className = 'bundle-menu-item danger';
-                itemDelete.innerHTML = `<i data-lucide="trash-2" style="width: 14px;"></i> ${window._t('delete_file')}`;
-                itemDelete.onclick = async (e) => {
-                    e.stopPropagation();
-                    const ok = await window.appConfirm({
-                        title: 'Confirmation',
-                        message: window._t('delete_bundle_confirm', name),
-                        okText: window._t('delete'),
-                        cancelText: window._t('cancel'),
-                        danger: true
-                    });
-                    if (ok) {
-                        window.handleDeleteBundleFile(name);
-                    }
-                };
-                menu.appendChild(itemDelete);
+                this._appendBundleMenuItems(menu, name, status, () => menu.remove());
                 
                 document.body.appendChild(menu);
                 if (window.lucide) window.lucide.createIcons();

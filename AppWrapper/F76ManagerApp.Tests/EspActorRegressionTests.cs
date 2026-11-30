@@ -136,6 +136,23 @@ public class EspActorRegressionTests
         }
     }
 
+    [Fact]
+    public void Catalog_lists_only_parts_whose_mesh_exists_in_the_game()
+    {
+        if (!TryGameRoot(out string root)) return;
+        AppPaths.GamePath = root;
+        var catalog = EspCatalogBuilder.LoadOrBuild();
+        var known = EspMeshResolver.MeshNamesFor(AppPaths.DataPath);
+        var missing = catalog.Entries
+            .Where(e => e.RecordType != "NPC_")
+            .SelectMany(e => e.Parts.Select(p => (e.Id, p.Mesh)))
+            .Where(x => !known.Contains(x.Mesh))
+            .Take(10)
+            .ToList();
+        Assert.Empty(missing);
+        Assert.DoesNotContain(catalog.Entries, e => e.Id == "Babylon_Test");
+    }
+
     private static bool TryGameRoot(out string root)
     {
         string[] candidates =

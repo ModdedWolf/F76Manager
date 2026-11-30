@@ -1037,13 +1037,13 @@ input:checked+.slider:before {
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 16px;
 }
 
 .config-page .config-toolbar .toolbar-left .search-box {
     flex: 1;
-    max-width: none;
-    min-width: 0;
+    min-width: 120px;
+    max-width: 280px;
 }
 
 .config-toolbar-deploy-spacer {
@@ -1103,11 +1103,13 @@ input:checked+.slider:before {
 
 .preset-menu-wrap {
     position: relative;
+    display: flex;
+    align-items: center;
     flex-shrink: 0;
 }
 
 .preset-menu-trigger {
-    display: inline-flex;
+    display: flex;
     align-items: center;
     gap: 8px;
     height: 40px;
@@ -1116,9 +1118,11 @@ input:checked+.slider:before {
     border: 1px solid rgba(var(--primary-rgb), 0.15);
     border-radius: 10px;
     color: var(--primary-green);
-    padding: 0 12px;
+    padding: 0 14px;
+    font-family: inherit;
     font-size: 0.9rem;
     font-weight: 700;
+    line-height: 1;
     outline: none;
     cursor: pointer;
     white-space: nowrap;
@@ -1132,7 +1136,8 @@ input:checked+.slider:before {
     border-color: var(--primary-green-dim);
 }
 
-.preset-menu-trigger i {
+.preset-menu-trigger i,
+.preset-menu-trigger svg {
     width: 16px;
     height: 16px;
     opacity: 0.85;
@@ -1217,8 +1222,10 @@ input:checked+.slider:before {
     border: 1px solid rgba(var(--primary-rgb), 0.15);
     background: rgba(0, 0, 0, 0.4);
     color: var(--primary-green);
+    font-family: inherit;
     font-size: 0.9rem;
     font-weight: 700;
+    line-height: 1;
     white-space: nowrap;
     box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.2);
     flex-shrink: 0;
