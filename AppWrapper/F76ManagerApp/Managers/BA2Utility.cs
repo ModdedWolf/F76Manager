@@ -251,6 +251,71 @@ namespace F76ManagerApp.Managers
             return fresh;
         }
 
+        /// <summary>
+        /// Ensures the archive index is cached and returns all normalized entry names.
+        /// </summary>
+        public static IReadOnlyCollection<string> GetCachedEntryNames(string ba2Path)
+        {
+            if (string.IsNullOrWhiteSpace(ba2Path) || !File.Exists(ba2Path))
+                return Array.Empty<string>();
+            var info = new FileInfo(ba2Path);
+            long ticks = info.LastWriteTimeUtc.Ticks;
+            long length = info.Length;
+            if (IndexCache.TryGetValue(ba2Path, out var cached) && cached.Ticks == ticks && cached.Length == length)
+                return cached.ByName.Keys;
+
+            using var fs = new FileStream(ba2Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var br = new BinaryReader(fs);
+            return GetCachedIndex(ba2Path, fs, br).ByName.Keys;
+        }
+
+        /// <summary>
+        /// Non-throwing fast path for reading an entry from a BA2 archive.
+        /// Checks the cached index before opening a FileStream when available.
+        /// </summary>
+        public static bool TryReadEntryBytes(string ba2Path, string entryPath, out byte[] bytes, bool allowUnlimited = false, Action<string> logger = null)
+        {
+            bytes = Array.Empty<byte>();
+            string want = (entryPath ?? "").Replace("\\", "/").TrimStart('/');
+            if (want.Length == 0 || string.IsNullOrWhiteSpace(ba2Path))
+                return false;
+
+            try
+            {
+                if (IndexCache.TryGetValue(ba2Path, out var cached))
+                {
+                    if (!cached.ByName.TryGetValue(want, out var rec))
+                        return false;
+                    if (!allowUnlimited && EstimateRecordSize(cached.Type, rec) > MaxPreviewBytes)
+                        return false;
+
+                    using var fsFast = new FileStream(ba2Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    using var brFast = new BinaryReader(fsFast);
+                    byte[] payloadFast = ReadRecordPayload(fsFast, brFast, cached.Type, rec, logger);
+                    if (payloadFast == null) return false;
+                    bytes = payloadFast;
+                    return true;
+                }
+
+                using var fs = new FileStream(ba2Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var br = new BinaryReader(fs);
+                var index = GetCachedIndex(ba2Path, fs, br);
+                if (!index.ByName.TryGetValue(want, out var record))
+                    return false;
+                if (!allowUnlimited && EstimateRecordSize(index.Type, record) > MaxPreviewBytes)
+                    return false;
+
+                byte[] payload = ReadRecordPayload(fs, br, index.Type, record, logger);
+                if (payload == null) return false;
+                bytes = payload;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static BA2ListResult ListEntries(string ba2Path, Action<string> logger = null)
         {
             try

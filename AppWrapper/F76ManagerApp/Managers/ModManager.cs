@@ -503,10 +503,6 @@ public partial class ModManager
         !string.IsNullOrWhiteSpace(meta.Details) &&
         meta.Details.IndexOf(StealthShaderPatcher.CreationMarker, StringComparison.OrdinalIgnoreCase) >= 0;
 
-    /// <summary>
-    /// True when metadata is tagged, or the BA2 itself carries the stealth outline shader.
-    /// Content probes are limited to ESP_/Stealth creations so the mod list stays fast.
-    /// </summary>
     public bool IsStealthShaderCreation(string? modKey, ModMetadata? meta)
     {
         if (HasStealthShaderTag(meta)) return true;
@@ -518,7 +514,7 @@ public partial class ModManager
         if (!maybeStealth) return false;
         string? path = ResolveCreationBundlePath(modKey ?? "");
         if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
-        return StealthShaderPatcher.TryValidateModArchive(path, out _, out _);
+        return StealthShaderPatcher.IsStealthShaderArchive(path);
     }
 
     public static bool IsStealthShaderCreation(ModMetadata? meta) => HasStealthShaderTag(meta);
@@ -545,10 +541,6 @@ public partial class ModManager
         return File.Exists(fallback) ? fallback : null;
     }
 
-    /// <summary>
-    /// Rebuilds the stealth creation from VisableStealths + saved color when possible,
-    /// then copies it over Data/SeventySix - Shaders.ba2 after backing up vanilla.
-    /// </summary>
     public bool ApplyStealthShaderFromCreation(string modKey, out string? error)
     {
         error = null;
@@ -561,14 +553,14 @@ public partial class ModManager
                 return false;
             }
 
-            TryRebuildStealthCreationBundle(src);
-
             string dataPath = GetActiveDataPath();
             if (string.IsNullOrWhiteSpace(dataPath))
             {
                 error = "Game Data folder is not configured.";
                 return false;
             }
+
+            TryRebuildStealthCreationBundle(src);
 
             string live = Path.Combine(dataPath, StealthShaderPatcher.ArchiveName);
             if (SameFileFingerprint(src, live))
@@ -580,7 +572,7 @@ public partial class ModManager
             string? liveDir = Path.GetDirectoryName(live);
             if (!string.IsNullOrEmpty(liveDir)) Directory.CreateDirectory(liveDir);
             File.Copy(src, live, overwrite: true);
-            try { File.SetLastWriteTimeUtc(live, File.GetLastWriteTimeUtc(src)); } catch { /* best effort */ }
+            try { File.SetLastWriteTimeUtc(live, File.GetLastWriteTimeUtc(src)); } catch { }
             _logger($"[STEALTH] Applied '{modKey}' -> {live}");
             return true;
         }
@@ -592,63 +584,47 @@ public partial class ModManager
         }
     }
 
-    /// <summary>
-    /// Older creations only patched the rim literal. Rebuild from the outline source and
-    /// the saved Stealth Outline color so the whole silhouette uses the picked color.
-    /// </summary>
     private void TryRebuildStealthCreationBundle(string bundlePath)
     {
         try
         {
-            // Each outline keeps its own color; older ones fall back to the last-used settings.
             var saved = StealthOutlineStore.LoadForBundle(bundlePath);
-            string? outlineSrc = saved.SourcePath;
             string color = string.IsNullOrWhiteSpace(saved.Color) ? "#FF0000" : saved.Color;
-            float intensity = Math.Clamp(saved.Intensity <= 0 ? 1f : saved.Intensity, 0.25f, 8f);
-
-            if (string.IsNullOrWhiteSpace(outlineSrc) || !File.Exists(outlineSrc))
-                return;
-            if (!StealthShaderPatcher.TryValidateModArchive(outlineSrc, out _, out _))
-                return;
             if (!TryParseCssColorRgb(color, out float r, out float g, out float b))
                 return;
-
-            float scale = intensity <= 0 ? 1f : intensity;
-            try
+            var options = new StealthShaderOptions
             {
-                var existing = StealthShaderPatcher.ReadShaderFxp(bundlePath);
-                var groups = StealthShaderPatcher.ParseGroups(existing);
-                var refr = groups.Find(g =>
-                    string.Equals(g.Name, StealthShaderPatcher.RefractionGroup, StringComparison.OrdinalIgnoreCase));
-                if (refr != null)
-                {
-                    var body = existing.AsSpan(refr.BodyOffset, refr.BodySize).ToArray();
-                    if (StealthShaderPatcher.TryFindOutlineColor(body, out var hit, out _) &&
-                        StealthShaderPatcher.TryVerifyCloakOnlyPatch(body, out _) &&
-                        ApproxEq(hit.R, r * scale) && ApproxEq(hit.G, g * scale) && ApproxEq(hit.B, b * scale))
-                    {
-                        return;
-                    }
-                }
-            }
-            catch { /* rebuild below */ }
+                R = r,
+                G = g,
+                B = b,
+                Intensity = Math.Clamp(saved.Intensity <= 0 ? 1f : saved.Intensity, 0.25f, 8f),
+                Outline = saved.Outline,
+                OutlineWidth = saved.OutlineWidth,
+                Pattern = saved.Pattern
+            };
 
-            string vanilla = File.Exists(StealthShaderPatcher.VanillaBackupPath)
-                ? StealthShaderPatcher.VanillaBackupPath
-                : outlineSrc;
-            var built = StealthShaderPatcher.Build(vanilla, outlineSrc, r, g, b, intensity, bundlePath);
+            if (!StealthShaderPatcher.TryResolveVanillaSource(out string vanilla, out var vanillaError))
+            {
+                _logger($"[STEALTH] Rebuild skipped: {vanillaError}");
+                return;
+            }
+
+            if (File.Exists(bundlePath) &&
+                File.GetLastWriteTimeUtc(vanilla) <= File.GetLastWriteTimeUtc(bundlePath) &&
+                StealthShaderPatcher.IsCurrentBuild(bundlePath, vanilla, options))
+                return;
+
+            var built = StealthShaderPatcher.Build(vanilla, options, bundlePath);
             if (!built.Ok)
                 _logger($"[STEALTH] Rebuild skipped: {built.Error}");
             else
-                _logger($"[STEALTH] Rebuilt creation bundle with color {color} intensity {intensity}.");
+                _logger($"[STEALTH] Rebuilt {Path.GetFileName(bundlePath)} from the game's shaders ({color}).");
         }
         catch (Exception ex)
         {
             _logger($"[STEALTH] Rebuild from saved color failed: {ex.Message}");
         }
     }
-
-    private static bool ApproxEq(float a, float b) => Math.Abs(a - b) < 0.01f;
 
     private static bool TryParseCssColorRgb(string? css, out float r, out float g, out float b)
     {
@@ -681,16 +657,11 @@ public partial class ModManager
         catch { return false; }
     }
 
-    /// <summary>
-    /// If a stealth-shader creation is enabled, keep Data/SeventySix - Shaders.ba2 in sync with it.
-    /// Retags archives detected by content so later toggles keep working.
-    /// </summary>
     public void SyncEnabledStealthShader()
     {
         try
         {
             var metadata = LoadMetadata();
-            string? enabledKey = null;
             bool metaDirty = false;
             foreach (var kv in metadata)
             {
@@ -701,15 +672,9 @@ public partial class ModManager
                     EnsureStealthShaderTag(kv.Value);
                     metaDirty = true;
                 }
-                enabledKey = kv.Key;
             }
 
             if (metaDirty) SaveMetadata(metadata);
-
-            if (string.IsNullOrEmpty(enabledKey)) return;
-
-            // Always rebuild+apply so a saved pink/etc. replaces older rim-only creations.
-            ApplyStealthShaderFromCreation(enabledKey, out _);
         }
         catch (Exception ex)
         {
@@ -717,9 +682,6 @@ public partial class ModManager
         }
     }
 
-    /// <summary>
-    /// Restores Data/SeventySix - Shaders.ba2 from the managed vanilla backup.
-    /// </summary>
     public bool ClearStealthShaderReplacement(out string? error)
     {
         error = null;
@@ -1196,7 +1158,7 @@ public partial class ModManager
 
 
 
-    private string NormalizeMetadataKey(string raw)
+    private static string NormalizeMetadataKey(string raw)
     {
         string key = (raw ?? "").Replace("\\", "/").Trim();
         while (key.Contains("  ")) key = key.Replace("  ", " ");
@@ -1384,17 +1346,22 @@ public partial class ModManager
     private Dictionary<string, ModMetadata> LoadMetadataFrom(string path)
     {
         try {
-            if (File.Exists(path)) {
-                string json = File.ReadAllText(path);
-                var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-                var loaded = JsonSerializer.Deserialize<Dictionary<string, ModMetadata>>(json, options);
-                var raw = new Dictionary<string, ModMetadata>(loaded ?? new(), StringComparer.OrdinalIgnoreCase);
-                return CanonicalizeMetadata(raw);
-            }
+            return ReadMetadataFile(path);
         } catch (Exception ex) {
             _logger($"[ERROR] Failed to load metadata from {path}: {ex.Message}");
         }
         return new Dictionary<string, ModMetadata>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private Dictionary<string, ModMetadata> ReadMetadataFile(string path)
+    {
+        if (!File.Exists(path))
+            return new Dictionary<string, ModMetadata>(StringComparer.OrdinalIgnoreCase);
+        string json = File.ReadAllText(path);
+        var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        var loaded = JsonSerializer.Deserialize<Dictionary<string, ModMetadata>>(json, options);
+        var raw = new Dictionary<string, ModMetadata>(loaded ?? new(), StringComparer.OrdinalIgnoreCase);
+        return CanonicalizeMetadata(raw);
     }
 
     private void SaveMetadata(Dictionary<string, ModMetadata> metadata) => SaveMetadataTo(AppPaths.ModsMetadataFile, metadata);
@@ -1402,14 +1369,19 @@ public partial class ModManager
     private void SaveMetadataTo(string path, Dictionary<string, ModMetadata> metadata)
     {
         try {
-            var canonical = CanonicalizeMetadata(metadata);
-            string json = JsonSerializer.Serialize(canonical, new JsonSerializerOptions { WriteIndented = true });
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, json);
-            InvalidateModsListCache();
+            WriteMetadataFile(path, metadata);
         } catch (Exception ex) {
             _logger($"[ERROR] Failed to save metadata to {path}: {ex.Message}");
         }
+    }
+
+    private void WriteMetadataFile(string path, Dictionary<string, ModMetadata> metadata)
+    {
+        var canonical = CanonicalizeMetadata(metadata);
+        string json = JsonSerializer.Serialize(canonical, new JsonSerializerOptions { WriteIndented = true });
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, json);
+        InvalidateModsListCache();
     }
 
     public void UpdateModMetadata(string originalName, ModMetadata meta)
@@ -1696,19 +1668,6 @@ public partial class ModManager
                         if (kv.Value != null && kv.Value.IsEnabled && IsStealthShaderCreation(kv.Key, kv.Value))
                             kv.Value.IsEnabled = false;
                     }
-
-                    if (!ApplyStealthShaderFromCreation(stealthKey, out var applyError))
-                    {
-                        stealthMeta.IsEnabled = false;
-                        SaveMetadata(metadata);
-                        errorMessage = applyError ?? "Failed to apply stealth shader.";
-                        _logger($"[ERROR] Stealth apply failed: {errorMessage}");
-                        return false;
-                    }
-                }
-                else if (!ClearStealthShaderReplacement(out var clearError))
-                {
-                    _logger($"[WARN] Stealth restore after disable: {clearError}");
                 }
             }
 
@@ -2049,8 +2008,13 @@ public partial class ModManager
             !f.Contains('/') &&
             f.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase) &&
             sharedBundleNames.Contains(f));
+        var otherBranchMetadata = LoadOtherSteamBranchMetadata();
         foreach (var bundleName in sharedBundleNames)
-            files.Add($"Bundles/{bundleName}");
+        {
+            string bundleKey = $"Bundles/{bundleName}";
+            if (ShouldListCreation(metadata, otherBranchMetadata, bundleKey))
+                files.Add(bundleKey);
+        }
 #if DEBUG
         _logger($"[DEBUG] Found {sharedBundleNames.Count} creation(s) in the shared Bundles folders");
 #endif
@@ -2076,7 +2040,7 @@ public partial class ModManager
 
         files.AddRange(DiscoverGameRootInjectorListPaths());
 
-        Dictionary<string, ModMetadata>? otherPlatformMetadata = null;
+        Dictionary<string, ModMetadata>? otherPlatformMetadata = AppPaths.IsXbox ? null : otherBranchMetadata;
 
         var discoveredKeys = new HashSet<string>(
             files.Select(NormalizeMetadataKey).Where(k => !string.IsNullOrWhiteSpace(k)),
@@ -2324,7 +2288,6 @@ public partial class ModManager
             SaveMetadata(metadata);
         }
 
-        // Enabled stealth creations must replace SeventySix - Shaders.ba2 even if the tag was lost.
         SyncEnabledStealthShader();
 
         mods = mods.OrderBy(m => ((dynamic)m).loadOrder).ThenBy(m => ((dynamic)m).name).ToList();
@@ -4434,65 +4397,6 @@ public partial class ModManager
         return true;
     }
 
-    /// <summary>
-    /// Creations are shared across Steam Live/PTS. Enable the given Bundles/ keys
-    /// in the other branch's mods metadata so a drop on one branch shows on both.
-    /// </summary>
-    public void EnableSharedCreationKeysOnOtherBranch(IEnumerable<string> keys)
-    {
-        if (keys == null) return;
-
-        var bundleKeys = keys
-            .Select(k => NormalizeMetadataKey(k ?? ""))
-            .Where(k => k.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (bundleKeys.Count == 0) return;
-
-        string otherPath = AppPaths.IsPts ? AppPaths.LiveModsMetadataFile : AppPaths.PtsModsMetadataFile;
-        if (string.IsNullOrWhiteSpace(otherPath)) return;
-
-        var other = LoadMetadataFrom(otherPath);
-        bool changed = false;
-        foreach (var bundleKey in bundleKeys)
-        {
-            string fileName = Path.GetFileName(bundleKey);
-            if (string.IsNullOrWhiteSpace(fileName)) continue;
-
-            if (other.ContainsKey(fileName))
-            {
-                other.Remove(fileName);
-                changed = true;
-            }
-
-            if (!other.TryGetValue(bundleKey, out var meta) || meta == null)
-            {
-                other[bundleKey] = new ModMetadata
-                {
-                    Name = Path.GetFileNameWithoutExtension(fileName),
-                    Files = new List<string> { fileName },
-                    IsEnabled = true,
-                    IsBundle = true
-                };
-                changed = true;
-            }
-            else if (!meta.IsEnabled || !meta.IsBundle)
-            {
-                meta.IsEnabled = true;
-                meta.IsBundle = true;
-                if (meta.Files == null || meta.Files.Count == 0)
-                    meta.Files = new List<string> { fileName };
-                changed = true;
-            }
-        }
-
-        if (changed)
-        {
-            SaveMetadataTo(otherPath, other);
-            _logger($"[IMPORT] Enabled {bundleKeys.Count} shared creation(s) on the other Steam branch.");
-        }
-    }
-
     private void RemoveStaleDisabledCopy(string fileName, Dictionary<string, ModMetadata> metadata)
     {
         if (string.IsNullOrWhiteSpace(AppPaths.DisabledModsPath)) return;
@@ -4544,11 +4448,13 @@ public partial class ModManager
             files.AddRange(EnumerateLooseConfigListKeys(activeDataPath));
         }
 
+        var otherBranchMetadata = LoadOtherSteamBranchMetadata();
         foreach (var bundleDir in AppPaths.CreationBundleDirectories())
         {
             if (string.IsNullOrEmpty(bundleDir) || !Directory.Exists(bundleDir)) continue;
             files.AddRange(Directory.GetFiles(bundleDir, "*.ba2")
-                .Select(f => $"Bundles/{Path.GetFileName(f)}"));
+                .Select(f => $"Bundles/{Path.GetFileName(f)}")
+                .Where(k => ShouldListCreation(metadata, otherBranchMetadata, k)));
         }
 
         files.AddRange(DiscoverGameRootInjectorListPaths());
@@ -4697,6 +4603,9 @@ public partial class ModManager
                 metadata[newName] = newMeta;
                 SaveMetadata(metadata);
             }
+
+            if (IsCreationBundlePath(newPath))
+                RekeyCreationOnOtherBranch(removeKey, newName, companionMoves.Select(m => (m.OldKey, m.NewKey)).ToList());
 
             LastRenameFrom = removeKey;
             LastRenameTo = newName;
@@ -5002,9 +4911,11 @@ public partial class ModManager
                               (looseDelMeta.IsLoose || resolvedKey.StartsWith("Loose/", StringComparison.OrdinalIgnoreCase))) ||
                              fileName.StartsWith("Loose/", StringComparison.OrdinalIgnoreCase);
         string looseSafeKey = isLooseDelete ? GetLoosePackSafeKey(resolvedKey) : "";
+        var otherBranchMetadata = LoadOtherSteamBranchMetadata();
 
         foreach (var f in filesToDelete)
         {
+            bool keepSharedCreation = MetadataReferencesCreationFile(otherBranchMetadata, f);
             string cleanF = f.Replace("Disabled/", "").Replace("Bundles/", "").Replace("Strings/", "")
                 .Replace("GameRoot/", "").Replace("CoreIni/", "").Replace("Loose/", "");
             
@@ -5059,6 +4970,12 @@ public partial class ModManager
             {
                 if (File.Exists(path))
                 {
+                    if (keepSharedCreation && IsCreationBundlePath(path))
+                    {
+                        deletedAny = true;
+                        _logger($"[DELETE] Kept shared creation file used on the other Steam branch: {path}");
+                        continue;
+                    }
                     try {
                         if (string.Equals(Path.GetFullPath(path), Path.GetFullPath(activeDataCandidate), StringComparison.OrdinalIgnoreCase))
                             BackUpVanillaIfNeeded(path, f);
@@ -5356,11 +5273,18 @@ public partial class ModManager
     {
         string path = GetFullPath(fileName);
             var metadata = LoadMetadata();
-            
+
             if (File.Exists(path))
             {
-                File.Delete(path);
-                _logger($"[BUNDLE] Permanently deleted bundle file: {fileName}");
+                if (IsCreationBundlePath(path) && MetadataReferencesCreationFile(LoadOtherSteamBranchMetadata(), fileName))
+                {
+                    _logger($"[BUNDLE] Kept shared creation file used on the other Steam branch: {fileName}");
+                }
+                else
+                {
+                    File.Delete(path);
+                    _logger($"[BUNDLE] Permanently deleted bundle file: {fileName}");
+                }
             }
 
             if (metadata.ContainsKey(fileName))

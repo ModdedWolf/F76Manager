@@ -95,19 +95,12 @@ export const ModsRenderer = {
         const receiveUpdatesDisabled = updateModsInAllPresets;
         const receiveUpdatesTitle = receiveUpdatesDisabled
             ? (window._t('preset_receive_updates_global_hint') || "Controlled by 'Update mods in all presets' in Settings")
-            : (window._t('preset_receive_updates') || 'Receive mod updates');
+            : (window._t('preset_receive_updates') || 'Receive Mod Updates');
 
         return `
             <div class="mods-page animate-fade">
                 <div class="mods-toolbar">
                     <div class="toolbar-left">
-                        <a href="https://www.nexusmods.com/games/fallout76" 
-                           class="mods-nexus-link" 
-                           target="_blank" 
-                           rel="noopener noreferrer"
-                           title="Nexus Mods - Fallout 76">
-                            <img src="assets/Nexus.png" alt="Nexus Mods Fallout 76">
-                        </a>
                         <div class="search-box">
                             <i data-lucide="search"></i>
                             <input type="text" id="mods-search" placeholder="${escapeAttr(window._t('search_mods_placeholder'))}" value="${escapeAttr(manager.lastSearchTerm)}">
@@ -115,7 +108,7 @@ export const ModsRenderer = {
                                 <i data-lucide="x"></i>
                             </button>
                         </div>
-                        
+
                         <div class="preset-menu-wrap">
                             <button type="button" class="preset-menu-trigger" id="btn-preset-menu" aria-haspopup="true" aria-expanded="false" title="${escapeAttr(window._t('presets_label') || 'Presets')}">
                                 <span id="preset-menu-label">${escapeHtml(activePreset)}</span>
@@ -137,7 +130,7 @@ export const ModsRenderer = {
                                     ${receiveUpdatesDisabled ? 'disabled' : ''}
                                     title="${escapeAttr(receiveUpdatesTitle)}"
                                     aria-checked="${receiveUpdatesOn ? 'true' : 'false'}">
-                                    <span>${window._t('preset_receive_updates') || 'Receive mod updates'}</span>
+                                    <span>${window._t('preset_receive_updates') || 'Receive Mod Updates'}</span>
                                     ${receiveUpdatesOn ? '<i data-lucide="check"></i>' : '<i data-lucide="download-cloud"></i>'}
                                 </button>
                                 ${isDefaultPreset ? '' : `
@@ -153,6 +146,10 @@ export const ModsRenderer = {
                             <i data-lucide="zap"></i>
                             <span id="btn-deploy-all-label">${enabledCount > 0 ? window._t('deploy_n_mods', enabledCount) : window._t('deploy_mods')}</span>
                         </button>
+                        <button type="button" class="btn-secondary" id="btn-mods-play" title="${escapeAttr(window._t('play_fallout_76') || 'Play Fallout 76')}">
+                            <i data-lucide="play"></i>
+                            <span>${escapeHtml(window._t('keybind_play') || 'Play')}</span>
+                        </button>
                         <div class="mods-actions-menu-wrap">
                             <button type="button" class="btn-secondary mods-actions-trigger" id="btn-mods-actions" aria-haspopup="true" aria-expanded="false" title="${escapeAttr(window._t('actions'))}">
                                 <i data-lucide="more-horizontal"></i>
@@ -161,6 +158,10 @@ export const ModsRenderer = {
                                 <button type="button" class="mods-actions-item" id="mods-action-add-mod">
                                     <i data-lucide="plus"></i>
                                     <span>${window._t('add_mod')}</span>
+                                </button>
+                                <button type="button" class="mods-actions-item" id="mods-action-nexus-browse" title="Nexus Mods - Fallout 76">
+                                    <i data-lucide="external-link"></i>
+                                    <span>Nexus Mods - Fallout 76</span>
                                 </button>
                                 <button type="button" class="mods-actions-item" id="mods-action-bulk-update">
                                     <i data-lucide="download-cloud"></i>
@@ -294,7 +295,7 @@ export const ModsRenderer = {
             <button type="button"
                     class="mod-loose-expand ${expanded ? 'is-expanded' : ''}"
                     data-name="${safeOriginalNameAttr}"
-                    title="${escapeAttr(expanded ? (window._t('loose_mod_collapse') || 'Collapse files') : (window._t('loose_mod_expand') || 'Show files'))}"
+                    title="${escapeAttr(expanded ? (window._t('loose_mod_collapse') || 'Collapse Files') : (window._t('loose_mod_expand') || 'Show Files'))}"
                     aria-expanded="${expanded ? 'true' : 'false'}"
                     onclick="window.toggleLooseModExpand && window.toggleLooseModExpand(this); event.stopPropagation();"
                     onpointerdown="event.stopPropagation();"
@@ -387,11 +388,11 @@ export const ModsRenderer = {
                     <div class="empty-state-icon" style="width: 80px; height: 80px; background: rgba(var(--primary-rgb), 0.1); border-radius: 50%; display: flex; align-items: center; justify-content: center; margin-bottom: 24px;">
                         <i data-lucide="folder-open" style="width: 40px; height: 40px; color: var(--primary-green);"></i>
                     </div>
-                    <h3>${escapeHtml(window._t('preset_empty_title') || 'Preset is empty')}</h3>
+                    <h3>${escapeHtml(window._t('preset_empty_title') || 'Preset Is Empty')}</h3>
                     <p style="color: var(--text-muted); max-width: 400px; line-height: 1.6; margin-bottom: 32px;">${escapeHtml(window._t('preset_empty_hint_files', name) || `No mods in ${name} yet. Add files from Explorer to build this loadout.`)}</p>
                     <button type="button" class="btn primary" id="btn-preset-add-from-files" style="padding: 12px 24px; font-size: 1rem;">
                         <i data-lucide="folder-plus"></i>
-                        ${escapeHtml(window._t('preset_add_from_files') || 'Add mods from files…')}
+                        ${escapeHtml(window._t('preset_add_from_files') || 'Add Mods from Files…')}
                     </button>
                 </div>
             `;

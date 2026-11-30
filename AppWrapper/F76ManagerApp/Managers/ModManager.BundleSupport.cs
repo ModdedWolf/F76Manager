@@ -852,4 +852,206 @@ public partial class ModManager
         _logger($"[BUNDLE] Saved loose mod edit in place: {keepKey}");
         return keepKey;
     }
+
+    public enum CreationTransferResult
+    {
+        Copied,
+        AlreadyPresent,
+        NotFound
+    }
+
+    public Dictionary<string, ModMetadata> LoadOtherSteamBranchMetadata()
+    {
+        if (AppPaths.IsXbox)
+            return new Dictionary<string, ModMetadata>(StringComparer.OrdinalIgnoreCase);
+        return LoadMetadataFrom(AppPaths.GetModsMetadataFile(!AppPaths.IsPts));
+    }
+
+    internal static bool MetadataReferencesCreationFile(IReadOnlyDictionary<string, ModMetadata>? metadata, string keyOrFileName)
+    {
+        if (metadata == null || metadata.Count == 0) return false;
+        string fileName = Path.GetFileName(NormalizeMetadataKey(keyOrFileName ?? ""));
+        if (string.IsNullOrWhiteSpace(fileName)) return false;
+
+        foreach (var kvp in metadata)
+        {
+            if (string.Equals(Path.GetFileName(NormalizeMetadataKey(kvp.Key)), fileName, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (kvp.Value?.Files == null) continue;
+            foreach (var file in kvp.Value.Files)
+            {
+                if (string.Equals(Path.GetFileName(NormalizeMetadataKey(file ?? "")), fileName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    internal static bool ShouldListCreation(
+        IReadOnlyDictionary<string, ModMetadata>? currentBranch,
+        IReadOnlyDictionary<string, ModMetadata>? otherBranch,
+        string bundleKey)
+    {
+        return MetadataReferencesCreationFile(currentBranch, bundleKey) ||
+               !MetadataReferencesCreationFile(otherBranch, bundleKey);
+    }
+
+    internal static CreationTransferResult CopyCreationEntry(
+        IReadOnlyDictionary<string, ModMetadata> source,
+        Dictionary<string, ModMetadata> target,
+        string sourceKey,
+        string targetKey)
+    {
+        if (string.IsNullOrWhiteSpace(sourceKey) ||
+            string.IsNullOrWhiteSpace(targetKey) ||
+            !source.TryGetValue(sourceKey, out var entry) ||
+            entry == null)
+            return CreationTransferResult.NotFound;
+
+        if (MetadataReferencesCreationFile(target, targetKey))
+            return CreationTransferResult.AlreadyPresent;
+
+        target[targetKey] = new ModMetadata
+        {
+            Name = entry.Name,
+            Author = entry.Author,
+            Details = entry.Details,
+            Version = entry.Version,
+            Category = entry.Category,
+            URL = entry.URL,
+            Files = entry.Files != null && entry.Files.Count > 0
+                ? new List<string>(entry.Files)
+                : new List<string> { targetKey },
+            IsBundle = true,
+            IsEnabled = false
+        };
+        return CreationTransferResult.Copied;
+    }
+
+    public CreationTransferResult CopyCreationToOtherBranch(string key, bool targetPts)
+    {
+        string normalized = NormalizeMetadataKey(key ?? "");
+        if (!normalized.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
+            return CreationTransferResult.NotFound;
+
+        var source = ReadMetadataFile(AppPaths.GetModsMetadataFile(!targetPts));
+        string sourceKey = ResolveMetadataKey(source, normalized);
+        string targetPath = AppPaths.GetModsMetadataFile(targetPts);
+        var target = ReadMetadataFile(targetPath);
+
+        var result = CopyCreationEntry(source, target, sourceKey, normalized);
+        if (result == CreationTransferResult.Copied)
+        {
+            WriteMetadataFile(targetPath, target);
+            _logger($"[BUNDLE] Copied creation '{normalized}' to {(targetPts ? "Steam PTS" : "Steam Live")}.");
+        }
+        return result;
+    }
+
+    internal static List<string> PlanPtsCreationCleanup(
+        IReadOnlyDictionary<string, ModMetadata> ptsMetadata,
+        IReadOnlyDictionary<string, ModMetadata> liveMetadata,
+        Func<string, bool> creationFileExists)
+    {
+        var liveKeys = new HashSet<string>(
+            liveMetadata.Keys.Select(NormalizeMetadataKey),
+            StringComparer.OrdinalIgnoreCase);
+        var remove = new List<string>();
+        foreach (var kvp in ptsMetadata)
+        {
+            string key = NormalizeMetadataKey(kvp.Key);
+            if (!key.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase)) continue;
+            string fileName = Path.GetFileName(key);
+            bool missing = string.IsNullOrWhiteSpace(fileName) || !creationFileExists(fileName);
+            bool disabledLiveCopy = liveKeys.Contains(key) && kvp.Value?.IsEnabled != true;
+            if (missing || disabledLiveCopy)
+                remove.Add(kvp.Key);
+        }
+        return remove;
+    }
+
+    public List<string> RunPtsCreationSeparationCleanup()
+    {
+        string ptsPath = AppPaths.PtsModsMetadataFile;
+        if (!File.Exists(ptsPath)) return new List<string>();
+
+        var pts = ReadMetadataFile(ptsPath);
+        var live = ReadMetadataFile(AppPaths.LiveModsMetadataFile);
+        var remove = PlanPtsCreationCleanup(pts, live, CreationFileExistsInAnyBundleFolder);
+        if (remove.Count == 0) return remove;
+
+        foreach (var key in remove)
+            pts.Remove(key);
+        WriteMetadataFile(ptsPath, pts);
+        return remove;
+    }
+
+    private static bool CreationFileExistsInAnyBundleFolder(string fileName)
+    {
+        foreach (var dir in AppPaths.CreationBundleDirectories())
+        {
+            if (!string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, fileName)))
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool RekeyCreationEntry(
+        Dictionary<string, ModMetadata> metadata,
+        string oldKey,
+        string newKey,
+        IReadOnlyList<(string From, string To)>? companionRenames)
+    {
+        if (string.IsNullOrWhiteSpace(oldKey) || string.IsNullOrWhiteSpace(newKey)) return false;
+        if (!metadata.TryGetValue(oldKey, out var meta) || meta == null) return false;
+
+        var fileMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        void Map(string from, string to)
+        {
+            string fromName = Path.GetFileName(NormalizeMetadataKey(from ?? ""));
+            string toName = Path.GetFileName(NormalizeMetadataKey(to ?? ""));
+            if (!string.IsNullOrWhiteSpace(fromName) && !string.IsNullOrWhiteSpace(toName))
+                fileMap[fromName] = toName;
+        }
+        Map(oldKey, newKey);
+        foreach (var (from, to) in companionRenames ?? Array.Empty<(string, string)>())
+            Map(from, to);
+
+        metadata.Remove(oldKey);
+        if (string.Equals(meta.Name, Path.GetFileNameWithoutExtension(NormalizeMetadataKey(oldKey)), StringComparison.OrdinalIgnoreCase))
+            meta.Name = Path.GetFileNameWithoutExtension(NormalizeMetadataKey(newKey));
+        meta.Files = (meta.Files ?? new List<string>())
+            .Select(f =>
+            {
+                string norm = NormalizeMetadataKey(f ?? "");
+                string name = Path.GetFileName(norm);
+                return fileMap.TryGetValue(name, out var renamed)
+                    ? norm.Substring(0, norm.Length - name.Length) + renamed
+                    : norm;
+            })
+            .Where(f => !string.IsNullOrWhiteSpace(f))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        metadata[newKey] = meta;
+        return true;
+    }
+
+    private void RekeyCreationOnOtherBranch(string oldKey, string newKey, IReadOnlyList<(string From, string To)> companionRenames)
+    {
+        if (AppPaths.IsXbox) return;
+        string otherPath = AppPaths.GetModsMetadataFile(!AppPaths.IsPts);
+        if (!File.Exists(otherPath)) return;
+        try
+        {
+            var other = ReadMetadataFile(otherPath);
+            if (!RekeyCreationEntry(other, NormalizeMetadataKey(oldKey), NormalizeMetadataKey(newKey), companionRenames))
+                return;
+            WriteMetadataFile(otherPath, other);
+            _logger($"[MODS] Renamed {oldKey} to {newKey} on the other Steam branch too.");
+        }
+        catch (Exception ex)
+        {
+            _logger($"[MODS] Could not rename {oldKey} on the other Steam branch: {ex.Message}");
+        }
+    }
 }

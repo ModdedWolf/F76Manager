@@ -7,10 +7,6 @@ using F76ManagerApp.Managers.Esp;
 using Xunit;
 using Xunit.Abstractions;
 
-/// <summary>
-/// Cloaking-enemy coverage, actor Outline safety (Rim-style copies), marker-host
-/// rules, and bisect packs for in-game crash testing.
-/// </summary>
 public class EspCloakSurviveTests
 {
     private readonly ITestOutputHelper _out;
@@ -69,7 +65,6 @@ public class EspCloakSurviveTests
         Directory.CreateDirectory(work);
         try
         {
-            // Head = marker host; arm = not.
             foreach (var (mesh, expectMarker) in new[]
             {
                 ("meshes/actors/robot/parts/headassaultron.nif", true),
@@ -128,7 +123,6 @@ public class EspCloakSurviveTests
         Assert.True(EspAttachFrame.TryResolve(
             head, headNif, skel, new[] { torso, head }, MeshLoad, out var headFrame, out var warn), warn);
         Assert.False(headFrame.IsIdentity);
-        // Head chains through torso Chest — attach Z should sit well above the pelvis.
         Assert.True(headFrame.Tz > 40f, $"head attach Z {headFrame.Tz}");
 
         Assert.True(EspAttachFrame.TryResolve(
@@ -189,7 +183,6 @@ public class EspCloakSurviveTests
             Assert.True(actor.Tz + 0.5f >= assembledTop + look.MarkerGap,
                 $"tip {actor.Tz} vs top {assembledTop} + gap {look.MarkerGap}");
 
-            // Offset round-trip
             look.MarkerOffsetZ = 20f;
             look.MarkerRotYaw = 15f;
             var outcome2 = EspBuilder.ProcessMesh(
@@ -263,7 +256,6 @@ public class EspCloakSurviveTests
         Assert.True(EspAttachFrame.TryResolve(
             head, headNif, skel, new[] { torso, head }, MeshLoad, out var headFrame, out var warn), warn);
 
-        // Zero-offset base (what ESP_PREVIEW_MESH puts in markers.arrow).
         var baseLook = new EspLook
         {
             Mode = "outline", Marker = "arrow", MarkerHeight = 1.5f,
@@ -293,7 +285,6 @@ public class EspCloakSurviveTests
             out float nodeTx, out float nodeTy, out float nodeTz, out float[] nodeRot,
             out float editTx, out float editTy, out float editTz, out _));
 
-        // Viewer: tip = markers.arrow base + look offset; rotation = Euler in actor space.
         Assert.InRange(editTx - (baseTx + editLook.MarkerOffsetX), -0.25f, 0.25f);
         Assert.InRange(editTy - (baseTy + editLook.MarkerOffsetY), -0.25f, 0.25f);
         Assert.InRange(editTz - (baseTz + editLook.MarkerOffsetZ), -0.25f, 0.25f);
@@ -314,7 +305,6 @@ public class EspCloakSurviveTests
         Directory.CreateDirectory(work);
         try
         {
-            // Build uses the same placement routine; actor rotation must match Euler.
             var outcome = EspBuilder.ProcessMesh(
                 head, headNif, editLook, work, new HashSet<string>(StringComparer.OrdinalIgnoreCase),
                 skeletonMesh: skel, siblingMeshes: new[] { head, torso });
@@ -335,7 +325,6 @@ public class EspCloakSurviveTests
             Assert.InRange(actor.R8 - euler.R8, -0.05f, 0.05f);
             Assert.True(EspAttachFrame.UpDotWorldZ(actor) >= 0.9f);
 
-            // Same build without the Z offset — tip should drop by ~MarkerOffsetZ.
             var noZ = new EspLook
             {
                 Mode = editLook.Mode, Marker = "arrow", MarkerHeight = 1.5f,
@@ -453,7 +442,6 @@ public class EspCloakSurviveTests
         foreach (var (name, items, look) in packs)
             Emit(name, items, look);
 
-        // Combined safe pack after crash fix: core Assaultron + creatures.
         Emit("CloakTest_Safe", creatures.Concat(assaultron).ToList(), Look("outline", "arrow"));
     }
 

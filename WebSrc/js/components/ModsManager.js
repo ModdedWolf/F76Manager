@@ -308,9 +308,9 @@ export class ModsManager {
                 <button type="button" class="config-find-clear" id="mod-config-find-clear" hidden aria-label="${escapeAttr(t('config_editor_find_clear', 'Clear'))}"><i data-lucide="x"></i></button>
             </div>
             <span id="mod-config-find-count" class="config-find-count" aria-live="polite"></span>
-            <button type="button" class="config-find-btn" data-find="prev" title="${escapeAttr(t('config_editor_find_prev', 'Previous match'))}" aria-label="${escapeAttr(t('config_editor_find_prev', 'Previous match'))}"><i data-lucide="arrow-up"></i></button>
-            <button type="button" class="config-find-btn" data-find="next" title="${escapeAttr(t('config_editor_find_next', 'Next match'))}" aria-label="${escapeAttr(t('config_editor_find_next', 'Next match'))}"><i data-lucide="arrow-down"></i></button>
-            <button type="button" class="config-find-btn" data-find="case" aria-pressed="false" title="${escapeAttr(t('config_editor_find_case', 'Match case'))}" aria-label="${escapeAttr(t('config_editor_find_case', 'Match case'))}">Aa</button>
+            <button type="button" class="config-find-btn" data-find="prev" title="${escapeAttr(t('config_editor_find_prev', 'Previous Match'))}" aria-label="${escapeAttr(t('config_editor_find_prev', 'Previous Match'))}"><i data-lucide="arrow-up"></i></button>
+            <button type="button" class="config-find-btn" data-find="next" title="${escapeAttr(t('config_editor_find_next', 'Next Match'))}" aria-label="${escapeAttr(t('config_editor_find_next', 'Next Match'))}"><i data-lucide="arrow-down"></i></button>
+            <button type="button" class="config-find-btn" data-find="case" aria-pressed="false" title="${escapeAttr(t('config_editor_find_case', 'Match Case'))}" aria-label="${escapeAttr(t('config_editor_find_case', 'Match Case'))}">Aa</button>
             <button type="button" class="config-find-btn" data-find="close" title="${escapeAttr(t('config_editor_find_close', 'Close'))}" aria-label="${escapeAttr(t('config_editor_find_close', 'Close'))}"><i data-lucide="x"></i></button>`;
         const host = overlay.querySelector('.config-editor-main') || overlay;
         host.appendChild(bar);
@@ -932,6 +932,15 @@ export class ModsManager {
             }, { signal });
         }
 
+        document.getElementById('mods-action-nexus-browse')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this._closeModsActionsMenu();
+            window.chrome?.webview?.postMessage({
+                type: 'OPEN_IN_BROWSER',
+                url: 'https://www.nexusmods.com/games/fallout76'
+            });
+        }, { signal });
+
         document.getElementById('mods-action-badge-color')?.addEventListener('click', (e) => {
             e.stopPropagation();
             this._closeModsActionsMenu();
@@ -958,8 +967,8 @@ export class ModsManager {
             this._closeModsActionsMenu();
             const oldName = this.modGroupsManager.getActiveName();
             const next = await window.appPrompt({
-                title: window._t('preset_rename') || 'Rename preset',
-                promptLabel: window._t('preset_rename_prompt') || 'Rename preset:',
+                title: window._t('preset_rename') || 'Rename Preset',
+                promptLabel: window._t('preset_rename_prompt') || 'Rename Preset:',
                 defaultValue: oldName,
                 okText: window._t('save') || 'Save'
             });
@@ -2787,6 +2796,15 @@ export class ModsManager {
         }
 
         this._mountModsActionsMenu();
+
+        const btnModsPlay = document.getElementById('btn-mods-play');
+        if (btnModsPlay) {
+            btnModsPlay.addEventListener('click', () => {
+                if (window.chrome?.webview) {
+                    window.chrome.webview.postMessage({ type: 'LAUNCH_GAME' });
+                }
+            });
+        }
 
         const btnDeployAll = document.getElementById('btn-deploy-all');
         if (btnDeployAll) {

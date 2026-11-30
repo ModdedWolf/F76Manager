@@ -9,7 +9,48 @@ namespace F76ManagerApp;
 public partial class Form1
 {
     private EspCatalog? _espCatalog;
+    private Dictionary<string, EspEntry>? _espCatalogById;
     private readonly object _espGate = new();
+    private int _latestEspEntryPreviewRequestId;
+
+    private static Dictionary<string, EspEntry> BuildEspCatalogIndex(EspCatalog catalog)
+    {
+        var map = new Dictionary<string, EspEntry>(catalog.Entries.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var e in catalog.Entries)
+        {
+            if (!string.IsNullOrWhiteSpace(e.Id))
+                map.TryAdd(e.Id, e);
+        }
+        return map;
+    }
+
+    private EspCatalog GetOrLoadEspCatalog(out Dictionary<string, EspEntry> byId, Action<string>? onProgress = null)
+    {
+        lock (_espGate)
+        {
+            if (_espCatalog == null)
+            {
+                _espCatalog = EspCatalogBuilder.LoadOrBuild(onProgress);
+                _espCatalogById = BuildEspCatalogIndex(_espCatalog);
+            }
+            else if (_espCatalogById == null)
+            {
+                _espCatalogById = BuildEspCatalogIndex(_espCatalog);
+            }
+            byId = _espCatalogById;
+            return _espCatalog;
+        }
+    }
+
+    private void ResetEspCatalog()
+    {
+        lock (_espGate)
+        {
+            _espCatalog = null;
+            _espCatalogById = null;
+        }
+        SendMessageToWeb(JsonSerializer.Serialize(new { type = "ESP_CATALOG_RESET" }));
+    }
 
     private void HandleEspMessages(string type, JsonElement root)
     {
@@ -57,9 +98,6 @@ public partial class Form1
             case "ESP_PICK_IMPORT_BA2":
                 HandleEspPickImportBa2();
                 break;
-            case "ESP_IMPORT_SHADER_BA2":
-                HandleEspImportShaderBa2(root);
-                break;
             case "ESP_STEALTH_GET":
                 HandleEspStealthGet(root);
                 break;
@@ -68,9 +106,6 @@ public partial class Form1
                 break;
             case "ESP_STEALTH_DELETE":
                 HandleEspStealthDelete(root);
-                break;
-            case "ESP_STEALTH_PICK_SOURCE":
-                HandleEspStealthPickSource(root);
                 break;
             case "ESP_STEALTH_APPLY":
                 HandleEspStealthApply(root);
@@ -90,7 +125,13 @@ public partial class Form1
             {
                 SendEspStatus("Scanning game data for ESP catalog...");
                 var catalog = EspCatalogBuilder.LoadOrBuild(msg => SendEspStatus(msg), force);
-                lock (_espGate) _espCatalog = catalog;
+                var byId = BuildEspCatalogIndex(catalog);
+                lock (_espGate)
+                {
+                    _espCatalog = catalog;
+                    _espCatalogById = byId;
+                }
+                EspMeshResolver.WarmUpAsync();
                 SendEspCatalogSummary(catalog);
                 SendEspStatus($"Catalog ready: {catalog.Entries.Count} entries.");
             }
@@ -113,12 +154,8 @@ public partial class Form1
         {
             try
             {
-                EspCatalog catalog;
-                lock (_espGate)
-                {
-                    catalog = _espCatalog ?? EspCatalogBuilder.LoadOrBuild(msg => SendEspStatus(msg));
-                    _espCatalog = catalog;
-                }
+                var catalog = GetOrLoadEspCatalog(out _, msg => SendEspStatus(msg));
+                EspMeshResolver.WarmUpAsync();
                 SendEspCatalogSummary(catalog);
             }
             catch (Exception ex)
@@ -228,16 +265,9 @@ public partial class Form1
         {
             try
             {
-                EspCatalog catalog;
-                lock (_espGate)
-                {
-                    catalog = _espCatalog ?? EspCatalogBuilder.LoadOrBuild();
-                    _espCatalog = catalog;
-                }
+                GetOrLoadEspCatalog(out var byId);
 
-                var entry = catalog.Entries.FirstOrDefault(e =>
-                    string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase));
-                if (entry == null)
+                if (!byId.TryGetValue(id!, out var entry))
                 {
                     SendMessageToWeb(JsonSerializer.Serialize(new
                     {
@@ -249,8 +279,7 @@ public partial class Form1
                 }
 
                 var shareNames = entry.SharesMeshWith
-                    .Select(sid => catalog.Entries.FirstOrDefault(e =>
-                        string.Equals(e.Id, sid, StringComparison.OrdinalIgnoreCase))?.Name ?? sid)
+                    .Select(sid => byId.TryGetValue(sid, out var sharedEntry) ? (sharedEntry.Name ?? sid) : sid)
                     .Where(n => !string.IsNullOrWhiteSpace(n))
                     .Take(12)
                     .ToList();
@@ -363,6 +392,7 @@ public partial class Form1
     {
         string q = (search ?? "").Trim();
         string nq = EspSearch.Normalize(q);
+        string[] words = EspSearch.Words(q);
         bool hasQ = q.Length > 0;
         string componentFilter = "";
         string cat = category ?? "";
@@ -393,7 +423,9 @@ public partial class Form1
                 bool hit =
                     EspSearch.Matches(e.Name, q, nq) ||
                     EspSearch.Matches(e.EditorId, q, nq) ||
-                    e.Components.Any(c => EspSearch.Matches(c, q, nq));
+                    e.Components.Any(c => EspSearch.Matches(c, q, nq)) ||
+                    EspSearch.MatchesWords(words, e.Name, e.EditorId) ||
+                    e.Components.Any(c => EspSearch.MatchesWords(words, c));
                 if (!hit) continue;
             }
 
@@ -424,10 +456,18 @@ public partial class Form1
             catch { look = new EspLook(); }
         }
 
+        bool isEntryPreview = !string.IsNullOrWhiteSpace(entryId);
+        if (isEntryPreview && requestId > 0)
+            System.Threading.Interlocked.Exchange(ref _latestEspEntryPreviewRequestId, requestId);
+
         Task.Run(() =>
         {
             try
             {
+                if (isEntryPreview && requestId > 0 &&
+                    System.Threading.Volatile.Read(ref _latestEspEntryPreviewRequestId) != requestId)
+                    return;
+
                 if (!EspMeshResolver.TryReadMesh(mesh!, out var bytes, out var source))
                 {
                     SendMessageToWeb(JsonSerializer.Serialize(new
@@ -440,15 +480,15 @@ public partial class Form1
                     return;
                 }
 
-                EspCatalog? catalog;
-                lock (_espGate) catalog = _espCatalog;
-                catalog ??= EspCatalogBuilder.LoadOrBuild();
+                if (isEntryPreview && requestId > 0 &&
+                    System.Threading.Volatile.Read(ref _latestEspEntryPreviewRequestId) != requestId)
+                    return;
+
+                GetOrLoadEspCatalog(out var byId);
 
                 string? skeleton = null;
                 var siblings = new List<string>();
-                if (!string.IsNullOrWhiteSpace(entryId) &&
-                    catalog.Entries.FirstOrDefault(e =>
-                        string.Equals(e.Id, entryId, StringComparison.OrdinalIgnoreCase)) is { } entry)
+                if (isEntryPreview && byId.TryGetValue(entryId!, out var entry))
                 {
                     skeleton = entry.SkeletonMesh;
                     foreach (var p in entry.Parts)
@@ -742,9 +782,12 @@ public partial class Form1
                 if (!bundleKey.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
                     bundleKey = "Bundles/" + fileName;
 
-                string displayName = string.IsNullOrWhiteSpace(request.Name)
+                string typedName = (request.Name ?? "").Trim();
+                string displayName = typedName.Length == 0
                     ? Path.GetFileNameWithoutExtension(fileName)
-                    : request.Name.Trim();
+                    : typedName.StartsWith("ESP_", StringComparison.OrdinalIgnoreCase)
+                        ? typedName
+                        : "ESP_" + typedName;
 
                 void FinishOnUi()
                 {
@@ -886,11 +929,25 @@ public partial class Form1
 
             var meta = _modManager.LoadMetadataPublic() ??
                        new Dictionary<string, ModManager.ModMetadata>(StringComparer.OrdinalIgnoreCase);
+            var otherBranchMeta = _modManager.LoadOtherSteamBranchMetadata();
             bool metaDirty = false;
+            var visibleNames = new List<string>();
 
             foreach (var name in fileNames)
             {
                 string bundleKey = "Bundles/" + name;
+                bool hasEntry = meta.TryGetValue(bundleKey, out var current) && current != null;
+                if (!hasEntry)
+                {
+                    if (ModManager.MetadataReferencesCreationFile(meta, bundleKey))
+                    {
+                        visibleNames.Add(name);
+                        continue;
+                    }
+                    if (ModManager.MetadataReferencesCreationFile(otherBranchMeta, bundleKey))
+                        continue;
+                }
+                visibleNames.Add(name);
                 string? ba2Path = null;
                 foreach (var dir in AppPaths.CreationBundleDirectories())
                 {
@@ -900,11 +957,10 @@ public partial class Form1
                 }
 
                 bool stealth = !string.IsNullOrEmpty(ba2Path) &&
-                               StealthShaderPatcher.TryValidateModArchive(ba2Path!, out _, out _);
+                               StealthShaderPatcher.IsStealthShaderArchive(ba2Path!);
 
                 if (meta.TryGetValue(bundleKey, out var existing) && existing != null)
                 {
-                    // Keep the user's display name; only ensure the stealth tag when needed.
                     existing.IsBundle = true;
                     if (stealth && !ModManager.HasStealthShaderTag(existing))
                     {
@@ -932,7 +988,8 @@ public partial class Form1
             if (metaDirty)
                 _modManager.SaveMetadataPublic(meta);
 
-            AddNewBundleToActiveProfileAndPreset(fileNames.ToList());
+            if (visibleNames.Count > 0)
+                AddNewBundleToActiveProfileAndPreset(visibleNames);
         }
         catch (Exception ex)
         {
@@ -1053,155 +1110,6 @@ public partial class Form1
         HandleEspImportBa2(JsonDocument.Parse(JsonSerializer.Serialize(new { path = dlg.FileName })).RootElement);
     }
 
-    private void SendEspShaderImportResult(bool ok, string? error = null)
-    {
-        SendMessageToWeb(JsonSerializer.Serialize(new
-        {
-            type = "ESP_SHADER_IMPORT_RESULT",
-            ok,
-            error,
-            fileName = EspBuilder.StealthShaderArchiveName
-        }));
-    }
-
-    private static bool IsSameFile(string a, string b)
-    {
-        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return false;
-        return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// True for SeventySix - Shaders.ba2 sitting in any game/Playtest Data folder,
-    /// or matching the configured live/staging paths.
-    /// </summary>
-    private static bool IsGameInstalledShaderArchive(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
-        string full;
-        try { full = Path.GetFullPath(path); }
-        catch { return false; }
-
-        if (!string.Equals(Path.GetFileName(full), EspBuilder.StealthShaderArchiveName, StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        var liveCandidates = new[]
-        {
-            string.IsNullOrEmpty(AppPaths.DataPath) ? "" : Path.Combine(AppPaths.DataPath, EspBuilder.StealthShaderArchiveName),
-            Path.Combine(AppPaths.ManagedStagingDataPath, EspBuilder.StealthShaderArchiveName)
-        };
-        if (liveCandidates.Any(live => IsSameFile(full, live)))
-            return true;
-
-        string? parent = Path.GetDirectoryName(full);
-        return !string.IsNullOrEmpty(parent) &&
-               string.Equals(Path.GetFileName(parent), "Data", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private void HandleEspImportShaderBa2(JsonElement root)
-    {
-        if (!TryGetString(root, "path", out var path, required: true) || string.IsNullOrWhiteSpace(path))
-            return;
-        string source = path!;
-        if (!File.Exists(source))
-        {
-            SendEspShaderImportResult(false, "The selected shader BA2 no longer exists.");
-            return;
-        }
-
-        string archiveName = EspBuilder.StealthShaderArchiveName;
-        if (IsGameInstalledShaderArchive(source) || !StealthShaderPatcher.TryValidateModArchive(source, out _, out _))
-        {
-            SendEspShaderImportResult(false,
-                "This is the game's shader archive, not an ESP mod. Use Actions, then Stealth Outline, and choose your Visible Stealth Field BA2.");
-            return;
-        }
-
-        lock (_importDropLock)
-        {
-            if (_isImportRunning)
-            {
-                SendEspShaderImportResult(false, "Another import is still running. Try again when it finishes.");
-                return;
-            }
-            _isImportRunning = true;
-        }
-
-        Task.Run(() =>
-        {
-            string? stagingDir = null;
-            List<string>? imported = null;
-            string? error = null;
-            try
-            {
-                // ImportFiles keys the vanilla backup off the file name, so a renamed download must be staged under the game's name.
-                string importPath = source;
-                if (!string.Equals(Path.GetFileName(source), archiveName, StringComparison.OrdinalIgnoreCase))
-                {
-                    stagingDir = Path.Combine(Path.GetTempPath(), "F76M_Shader_" + Guid.NewGuid().ToString("N").Substring(0, 8));
-                    Directory.CreateDirectory(stagingDir);
-                    importPath = Path.Combine(stagingDir, archiveName);
-                    File.Copy(source, importPath, true);
-                }
-                imported = _modManager.ImportFiles(new List<string> { importPath });
-            }
-            catch (Exception ex)
-            {
-                error = ex.Message;
-            }
-            finally
-            {
-                if (stagingDir != null)
-                {
-                    try { Directory.Delete(stagingDir, true); } catch { }
-                }
-            }
-
-            this.Invoke(() =>
-            {
-                List<string> nextQueuedBatch = new();
-                try
-                {
-                    bool installed = imported != null &&
-                        imported.Any(k => string.Equals(k.Replace("\\", "/"), archiveName, StringComparison.OrdinalIgnoreCase));
-                    if (installed)
-                    {
-                        if (activeProfile != "Default Profile")
-                        {
-                            var p = profiles.FirstOrDefault(x => x.Name == activeProfile);
-                            if (p != null && !p.ProfileMods.Contains(archiveName, StringComparer.OrdinalIgnoreCase))
-                            {
-                                p.ProfileMods.Add(archiveName);
-                                SaveProfiles();
-                            }
-                        }
-                        AddImportedKeysToActivePreset(imported!);
-                        PlaceImportedModsWithSetting(imported!);
-                        LogActivity($"[ESP] Installed stealth shader replacement from {source}.");
-                    }
-                    RefreshConflictCount(false, sendDataUpdate: false);
-                    SendDataToWeb();
-                    SendEspShaderImportResult(installed,
-                        installed ? null : (error ?? "The shader BA2 could not be installed. Check the activity log for details."));
-                }
-                finally
-                {
-                    lock (_importDropLock)
-                    {
-                        _isImportRunning = false;
-                        if (_queuedImportFiles.Count > 0)
-                        {
-                            nextQueuedBatch = NormalizeImportPaths(_queuedImportFiles);
-                            _queuedImportFiles.Clear();
-                        }
-                    }
-                }
-
-                if (nextQueuedBatch.Count > 0)
-                    HandleAddModFiles(nextQueuedBatch);
-            });
-        });
-    }
-
     private void HandleEspSaveProject(JsonElement root)
     {
         try
@@ -1277,7 +1185,6 @@ public partial class Form1
     private void SendEspStealthState(StealthOutlineSettings? settings = null, string? error = null, bool? applied = null)
     {
         settings ??= LoadEspStealthSettings();
-        bool sourceOk = !string.IsNullOrWhiteSpace(settings.SourcePath) && File.Exists(settings.SourcePath);
         bool backupExists = File.Exists(StealthShaderPatcher.VanillaBackupPath);
         bool liveIsModded = !string.IsNullOrEmpty(StealthShaderPatcher.LiveArchivePath) &&
                             !StealthShaderPatcher.IsVanillaBaseArchive(StealthShaderPatcher.LiveArchivePath!);
@@ -1287,23 +1194,19 @@ public partial class Form1
             ok = error == null,
             error,
             applied,
-            sourcePath = settings.SourcePath,
-            sourceName = string.IsNullOrWhiteSpace(settings.SourcePath) ? null : Path.GetFileName(settings.SourcePath),
-            sourceOk,
             exists = File.Exists(Path.Combine(AppPaths.LiveBundlesPath, EspBuilder.MakeEspFileName(settings.Name))),
             name = settings.Name,
             color = settings.Color,
             intensity = settings.Intensity,
+            outline = settings.Outline,
+            outlineWidth = settings.OutlineWidth,
+            pattern = StealthPatterns.Normalize(settings.Pattern),
             backupExists,
             liveIsModded,
             archiveName = StealthShaderPatcher.ArchiveName
         }, EspWebJson));
     }
 
-    /// <summary>
-    /// <c>{ name }</c> opens that saved outline with its own color; <c>{ isNew: true }</c> starts a
-    /// fresh outline with the next free name; no arguments opens the last-used settings.
-    /// </summary>
     private void HandleEspStealthGet(JsonElement root)
     {
         var global = LoadEspStealthSettings();
@@ -1341,7 +1244,6 @@ public partial class Form1
         return "StealthOutline";
     }
 
-    /// <summary>Sends every built stealth outline creation with its own saved color.</summary>
     private void SendEspStealthList()
     {
         var items = new List<object>();
@@ -1392,7 +1294,6 @@ public partial class Form1
 
         try
         {
-            // DeleteMod restores the vanilla shader archive when this outline is the enabled one.
             _modManager.DeleteMod(modKey);
             StealthOutlineStore.DeleteForBundle(modKey);
             LogActivity($"[ESP] Deleted stealth outline {modKey}.");
@@ -1403,165 +1304,6 @@ public partial class Form1
             SendStatusMessage("error", $"Could not delete stealth outline: {ex.Message}", "esp_stealth_delete_failed");
         }
         SendEspStealthList();
-    }
-
-    /// <summary>Keeps whatever the dialog was editing (name/color/intensity) when the source changes.</summary>
-    private static StealthOutlineSettings StealthSettingsFromDialog(JsonElement root, StealthOutlineSettings baseline)
-    {
-        var s = baseline.Clone();
-        if (root.ValueKind != JsonValueKind.Object) return s;
-        if (root.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(n.GetString()))
-            s.Name = n.GetString()!.Trim();
-        if (root.TryGetProperty("color", out var c) && c.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(c.GetString()))
-            s.Color = c.GetString()!;
-        if (root.TryGetProperty("intensity", out var i) && i.TryGetSingle(out var iv))
-            s.Intensity = Math.Clamp(iv, 0.25f, 8f);
-        return s;
-    }
-
-    private void HandleEspStealthPickSource(JsonElement root)
-    {
-        var global = LoadEspStealthSettings();
-        var editing = StealthSettingsFromDialog(root, global);
-
-        // A path from Import .ba2 is saved directly; otherwise ask with a file dialog.
-        string? givenPath = root.TryGetProperty("path", out var pathEl) && pathEl.ValueKind == JsonValueKind.String
-            ? pathEl.GetString()
-            : null;
-        if (!string.IsNullOrWhiteSpace(givenPath))
-        {
-            if (IsGameInstalledShaderArchive(givenPath!) ||
-                !StealthShaderPatcher.TryValidateModArchive(givenPath!, out _, out _))
-            {
-                SendEspStealthState(editing, "This BA2 does not contain a recognised stealth outline shader.");
-                return;
-            }
-            global.SourcePath = givenPath;
-            editing.SourcePath = givenPath;
-            SaveEspStealthSettings(global);
-            SendEspStealthState(editing);
-            return;
-        }
-
-        PickStealthSourceWithDialog(editing);
-    }
-
-    private void PickStealthSourceWithDialog(StealthOutlineSettings settings)
-    {
-        using var dlg = new OpenFileDialog
-        {
-            Filter = "BA2 archives (*.ba2)|*.ba2|All files (*.*)|*.*",
-            Title = "Select Visible Stealth Field BA2"
-        };
-        if (!string.IsNullOrWhiteSpace(settings.SourcePath))
-        {
-            try
-            {
-                dlg.InitialDirectory = Path.GetDirectoryName(settings.SourcePath);
-                dlg.FileName = Path.GetFileName(settings.SourcePath);
-            }
-            catch { /* ignore */ }
-        }
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
-
-        string path = dlg.FileName;
-        var liveCandidates = new[]
-        {
-            string.IsNullOrEmpty(AppPaths.DataPath) ? "" : Path.Combine(AppPaths.DataPath, StealthShaderPatcher.ArchiveName),
-            Path.Combine(AppPaths.ManagedStagingDataPath, StealthShaderPatcher.ArchiveName)
-        };
-        if (IsGameInstalledShaderArchive(path))
-        {
-            SendEspStealthState(settings, "Select the Visible Stealth Field BA2 you downloaded, not the game's installed archive.");
-            return;
-        }
-
-        if (!StealthShaderPatcher.TryValidateModArchive(path, out _, out var error))
-        {
-            SendEspStealthState(settings, error ?? "This BA2 does not contain a recognised stealth outline shader.");
-            return;
-        }
-
-        settings.SourcePath = path;
-        var globalSettings = LoadEspStealthSettings();
-        globalSettings.SourcePath = path;
-        SaveEspStealthSettings(globalSettings);
-        SendEspStealthState(settings);
-        SendStatusMessage("success", "Stealth outline source set.", "esp_stealth_source_ok");
-    }
-
-    private static string? GetUserDownloadsFolder()
-    {
-        try
-        {
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
-                @"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders");
-            string? val = key?.GetValue("{374DE290-123F-4565-9164-39C4925E467B}") as string
-                ?? key?.GetValue("Downloads") as string;
-            if (!string.IsNullOrWhiteSpace(val))
-                return Environment.ExpandEnvironmentVariables(val);
-        }
-        catch { /* fall through */ }
-
-        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return string.IsNullOrEmpty(profile) ? null : Path.Combine(profile, "Downloads");
-    }
-
-    /// <summary>
-    /// Prefer a saved outline BA2, then VisableStealths.ba2 in Downloads.
-    /// If neither exists, ask once via file dialog.
-    /// </summary>
-    private bool TryResolveOutlineSource(StealthOutlineSettings settings, out string path, out string? error)
-    {
-        path = "";
-        error = null;
-
-        var candidates = new List<string>();
-        if (!string.IsNullOrWhiteSpace(settings.SourcePath))
-            candidates.Add(settings.SourcePath!);
-
-        string downloads = GetUserDownloadsFolder() ?? "";
-        if (!string.IsNullOrEmpty(downloads))
-            candidates.Add(Path.Combine(downloads, "VisableStealths.ba2"));
-
-        foreach (string candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (!File.Exists(candidate) || IsGameInstalledShaderArchive(candidate))
-                continue;
-            if (StealthShaderPatcher.TryValidateModArchive(candidate, out _, out _))
-            {
-                path = candidate;
-                return true;
-            }
-        }
-
-        using var dlg = new OpenFileDialog
-        {
-            Filter = "BA2 archives (*.ba2)|*.ba2|All files (*.*)|*.*",
-            Title = "Select Visible Stealth Field BA2"
-        };
-        if (!string.IsNullOrEmpty(downloads) && Directory.Exists(downloads))
-            dlg.InitialDirectory = downloads;
-        if (dlg.ShowDialog(this) != DialogResult.OK)
-        {
-            error = "Select your Visible Stealth Field BA2 to build the outline.";
-            return false;
-        }
-
-        string picked = dlg.FileName;
-        if (IsGameInstalledShaderArchive(picked))
-        {
-            error = "Select the Visible Stealth Field BA2 you downloaded, not the game's installed archive.";
-            return false;
-        }
-        if (!StealthShaderPatcher.TryValidateModArchive(picked, out _, out var validateError))
-        {
-            error = validateError ?? "This BA2 does not contain a recognised stealth outline shader.";
-            return false;
-        }
-
-        path = picked;
-        return true;
     }
 
     private void HandleEspStealthApply(JsonElement root)
@@ -1576,6 +1318,13 @@ public partial class Form1
             settings.Color = colorEl.GetString() ?? settings.Color;
         if (root.TryGetProperty("intensity", out var intensEl) && intensEl.TryGetSingle(out var intens))
             settings.Intensity = Math.Clamp(intens, 0.25f, 8f);
+        if (root.TryGetProperty("outline", out var outlineEl) &&
+            (outlineEl.ValueKind == JsonValueKind.True || outlineEl.ValueKind == JsonValueKind.False))
+            settings.Outline = outlineEl.GetBoolean();
+        if (root.TryGetProperty("outlineWidth", out var widthEl) && widthEl.TryGetInt32(out var width))
+            settings.OutlineWidth = Math.Clamp(width, 1, 7);
+        if (root.TryGetProperty("pattern", out var patternEl) && patternEl.ValueKind == JsonValueKind.String)
+            settings.Pattern = StealthPatterns.Normalize(patternEl.GetString());
         if (!TryParseCssColor(settings.Color, out float r, out float g, out float b))
         {
             SendEspStealthState(settings, "Invalid color. Use a hex value like #00FF00.");
@@ -1588,13 +1337,6 @@ public partial class Form1
             SendEspStealthState(settings, vanillaError ?? "Vanilla shader archive not found.");
             return;
         }
-        if (!TryResolveOutlineSource(settings, out string modBa2, out var sourceError))
-        {
-            SendEspStealthState(settings, sourceError ?? "Stealth outline BA2 not found.");
-            return;
-        }
-
-        settings.SourcePath = modBa2;
         SaveEspStealthSettings(settings);
         StealthOutlineStore.Save(settings);
 
@@ -1610,7 +1352,16 @@ public partial class Form1
             try
             {
                 SendEspStatus("Building stealth shader...");
-                var built = StealthShaderPatcher.Build(vanillaBa2, modBa2, r, g, b, settings.Intensity, ba2Path);
+                var built = StealthShaderPatcher.Build(vanillaBa2, new StealthShaderOptions
+                {
+                    R = r,
+                    G = g,
+                    B = b,
+                    Intensity = settings.Intensity,
+                    Outline = settings.Outline,
+                    OutlineWidth = settings.OutlineWidth,
+                    Pattern = settings.Pattern
+                }, ba2Path);
                 if (!built.Ok || string.IsNullOrEmpty(built.OutputBa2) || !File.Exists(built.OutputBa2))
                 {
                     string fail = built.Error ?? "Stealth shader build failed.";
@@ -1628,13 +1379,6 @@ public partial class Form1
                 {
                     RemoveLegacyStealthMeshEsp();
                     RegisterEspAsStorageCreation(bundleKey, fileName, displayName, StealthShaderPatcher.CreationMarker);
-                    // Editing the outline that is already on: push the new color into the game now.
-                    var metaNow = _modManager.LoadMetadataPublic();
-                    if (metaNow != null && metaNow.TryGetValue(bundleKey, out var entryNow) && entryNow?.IsEnabled == true &&
-                        !_modManager.ApplyStealthShaderFromCreation(bundleKey, out var liveErr) && !string.IsNullOrEmpty(liveErr))
-                    {
-                        LogActivity($"[ESP] Could not update live stealth shader: {liveErr}");
-                    }
                     AddNewBundleToActiveProfileAndPreset(new List<string> { fileName });
                     EnsureEspCreationsVisible();
                     LogActivity($"[ESP] Stealth outline creation ready: {bundleKey} ({displayName}).");
@@ -1669,10 +1413,6 @@ public partial class Form1
         });
     }
 
-    /// <summary>
-    /// Removes the body/hands mesh ESP created by the old Stealth Outline Create path.
-    /// That archive paints shared character meshes and is not the stealth-boy effect.
-    /// </summary>
     private void RemoveLegacyStealthMeshEsp()
     {
         try
@@ -1687,7 +1427,6 @@ public partial class Form1
                     string key = kv.Key ?? "";
                     string name = kv.Value?.Name ?? "";
                     string file = Path.GetFileName(key.Replace('\\', '/'));
-                    // Old Create path wrote body/hands meshes as ESP_StealthOutline*.ba2.
                     return file.StartsWith("ESP_StealthOutline", StringComparison.OrdinalIgnoreCase) ||
                            (name.StartsWith("StealthOutline", StringComparison.OrdinalIgnoreCase) &&
                             key.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase));

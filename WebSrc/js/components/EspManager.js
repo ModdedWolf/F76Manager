@@ -179,11 +179,7 @@ function rangePercent(min, max, value) {
 }
 
 function sanitizeModBase(name) {
-  return String(name || 'MyESP')
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
-    .replace(/\s+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '') || 'MyESP';
+  return String(name || 'MyESP').replace(/[^\p{L}\p{N}_-]/gu, '') || 'Custom';
 }
 
 export class EspManager {
@@ -210,6 +206,9 @@ export class EspManager {
     this._previewMesh = null;
     this._previewMeshPath = '';
     this._previewError = '';
+    this._previewRequestKey = '';
+    this._detailCache = new Map();
+    this._previewCache = new Map();
     this._meshViewer = null;
     this._editorViewer = null;
     this._editorEl = null;
@@ -227,17 +226,45 @@ export class EspManager {
     this._espContextRootAbort = null;
     this.stealthOutlines = [];
     this._stealth = {
-      sourcePath: '',
-      sourceName: '',
       exists: false,
-      sourceOk: false,
       name: 'StealthOutline',
       color: '#FF0000',
       intensity: 1,
+      outline: true,
+      outlineWidth: 7,
+      pattern: 'solid',
       backupExists: false,
       liveIsModded: false,
       archiveName: 'SeventySix - Shaders.ba2'
     };
+    this._stealthUnlocked = this._readStealthUnlock();
+    this._logoTaps = 0;
+    this._logoTapAt = 0;
+    document.addEventListener('click', (e) => this._onLogoTap(e));
+  }
+
+  _readStealthUnlock() {
+    try { return localStorage.getItem('f76_esp_ux') === '1'; } catch { return false; }
+  }
+
+  _onLogoTap(e) {
+    const logo = e.target?.closest?.('#app-logo');
+    if (!logo || logo.classList.contains('theme-studio-logo-editable')) return;
+    const now = Date.now();
+    this._logoTaps = now - this._logoTapAt > 1500 ? 1 : this._logoTaps + 1;
+    this._logoTapAt = now;
+    if (this._logoTaps < 15) return;
+    this._logoTaps = 0;
+    this._stealthUnlocked = !this._stealthUnlocked;
+    try { localStorage.setItem('f76_esp_ux', this._stealthUnlocked ? '1' : '0'); } catch {}
+    this._applyStealthVisibility();
+  }
+
+  _applyStealthVisibility() {
+    const hidden = !this._stealthUnlocked;
+    document.getElementById('esp-action-stealth')?.toggleAttribute('hidden', hidden);
+    document.getElementById('esp-stealth-list')?.toggleAttribute('hidden', hidden);
+    if (hidden) document.getElementById('esp-stealth-close')?.click();
   }
 
   _createButtonLabel() {
@@ -346,7 +373,7 @@ export class EspManager {
                   <i data-lucide="download"></i>
                   <span>${t('esp_import', 'Import .ba2')}</span>
                 </button>
-                <button type="button" class="mods-actions-item" id="esp-action-stealth">
+                <button type="button" class="mods-actions-item" id="esp-action-stealth" ${this._stealthUnlocked ? '' : 'hidden'}>
                   <i data-lucide="eye"></i>
                   <span>${t('esp_stealth_outline', 'Stealth Outline')}</span>
                 </button>
@@ -380,7 +407,7 @@ export class EspManager {
         <div class="esp-layout">
           <aside class="esp-sidebar">
             <div class="esp-cat-list" id="esp-cat-list">${this._renderCategories()}</div>
-            <div class="esp-stealth-list" id="esp-stealth-list">${this._renderStealthOutlines()}</div>
+            <div class="esp-stealth-list" id="esp-stealth-list" ${this._stealthUnlocked ? '' : 'hidden'}>${this._renderStealthOutlines()}</div>
           </aside>
 
           <section class="esp-list-pane">
@@ -447,6 +474,9 @@ export class EspManager {
       case 'ESP_STATUS':
         this._status(data.text || '', 'info');
         break;
+      case 'ESP_CATALOG_RESET':
+        this._resetCatalog();
+        break;
       case 'ESP_CATALOG':
         this.loading = false;
         if (!data.ok) {
@@ -500,12 +530,18 @@ export class EspManager {
         break;
       case 'ESP_ENTRY_RESULT':
         if (!data.ok || !data.entry) break;
-        this.detailEntry = data.entry;
+        if (this._detailCache.size >= 64) {
+          const firstKey = this._detailCache.keys().next().value;
+          if (firstKey !== undefined) this._detailCache.delete(firstKey);
+        }
+        this._detailCache.set(data.entry.id, data.entry);
         this.entryMap.set(data.entry.id, { ...this.entryMap.get(data.entry.id), ...data.entry });
         {
           const sel = this.selected.get(data.entry.id);
           if (sel && !sel.category && data.entry.category) sel.category = data.entry.category;
         }
+        if (data.entry.id !== this.selectedEntryId) break;
+        this.detailEntry = data.entry;
         this._patchDetails();
         this._bindParts();
         this._requestPreviewMesh(data.entry);
@@ -523,6 +559,13 @@ export class EspManager {
           this._patchPreviewStage();
           this._pendingOpenMarkerEditor = false;
           break;
+        }
+        if (this._previewRequestKey) {
+          if (this._previewCache.size >= 32) {
+            const firstKey = this._previewCache.keys().next().value;
+            if (firstKey !== undefined) this._previewCache.delete(firstKey);
+          }
+          this._previewCache.set(this._previewRequestKey, data.mesh);
         }
         this._previewError = '';
         this._previewMesh = data.mesh;
@@ -583,16 +626,6 @@ export class EspManager {
       case 'ESP_SHADER_IMPORT_CONFIRM':
         this._confirmShaderImport(data);
         break;
-      case 'ESP_SHADER_IMPORT_RESULT':
-        if (data.ok) {
-          this._status(
-            t('esp_shader_import_done', '{0} installed. Cloaked characters, including you in third person, now use the new stealth effect. Disable or delete it in Mods to restore the original.', data.fileName || 'SeventySix - Shaders.ba2'),
-            'success'
-          );
-        } else {
-          this._status(data.error || t('esp_shader_import_failed', 'Shader install failed.'), 'error');
-        }
-        break;
       case 'ESP_STEALTH_STATE':
         this._applyStealthState(data);
         break;
@@ -603,6 +636,26 @@ export class EspManager {
       default:
         break;
     }
+  }
+
+  _resetCatalog() {
+    this.categories = [];
+    this.entries = [];
+    this.entryMap = new Map();
+    this._detailCache.clear();
+    this._previewCache.clear();
+    this.detailEntry = null;
+    this.selectedEntryId = '';
+    this.activeCategory = '';
+    this.totalMatches = 0;
+    this.entryCount = 0;
+    this.offset = 0;
+    this.hasMore = false;
+    this._queryToken++;
+    this.querying = false;
+    this.loading = false;
+    if (window.app?.currentSection !== 'esp') return;
+    this._rerender();
   }
 
   scan(force) {
@@ -727,13 +780,13 @@ export class EspManager {
   _applyStealthState(data) {
     if (!data) return;
     this._stealth = {
-      sourcePath: data.sourcePath || '',
-      sourceName: data.sourceName || '',
       exists: !!data.exists,
-      sourceOk: !!data.sourceOk,
       name: data.name || this._stealth.name || 'StealthOutline',
       color: data.color || this._stealth.color || '#FF0000',
       intensity: Number.isFinite(Number(data.intensity)) ? Number(data.intensity) : (this._stealth.intensity || 1),
+      outline: data.outline !== undefined ? !!data.outline : this._stealth.outline !== false,
+      outlineWidth: Number.isFinite(Number(data.outlineWidth)) ? Number(data.outlineWidth) : (this._stealth.outlineWidth || 7),
+      pattern: this._normalizeStealthPattern(data.pattern !== undefined ? data.pattern : this._stealth.pattern),
       backupExists: !!data.backupExists,
       liveIsModded: !!data.liveIsModded,
       archiveName: data.archiveName || 'SeventySix - Shaders.ba2'
@@ -741,18 +794,10 @@ export class EspManager {
     if (data.error) this._status(data.error, 'error');
     else if (data.applied === true) {
       this._status(t('esp_stealth_applied', 'Stealth outline installed.'), 'success');
-    } else if (data.applied === false && data.ok !== false) {
-      /* restore or refresh without error */
     }
     if (document.getElementById('esp-stealth-dialog')) this._syncStealthDialog();
   }
 
-  /**
-   * Opens the stealth outline editor.
-   * - { name, modKey }: a saved outline, with its own color (no BA2 import needed)
-   * - { isNew: true }: a fresh outline with the next free name
-   * - nothing: the last-used settings
-   */
   openStealthOutline(opts = {}) {
     const msg = { type: 'ESP_STEALTH_GET' };
     if (opts.name) {
@@ -782,7 +827,7 @@ export class EspManager {
     return `
       <div class="esp-stealth-list-head">
         <span>${this._escape(t('esp_stealth_list_title', 'Stealth Outlines'))}</span>
-        <button type="button" class="esp-stealth-new" data-stealth-new title="${this._escape(t('esp_stealth_new', 'New outline'))}" aria-label="${this._escape(t('esp_stealth_new', 'New outline'))}"><i data-lucide="plus"></i></button>
+        <button type="button" class="esp-stealth-new" data-stealth-new title="${this._escape(t('esp_stealth_new', 'New Outline'))}" aria-label="${this._escape(t('esp_stealth_new', 'New Outline'))}"><i data-lucide="plus"></i></button>
       </div>
       ${rows || `<div class="esp-stealth-list-empty">${this._escape(t('esp_stealth_list_empty', 'No stealth outlines yet.'))}</div>`}`;
   }
@@ -836,6 +881,17 @@ export class EspManager {
     ];
   }
 
+  _normalizeStealthPattern(value) {
+    return String(value || '').toLowerCase() === 'damascus' ? 'damascus' : 'solid';
+  }
+
+  _stealthPatterns() {
+    return [
+      { id: 'solid', label: t('esp_stealth_pattern_solid', 'Solid') },
+      { id: 'damascus', label: t('esp_stealth_pattern_damascus', 'Damascus') }
+    ];
+  }
+
   _normalizeStealthHex(value) {
     let s = String(value || '').trim();
     if (!s.startsWith('#')) s = `#${s}`;
@@ -853,38 +909,72 @@ export class EspManager {
       <button type="button" class="esp-stealth-swatch ${String(s.color).toUpperCase() === sw.hex ? 'is-active' : ''}"
         data-hex="${sw.hex}" title="${this._escape(sw.label)}" style="--swatch:${sw.hex}" aria-label="${this._escape(sw.label)}"></button>
     `).join('');
+    const activePattern = this._normalizeStealthPattern(s.pattern);
+    const patterns = this._stealthPatterns().map((p) => `
+      <button type="button" class="esp-stealth-pattern ${activePattern === p.id ? 'is-active' : ''}" role="radio"
+        aria-checked="${activePattern === p.id ? 'true' : 'false'}" data-pattern="${p.id}">${this._escape(p.label)}</button>
+    `).join('');
     const overlay = document.createElement('div');
     overlay.id = 'esp-stealth-dialog';
     overlay.className = 'esp-stealth-overlay';
+    const hexValue = this._escape(this._normalizeStealthHex(s.color) || '#FF0000');
+    const outlineOn = s.outline !== false;
     overlay.innerHTML = `
       <div class="esp-stealth-panel" role="dialog" aria-modal="true" aria-labelledby="esp-stealth-title">
         <div class="esp-stealth-header">
-          <h3 id="esp-stealth-title">${t('esp_stealth_outline', 'Stealth Outline')}</h3>
-          <button type="button" class="esp-stealth-close" id="esp-stealth-close" aria-label="${this._escape(t('close', 'Close'))}"><span>×</span></button>
-        </div>
-        <div class="esp-preview-stage esp-stealth-stage" id="esp-stealth-stage"></div>
-        <p class="esp-stealth-help">${t('esp_stealth_help', 'Creates a managed mod that edits the stealth shader (SeventySix - Shaders.ba2), not body meshes. Preview color only.')}</p>
-        <div class="esp-stealth-field">
-          <label>${t('esp_project_name_prompt', 'Mod name')}</label>
-          <input type="text" id="esp-stealth-name" maxlength="80" value="${this._escape(s.name || 'StealthOutline')}" spellcheck="false" />
-        </div>
-        <div class="esp-stealth-field">
-          <label>${t('esp_stealth_color', 'Outline color')}</label>
-          <div class="esp-stealth-swatches" id="esp-stealth-swatches">${swatches}</div>
-          <div class="esp-stealth-hex-row">
-            <input type="color" id="esp-stealth-color-picker" value="${this._escape(this._normalizeStealthHex(s.color) || '#FF0000')}" />
-            <input type="text" id="esp-stealth-hex" maxlength="7" value="${this._escape(this._normalizeStealthHex(s.color) || '#FF0000')}" spellcheck="false" />
+          <div class="esp-stealth-title">
+            <span class="esp-stealth-title-icon"><i data-lucide="eye-off"></i></span>
+            <h3 id="esp-stealth-title">${t('esp_stealth_outline', 'Stealth Outline')}</h3>
           </div>
+          <button type="button" class="esp-stealth-close" id="esp-stealth-close" aria-label="${this._escape(t('close', 'Close'))}"><i data-lucide="x"></i></button>
         </div>
-        <div class="esp-stealth-field">
-          <label>${t('esp_stealth_intensity', 'Intensity')} <span id="esp-stealth-intensity-val">${Number(s.intensity).toFixed(1)}</span></label>
-          <input type="range" id="esp-stealth-intensity" min="1" max="4" step="0.1" value="${Number(s.intensity) || 1}" />
-        </div>
-        <div class="esp-stealth-field esp-stealth-source-row">
-          <label>${t('esp_stealth_source', 'Source BA2')}</label>
-          <div class="esp-stealth-hex-row">
-            <span class="esp-stealth-source-name" id="esp-stealth-source-name">${this._escape(s.sourceName || t('esp_stealth_source_auto', 'Chosen when you apply'))}</span>
-            <button type="button" class="btn-secondary" id="esp-stealth-source-pick">${t('esp_stealth_change_source', 'Change…')}</button>
+        <div class="esp-stealth-body">
+          <div class="esp-stealth-preview">
+            <div class="esp-preview-stage esp-stealth-stage" id="esp-stealth-stage"></div>
+            <p class="esp-stealth-help"><i data-lucide="info"></i><span>${t('esp_stealth_help', "Built from your game's SeventySix - Shaders.ba2. The color only shows on players and NPCs while they are cloaked by a Stealth Boy.")}</span></p>
+          </div>
+          <div class="esp-stealth-group">
+            <div class="esp-stealth-field">
+              <label class="esp-stealth-label" for="esp-stealth-name">${t('esp_project_name_prompt', 'Mod Name')}</label>
+              <input type="text" id="esp-stealth-name" maxlength="80" value="${this._escape(s.name || 'StealthOutline')}" spellcheck="false" />
+            </div>
+            <div class="esp-stealth-field">
+              <span class="esp-stealth-label">${t('esp_stealth_color', 'Outline Color')}</span>
+              <div class="esp-stealth-color-row">
+                <div class="esp-stealth-swatches" id="esp-stealth-swatches">${swatches}</div>
+                <div class="esp-stealth-hex-row">
+                  <input type="color" id="esp-stealth-color-picker" value="${hexValue}" />
+                  <input type="text" id="esp-stealth-hex" maxlength="7" value="${hexValue}" spellcheck="false" />
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="esp-stealth-group">
+            <div class="esp-stealth-field">
+              <div class="esp-stealth-label-row">
+                <label class="esp-stealth-label" for="esp-stealth-intensity">${t('esp_stealth_intensity', 'Intensity')}</label>
+                <span class="esp-stealth-value" id="esp-stealth-intensity-val">${Number(s.intensity).toFixed(1)}</span>
+              </div>
+              <input type="range" class="tweak-range" id="esp-stealth-intensity" min="1" max="4" step="0.1" value="${Number(s.intensity) || 1}" />
+            </div>
+            <div class="esp-stealth-toggle-row">
+              <span>${t('esp_stealth_outline_toggle', 'Outline Around Cloaked Characters')}</span>
+              <label class="switch">
+                <input type="checkbox" id="esp-stealth-outline" ${outlineOn ? 'checked' : ''} />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="esp-stealth-field esp-stealth-width-field ${outlineOn ? '' : 'is-disabled'}" id="esp-stealth-width-field">
+              <div class="esp-stealth-label-row">
+                <label class="esp-stealth-label" for="esp-stealth-width">${t('esp_stealth_outline_width', 'Outline Thickness')}</label>
+                <span class="esp-stealth-value" id="esp-stealth-width-val">${Number(s.outlineWidth) || 7}</span>
+              </div>
+              <input type="range" class="tweak-range" id="esp-stealth-width" min="1" max="7" step="1" value="${Number(s.outlineWidth) || 7}" ${outlineOn ? '' : 'disabled'} />
+            </div>
+            <div class="esp-stealth-field">
+              <span class="esp-stealth-label">${t('esp_stealth_pattern', 'Pattern')}</span>
+              <div class="esp-stealth-patterns" id="esp-stealth-patterns" role="radiogroup">${patterns}</div>
+            </div>
           </div>
         </div>
         <div class="esp-stealth-footer">
@@ -895,6 +985,7 @@ export class EspManager {
     `;
     document.body.appendChild(overlay);
     try { window.lucide?.createIcons?.(); } catch {}
+    overlay.querySelectorAll('input[type="range"]').forEach((r) => this._paintStealthRange(r));
     this._requestStealthMesh();
 
     const close = () => {
@@ -930,6 +1021,7 @@ export class EspManager {
       this._stealth.intensity = Number(intens.value) || 1;
       const label = overlay.querySelector('#esp-stealth-intensity-val');
       if (label) label.textContent = Number(this._stealth.intensity).toFixed(1);
+      this._paintStealthRange(intens);
       this._syncStealthLook();
     });
     overlay.querySelector('#esp-stealth-apply')?.addEventListener('click', () => {
@@ -945,17 +1037,25 @@ export class EspManager {
         type: 'ESP_STEALTH_APPLY',
         name,
         color: hex,
-        intensity: Number(this._stealth.intensity) || 1
+        intensity: Number(this._stealth.intensity) || 1,
+        outline: this._stealth.outline !== false,
+        outlineWidth: Number(this._stealth.outlineWidth) || 7,
+        pattern: this._normalizeStealthPattern(this._stealth.pattern)
       });
     });
-    overlay.querySelector('#esp-stealth-source-pick')?.addEventListener('click', () => {
-      const name = (overlay.querySelector('#esp-stealth-name')?.value || '').trim() || this._stealth.name;
-      window.chrome?.webview?.postMessage?.({
-        type: 'ESP_STEALTH_PICK_SOURCE',
-        name,
-        color: this._normalizeStealthHex(this._stealth.color) || '#FF0000',
-        intensity: Number(this._stealth.intensity) || 1
-      });
+    overlay.querySelector('#esp-stealth-outline')?.addEventListener('change', (e) => {
+      this._stealth.outline = !!e.target.checked;
+      this._syncStealthDialog();
+    });
+    overlay.querySelector('#esp-stealth-patterns')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pattern]');
+      if (!btn) return;
+      this._stealth.pattern = this._normalizeStealthPattern(btn.getAttribute('data-pattern'));
+      this._syncStealthDialog();
+    });
+    overlay.querySelector('#esp-stealth-width')?.addEventListener('input', (e) => {
+      this._stealth.outlineWidth = Number(e.target.value) || 7;
+      this._syncStealthDialog();
     });
     overlay.querySelector('#esp-stealth-name')?.addEventListener('input', (e) => {
       this._stealth.name = e.target.value;
@@ -1003,28 +1103,54 @@ export class EspManager {
     const intensVal = overlay.querySelector('#esp-stealth-intensity-val');
     if (intens && Number(intens.value) !== Number(s.intensity)) intens.value = String(s.intensity);
     if (intensVal) intensVal.textContent = Number(s.intensity).toFixed(1);
+    this._paintStealthRange(intens);
     const restore = overlay.querySelector('#esp-stealth-restore');
     if (restore) restore.disabled = !(s.backupExists || s.liveIsModded);
     const nameInput = overlay.querySelector('#esp-stealth-name');
     if (nameInput && document.activeElement !== nameInput && nameInput.value !== (s.name || '')) nameInput.value = s.name || '';
-    const sourceName = overlay.querySelector('#esp-stealth-source-name');
-    if (sourceName) sourceName.textContent = s.sourceName || t('esp_stealth_source_auto', 'Chosen when you apply');
+    const pattern = this._normalizeStealthPattern(s.pattern);
+    overlay.querySelectorAll('.esp-stealth-pattern').forEach((btn) => {
+      const on = btn.getAttribute('data-pattern') === pattern;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    const outlineBox = overlay.querySelector('#esp-stealth-outline');
+    if (outlineBox) outlineBox.checked = s.outline !== false;
+    const width = overlay.querySelector('#esp-stealth-width');
+    if (width) {
+      width.disabled = s.outline === false;
+      if (Number(width.value) !== Number(s.outlineWidth)) width.value = String(s.outlineWidth);
+      this._paintStealthRange(width);
+    }
+    overlay.querySelector('#esp-stealth-width-field')?.classList.toggle('is-disabled', s.outline === false);
+    const widthVal = overlay.querySelector('#esp-stealth-width-val');
+    if (widthVal) widthVal.textContent = String(Number(s.outlineWidth) || 7);
     const apply = overlay.querySelector('#esp-stealth-apply');
     if (apply) apply.textContent = this._stealthApplyLabel();
   }
 
+  _paintStealthRange(input) {
+    if (!input) return;
+    const min = Number(input.min) || 0;
+    const max = Number(input.max) || 100;
+    const pct = max > min ? ((Number(input.value) - min) / (max - min)) * 100 : 0;
+    input.style.setProperty('--value', `${Math.min(100, Math.max(0, pct))}%`);
+  }
+
   _stealthLook() {
     const rgb = this._fromHex(this._normalizeStealthHex(this._stealth.color) || '#FF0000');
-    // Fill paints the whole body with the chosen color. Mesh outline mode only
-    // draws hard-edge strips (belt/ankles), which is not the stealth cloak look.
+    const intensity = Number(this._stealth.intensity) || 1;
+    // Matches the game shader: body = 0.545 * scene + 0.455 * color, outline = color * intensity.
     return {
-      mode: 'fill',
+      mode: 'stealth',
       r: rgb.r,
       g: rgb.g,
       b: rgb.b,
-      alpha: 0.85,
-      strength: Number(this._stealth.intensity) || 1,
-      throughWalls: true,
+      alpha: 0.455,
+      strength: intensity,
+      outline: this._stealth.outline !== false,
+      outlineWidth: Number(this._stealth.outlineWidth) || 7,
+      pattern: this._normalizeStealthPattern(this._stealth.pattern),
       marker: 'none'
     };
   }
@@ -1055,26 +1181,11 @@ export class EspManager {
       stage.insertAdjacentHTML('beforeend', `<div class="esp-preview-empty">${this._escape(data?.error || t('esp_preview_failed', 'Mesh preview unavailable.'))}</div>`);
       return;
     }
-    this._stealthViewer = mountMeshViewer(stage, data.mesh, { look: this._stealthLook() });
+    this._stealthViewer = mountMeshViewer(stage, data.mesh, { look: this._stealthLook(), background: [0.34, 0.36, 0.38] });
   }
 
-  _confirmShaderImport(data) {
-    const path = data?.path || '';
-    if (!path) {
-      this._status(t('esp_stealth_need_source', 'Choose your Visible Stealth Field BA2 first.'), 'error');
-      return;
-    }
-    this._stealth.sourcePath = path;
-    this._stealth.sourceOk = true;
-    window.chrome?.webview?.postMessage?.({ type: 'ESP_STEALTH_PICK_SOURCE', path });
-    this._status(
-      data.editingVanilla
-        ? t('esp_stealth_editing_vanilla', 'Editing the vanilla shader. Pick a color and Apply.')
-        : t('esp_stealth_source_ok', 'Stealth outline source set.'),
-      'success'
-    );
-    // PICK_SOURCE answers with the dialog state, so just show the dialog.
-    this._showStealthDialog();
+  _confirmShaderImport() {
+    this.openStealthOutline();
   }
 
   uninstallFlow() {
@@ -1096,7 +1207,7 @@ export class EspManager {
     const pick = await window.appPrompt?.({
       compact: true,
       title: t('esp_uninstall', 'Uninstall'),
-      promptLabel: t('esp_uninstall_prompt', 'ESP mod to remove'),
+      promptLabel: t('esp_uninstall_prompt', 'ESP Mod to Remove'),
       choices: mods.map((m) => ({ value: m.key, label: m.name || m.key })),
       defaultValue: mods[0]?.key || '',
       okText: t('uninstall', 'Uninstall'),
@@ -1578,13 +1689,20 @@ export class EspManager {
   }
 
   _patchLookEditor() {
-    const host = this.root?.querySelector('.esp-look');
-    if (!host) return;
+    const pane = this.root?.querySelector('.esp-detail-pane');
+    if (!pane) return;
+    const host = pane.querySelector('.esp-look');
+    const html = this._renderLookEditor();
+    if (!html) {
+      host?.remove();
+      return;
+    }
     const wrap = document.createElement('div');
-    wrap.innerHTML = this._renderLookEditor();
+    wrap.innerHTML = html;
     const next = wrap.firstElementChild;
     if (!next) return;
-    host.replaceWith(next);
+    if (host) host.replaceWith(next);
+    else pane.appendChild(next);
     this._bindLookEditor();
   }
 
@@ -1659,6 +1777,17 @@ export class EspManager {
 
   _loadEntryDetails(id) {
     this.selectedEntryId = id;
+    const cached = this._detailCache.get(id);
+    if (cached) {
+      this.detailEntry = cached;
+      this._patchDetails();
+      this._bindParts();
+      this._requestPreviewMesh(cached);
+      return;
+    }
+    this._previewMesh = null;
+    this._previewError = '';
+    this._patchDetails();
     window.chrome?.webview?.postMessage?.({ type: 'ESP_ENTRY', id });
   }
 
@@ -1756,7 +1885,7 @@ export class EspManager {
         <div class="esp-entry-meta">${this._escape(e.editorId || '')} · ${this._escape(typeLabel)} · ${this._escape(catLabel)}</div>
         ${e.components?.length ? `<div class="esp-comps">${t('esp_scraps_to', 'Scraps to')}: ${e.components.map((c) => this._escape(c)).join(', ')}</div>` : ''}
         ${shares.length ? `<div class="esp-shares">${t('esp_shares', 'Also Lights Up')}: ${shares.map((s) => this._escape(s)).join(', ')}</div>` : ''}
-        <div class="esp-preview-stage" id="esp-mesh-stage" aria-label="${this._escape(t('esp_preview', 'Look preview'))}">
+        <div class="esp-preview-stage" id="esp-mesh-stage" aria-label="${this._escape(t('esp_preview', 'Look Preview'))}">
           ${this._previewError ? `<div class="esp-preview-empty">${this._escape(this._previewError)}</div>` : (!this._previewMesh ? `<div class="esp-preview-empty">${this._escape(t('esp_preview_loading', 'Loading mesh...'))}</div>` : '')}
         </div>
         <div class="esp-parts" id="esp-parts">
@@ -1771,6 +1900,10 @@ export class EspManager {
   }
 
   _renderLookEditor() {
+    const e = this.detailEntry && this.detailEntry.id === this.selectedEntryId
+      ? this.detailEntry
+      : this.entryMap.get(this.selectedEntryId);
+    if (!e || e.id !== this.selectedEntryId) return '';
     return `
       <div class="esp-look">
         <button type="button" class="btn primary esp-open-editor" id="esp-open-editor">${t('esp_open_editor', 'Open Editor')}</button>
@@ -1843,7 +1976,22 @@ export class EspManager {
       this._patchPreviewStage();
       return;
     }
+    const entryId = entry?.id || entry?.Id || this.selectedEntryId || '';
+    const cacheKey = `${entryId}|${mesh.toLowerCase()}`;
     this._previewMeshPath = mesh;
+    this._previewRequestKey = cacheKey;
+    const cachedMesh = this._previewCache.get(cacheKey);
+    if (cachedMesh) {
+      this._previewError = '';
+      this._previewMesh = cachedMesh;
+      this._previewRequest += 1;
+      this._mountPreview();
+      if (this._pendingOpenMarkerEditor) {
+        this._pendingOpenMarkerEditor = false;
+        this._openMarkerEditor();
+      }
+      return;
+    }
     this._previewMesh = null;
     this._previewError = '';
     this._disposePreview();
@@ -1853,7 +2001,7 @@ export class EspManager {
     window.chrome?.webview?.postMessage?.({
       type: 'ESP_PREVIEW_MESH',
       mesh,
-      entryId: entry?.id || entry?.Id || this.selectedEntryId || '',
+      entryId,
       look,
       requestId: this._previewRequest
     });
@@ -1869,7 +2017,7 @@ export class EspManager {
     const e = this.detailEntry && this.detailEntry.id === this.selectedEntryId
       ? this.detailEntry
       : this.entryMap.get(this.selectedEntryId);
-    return e?.name || t('esp_marker_editor', 'Marker editor');
+    return e?.name || t('esp_marker_editor', 'Marker Editor');
   }
 
   _edSection(id, title, body, { open = true, hidden = false } = {}) {

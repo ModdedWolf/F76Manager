@@ -848,14 +848,6 @@ public partial class ModManager
                     filesResult.Add(modName);
             }
 
-            // Stealth outline creations replace SeventySix - Shaders.ba2; they are not archive-list entries.
-            if (metadata.TryGetValue(key, out var deployMeta) && IsStealthShaderCreation(key, deployMeta))
-            {
-                foreach (string relativePath in filesResult)
-                    processedFiles.Add(relativePath.Replace("\\", "/"));
-                continue;
-            }
-
             foreach (string relativePath in filesResult)
             {
                 string normalizedPath = relativePath.Replace("\\", "/");

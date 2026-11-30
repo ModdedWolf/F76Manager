@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using F76ManagerApp.Managers;
 
 namespace F76ManagerApp;
@@ -381,5 +382,175 @@ public partial class Form1
         {
             return "{\"Default\":{\"Mods\":[],\"Enabled\":[]}}";
         }
+    }
+
+    internal static string RewriteModPresetKeys(string presetsJson, Func<string, string?> map, out int changed)
+    {
+        changed = 0;
+        if (string.IsNullOrWhiteSpace(presetsJson)) return presetsJson;
+
+        JsonNode? root;
+        try { root = JsonNode.Parse(presetsJson); }
+        catch { return presetsJson; }
+        if (root is not JsonObject presets) return presetsJson;
+
+        foreach (var preset in presets)
+        {
+            if (preset.Value is not JsonObject state) continue;
+            foreach (var list in state)
+            {
+                if (!string.Equals(list.Key, "Mods", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(list.Key, "Enabled", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (list.Value is not JsonArray items) continue;
+                for (int i = items.Count - 1; i >= 0; i--)
+                {
+                    if (items[i] is not JsonValue value || !value.TryGetValue<string>(out var stored)) continue;
+                    string? mapped = map(stored);
+                    if (mapped == null)
+                    {
+                        items.RemoveAt(i);
+                        changed++;
+                    }
+                    else if (!string.Equals(mapped, stored, StringComparison.Ordinal))
+                    {
+                        items[i] = mapped;
+                        changed++;
+                    }
+                }
+            }
+        }
+
+        return changed > 0 ? root.ToJsonString() : presetsJson;
+    }
+
+    private static string NormalizePresetKey(string? key) => (key ?? "").Replace('\\', '/').Trim();
+
+    private int RewritePtsPresetKeys(Func<string, string?> map)
+    {
+        ptsModPresetsJson = RewriteModPresetKeys(ptsModPresetsJson, map, out int changed);
+        if (ActivePresetSlotIsPts)
+        {
+            modPresetsJson = RewriteModPresetKeys(modPresetsJson, map, out int activeChanged);
+            changed = activeChanged;
+        }
+        return changed;
+    }
+
+    private int RewriteOtherBranchPresetKeys(Func<string, string?> map)
+    {
+        if (_platformManager.CurrentPlatform != GamePlatform.Steam) return 0;
+        if (_platformManager.IsPts)
+        {
+            liveModPresetsJson = RewriteModPresetKeys(liveModPresetsJson, map, out int liveChanged);
+            return liveChanged;
+        }
+        ptsModPresetsJson = RewriteModPresetKeys(ptsModPresetsJson, map, out int ptsChanged);
+        return ptsChanged;
+    }
+
+    private void RenameCreationInOtherBranchPresets(string oldKey, string newKey, IEnumerable<(string From, string To)> companions)
+    {
+        if (!NormalizePresetKey(oldKey).StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase)) return;
+
+        var renames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string from, string to)
+        {
+            string fromName = Path.GetFileName(NormalizePresetKey(from));
+            string toName = Path.GetFileName(NormalizePresetKey(to));
+            if (!string.IsNullOrWhiteSpace(fromName) && !string.IsNullOrWhiteSpace(toName))
+                renames[$"Bundles/{fromName}"] = $"Bundles/{toName}";
+        }
+        Add(oldKey, newKey);
+        foreach (var (from, to) in companions ?? Enumerable.Empty<(string, string)>())
+            Add(from, to);
+
+        try
+        {
+            int changed = RewriteOtherBranchPresetKeys(k =>
+                renames.TryGetValue(NormalizePresetKey(k), out var renamed) ? renamed : k);
+            if (changed > 0) SaveSettings();
+        }
+        catch (Exception ex)
+        {
+            LogError($"[PRESETS] Failed to rename creation in the other Steam branch presets: {ex.Message}");
+        }
+    }
+
+    private void EnsurePtsCreationsSeparated()
+    {
+        if (ptsCreationsSeparated || _modManager == null) return;
+        try
+        {
+            var removed = _modManager.RunPtsCreationSeparationCleanup();
+            int presetRefs = 0;
+            if (removed.Count > 0)
+            {
+                var removeSet = new HashSet<string>(removed.Select(NormalizePresetKey), StringComparer.OrdinalIgnoreCase);
+                presetRefs = RewritePtsPresetKeys(k => removeSet.Contains(NormalizePresetKey(k)) ? null : k);
+            }
+
+            ptsCreationsSeparated = true;
+            SaveSettings();
+            LogActivity($"[MIGRATION] Creations are now separate per Steam branch: removed {removed.Count} PTS creation entr(y/ies) and {presetRefs} PTS preset reference(s).");
+        }
+        catch (Exception ex)
+        {
+            LogError($"[MIGRATION] Separating PTS creations failed: {ex.Message}");
+        }
+    }
+
+    private void HandleTransferCreation(string name, string target)
+    {
+        string key = NormalizePresetKey(name);
+        string displayName = Path.GetFileNameWithoutExtension(key);
+        string branchLabel = string.Equals(target, "pts", StringComparison.OrdinalIgnoreCase) ? "Steam PTS" : "Steam Live";
+
+        void Fail(string reason)
+        {
+            SendStatusMessage("error", $"Couldn't copy {displayName}: {reason}", "bundle_copy_failed", new object[] { displayName, reason });
+        }
+
+        try
+        {
+            var existing = _modManager?.GetMetadataForMod(key);
+            if (existing != null && !string.IsNullOrWhiteSpace(existing.Name) && existing.Name != "Unknown Mod")
+                displayName = existing.Name.Trim();
+
+            bool targetPts = string.Equals(target, "pts", StringComparison.OrdinalIgnoreCase);
+            bool targetLive = string.Equals(target, "live", StringComparison.OrdinalIgnoreCase);
+
+            if (_modManager == null || string.IsNullOrWhiteSpace(key))
+                Fail("No creation was selected.");
+            else if (_platformManager.CurrentPlatform != GamePlatform.Steam)
+                Fail("Creations can only be copied between Steam Live and Steam PTS.");
+            else if (!targetPts && !targetLive)
+                Fail("Choose Steam Live or Steam PTS.");
+            else if (targetPts == _platformManager.IsPts)
+                Fail($"You're already on {branchLabel}.");
+            else if (targetPts ? !IsPtsPathAvailable() : !IsLivePathAvailable())
+                Fail($"{branchLabel} isn't set up.");
+            else
+            {
+                if (targetPts) EnsurePtsSeededForTransfer();
+                var result = _modManager.CopyCreationToOtherBranch(key, targetPts);
+                if (result == ModManager.CreationTransferResult.Copied)
+                {
+                    LogActivity($"[BUNDLE] Copied creation '{key}' to {branchLabel}.");
+                    SendStatusMessage("success", $"{displayName} is now in BA2 Studio on {branchLabel}.", "bundle_copied_to_branch", new object[] { displayName, branchLabel });
+                }
+                else if (result == ModManager.CreationTransferResult.AlreadyPresent)
+                    SendStatusMessage("info", $"{displayName} is already in BA2 Studio on {branchLabel}.", "bundle_already_on_branch", new object[] { displayName, branchLabel });
+                else
+                    Fail("It isn't in BA2 Studio on this branch.");
+            }
+        }
+        catch (Exception ex)
+        {
+            LogError($"[BUNDLE] Copy creation to {branchLabel} failed: {ex.Message}");
+            Fail(ex.Message);
+        }
+
+        SendDataToWeb();
     }
 }

@@ -26,6 +26,7 @@ namespace F76ManagerApp.Managers.Esp
         public const float DefaultMarkerGap = 32f;
         public const float MinMarkerGap = 0f;
         public const float MaxMarkerGap = 512f;
+        public const float BeamHeight = 30000f;
         /// <summary>PintSize Arrow extents at scale 1 (flat chevron, tip down along −Z / shaft +Z).</summary>
         public const float ArrowBaseLength = 127f;
         /// <summary>Shaft length from tip to tail (vertical when tip-down).</summary>
@@ -344,14 +345,14 @@ namespace F76ManagerApp.Managers.Esp
 
         /// <summary>
         /// Thin pillar from the item base up into the sky.
-        /// Height is max(4000, meshExtent * 20). Thickness follows markerScale.
+        /// Height is BeamHeight. Thickness follows markerScale.
         /// </summary>
         private static (float[] Positions, uint[] Indices) BuildBeamVertices(
             float baseZ = 0f, float meshExtent = 128f, float markerScale = DefaultMarkerScale)
         {
             float scale = NormalizeMarkerScale(markerScale);
             float s = Math.Max(2f, 4f * scale);
-            float h = Math.Max(4000f, meshExtent * 20f);
+            float h = BeamHeight;
             float z0 = baseZ, z1 = baseZ + h;
             float[] p =
             {

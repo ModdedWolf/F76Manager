@@ -89,7 +89,6 @@ public partial class Form1
         else
         {
             AddImportedKeysToActivePreset(importedKeys);
-            MirrorImportedCreationsToOtherSteamBranch(importedKeys);
             PlaceImportedModsWithSetting(importedKeys);
         }
 
@@ -1503,11 +1502,9 @@ public partial class Form1
                     case "ESP_LOAD_PROJECT":
                     case "ESP_LIST_PROJECTS":
                     case "ESP_PICK_IMPORT_BA2":
-                    case "ESP_IMPORT_SHADER_BA2":
                     case "ESP_STEALTH_GET":
                     case "ESP_STEALTH_LIST":
                     case "ESP_STEALTH_DELETE":
-                    case "ESP_STEALTH_PICK_SOURCE":
                     case "ESP_STEALTH_APPLY":
                     case "ESP_STEALTH_RESTORE":
                         HandleEspMessages(type, root);
@@ -1594,6 +1591,11 @@ public partial class Form1
                              LogError($"Delete Bundle Error: {ex.Message}");
                              SendStatusMessage("error", "Failed to delete bundle file.", "delete_failed");
                         }
+                        break;
+                    case "TRANSFER_CREATION":
+                        HandleTransferCreation(
+                            TryGetString(root, "name", out var transferCreationName) ? transferCreationName : "",
+                            TryGetString(root, "target", out var transferCreationTarget) ? transferCreationTarget : "");
                         break;
                     case "OPEN_BUNDLE_FOLDER":
                         if (TryGetString(root, "name", out var openBundleName, required: true))
@@ -1854,7 +1856,6 @@ public partial class Form1
                                 if (importedKeys.Count > 0)
                                 {
                                     AddImportedKeysToActivePreset(importedKeys);
-                                    MirrorImportedCreationsToOtherSteamBranch(importedKeys);
                                     PlaceImportedModsWithSetting(importedKeys);
                                 }
                                 SendStatusMessage(
@@ -3189,7 +3190,6 @@ public partial class Form1
             if (result != null && result.Count > 0)
             {
                 AddImportedKeysToActivePreset(result);
-                MirrorImportedCreationsToOtherSteamBranch(result);
                 PlaceImportedModsWithSetting(result);
             }
         }); 
@@ -3467,7 +3467,6 @@ public partial class Form1
                         if (!isUpdateReplace)
                         {
                             AddImportedKeysToActivePreset(result);
-                            MirrorImportedCreationsToOtherSteamBranch(result);
                             PlaceImportedModsWithSetting(result);
                         }
 
@@ -4723,7 +4722,6 @@ public partial class Form1
                     if (meta.IsEnabled && bundleKeys.Count > 0)
                     {
                         AddImportedKeysToActivePreset(bundleKeys, markEnabled: true);
-                        MirrorImportedCreationsToOtherSteamBranch(bundleKeys);
                         PlaceImportedModsWithSetting(bundleKeys);
                     }
                     // Creations only live in the shared Bundles folder until deploy copies
@@ -8697,6 +8695,7 @@ public partial class Form1
             ReplaceModKeyEverywhere(_modManager.LastRenameFrom, _modManager.LastRenameTo);
             foreach (var (from, to) in _modManager.LastRenameCompanions)
                 ReplaceModKeyEverywhere(from, to);
+            RenameCreationInOtherBranchPresets(_modManager.LastRenameFrom, _modManager.LastRenameTo, _modManager.LastRenameCompanions);
         }
         SendDataToWeb();
     }

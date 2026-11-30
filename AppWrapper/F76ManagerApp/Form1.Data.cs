@@ -925,6 +925,7 @@ public partial class Form1
                 if (root.TryGetProperty("pipboyPrefsIniScrubV1", out var pps)) pipboyPrefsIniScrubV1 = pps.GetBoolean();
                 if (root.TryGetProperty("gameIntegrityRepairV1", out var gir)) gameIntegrityRepairV1 = gir.GetBoolean();
                 if (root.TryGetProperty("looseConfigDeployRepairV1", out var lcdr)) looseConfigDeployRepairV1 = lcdr.GetBoolean();
+                if (root.TryGetProperty("ptsCreationsSeparated", out var pcsep)) ptsCreationsSeparated = pcsep.GetBoolean();
 
                 bool purgeLegacyNexusFields = false;
                 if (root.TryGetProperty("nexusApiKey", out var legacyPlain))
@@ -1335,6 +1336,7 @@ public partial class Form1
             s["pipboyPrefsIniScrubV1"] = pipboyPrefsIniScrubV1;
             s["gameIntegrityRepairV1"] = gameIntegrityRepairV1;
             s["looseConfigDeployRepairV1"] = looseConfigDeployRepairV1;
+            s["ptsCreationsSeparated"] = ptsCreationsSeparated;
             s["archiveKeyName"] = archiveKeyName;
             s["importModPlacement"] = ModManager.NormalizeImportModPlacement(importModPlacement);
 
@@ -2169,91 +2171,6 @@ public partial class Form1
         catch (Exception ex)
         {
             LogError($"[PRESETS] Failed to attach imports to active preset: {ex.Message}");
-        }
-    }
-
-    /// <summary>
-    /// Shared creations belong on both Steam branches. After a drop on one branch,
-    /// attach Bundles/ keys to the other branch's active preset and enable them there.
-    /// </summary>
-    private void MirrorImportedCreationsToOtherSteamBranch(IEnumerable<string> importedKeys)
-    {
-        if (importedKeys == null) return;
-        if (_platformManager?.CurrentPlatform != GamePlatform.Steam) return;
-
-        var bundleKeys = importedKeys
-            .Select(k => (k ?? "").Replace('\\', '/').Trim())
-            .Where(k => k.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (bundleKeys.Count == 0) return;
-
-        try
-        {
-            _modManager?.EnableSharedCreationKeysOnOtherBranch(bundleKeys);
-
-            bool currentIsPts = _platformManager.IsPts;
-            StashActiveModPresetsForBranch(currentIsPts);
-
-            string otherPresetsJson = currentIsPts ? liveModPresetsJson : ptsModPresetsJson;
-            string otherActive = currentIsPts ? liveActiveModPreset : ptsActiveModPreset;
-            if (string.IsNullOrWhiteSpace(otherPresetsJson))
-                otherPresetsJson = BuildDefaultModPresetsJson();
-            if (string.IsNullOrWhiteSpace(otherActive))
-                otherActive = DefaultModPresetName;
-
-            Dictionary<string, ModPresetState> otherPresets;
-            try
-            {
-                otherPresets = JsonSerializer.Deserialize<Dictionary<string, ModPresetState>>(otherPresetsJson)
-                    ?? new Dictionary<string, ModPresetState>(StringComparer.OrdinalIgnoreCase);
-            }
-            catch
-            {
-                otherPresets = new Dictionary<string, ModPresetState>(StringComparer.OrdinalIgnoreCase);
-            }
-
-            if (!otherPresets.TryGetValue(otherActive, out var preset) || preset == null)
-            {
-                preset = new ModPresetState();
-                otherPresets[otherActive] = preset;
-            }
-
-            preset.Mods ??= new List<string>();
-            preset.Enabled ??= new List<string>();
-            var mods = new HashSet<string>(preset.Mods, StringComparer.OrdinalIgnoreCase);
-            var enabled = new HashSet<string>(preset.Enabled, StringComparer.OrdinalIgnoreCase);
-            int added = 0;
-            foreach (var key in bundleKeys)
-            {
-                if (AppPaths.IsProtectedCoreIniListKey(key)) continue;
-                if (mods.Add(key))
-                {
-                    preset.Mods.Add(key);
-                    added++;
-                }
-                if (enabled.Add(key))
-                    preset.Enabled.Add(key);
-            }
-
-            string serialized = JsonSerializer.Serialize(otherPresets);
-            if (currentIsPts)
-            {
-                liveModPresetsJson = serialized;
-                liveActiveModPreset = otherActive;
-            }
-            else
-            {
-                ptsModPresetsJson = serialized;
-                ptsActiveModPreset = otherActive;
-            }
-
-            SaveSettings();
-            LogActivity($"[PRESETS] Mirrored {added} shared creation(s) to {(currentIsPts ? "Live" : "PTS")} preset '{otherActive}'.");
-        }
-        catch (Exception ex)
-        {
-            LogError($"[PRESETS] Failed to mirror shared creations to the other Steam branch: {ex.Message}");
         }
     }
 

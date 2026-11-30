@@ -9,10 +9,10 @@
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ApplicationIcon>Icon.ico</ApplicationIcon>
-    <Version>1.1.2</Version>
-    <FileVersion>1.1.2</FileVersion>
-    <AssemblyVersion>1.1.2</AssemblyVersion>
-    <InformationalVersion>1.1.2</InformationalVersion>
+    <Version>1.1.3</Version>
+    <FileVersion>1.1.3</FileVersion>
+    <AssemblyVersion>1.1.3</AssemblyVersion>
+    <InformationalVersion>1.1.3</InformationalVersion>
     <Product>F76 Manager</Product>
     <AssemblyTitle>F76 Manager</AssemblyTitle>
     <Description>Fallout 76 mod manager and config tool</Description>
@@ -43,6 +43,8 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <EmbeddedResource Include="Managers\Esp\Templates\weaponsrack_glass_white.bgem" />
+    <EmbeddedResource Include="Managers\Esp\StealthShaderSource.hlsl" LogicalName="F76ManagerApp.StealthShaderSource.hlsl" />
+    <EmbeddedResource Include="Managers\Esp\StealthMarkerSource.hlsl" LogicalName="F76ManagerApp.StealthMarkerSource.hlsl" />
     <EmbeddedResource Include="..\..\WebSrc\**" Condition="'$(Configuration)' == 'Release'">
       <Link>www\%(RecursiveDir)%(Filename)%(Extension)</Link>
     </EmbeddedResource>

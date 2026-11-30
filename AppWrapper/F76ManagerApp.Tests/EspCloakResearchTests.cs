@@ -8,10 +8,6 @@ using F76ManagerApp.Managers.Esp;
 using Xunit;
 using Xunit.Abstractions;
 
-/// <summary>
-/// Read-only research helpers for cloaking enemies and player-wearable coverage.
-/// Gated so normal test runs stay fast.
-/// </summary>
 public class EspCloakResearchTests
 {
     private readonly ITestOutputHelper _out;
@@ -36,7 +32,6 @@ public class EspCloakResearchTests
         _out.WriteLine($"PlayerBodyMeshes: {catalog.PlayerBodyMeshes.Count}");
         _out.WriteLine($"PlayerWearableMeshes: {catalog.PlayerWearableMeshes.Count}");
 
-        // Sample raiders: how many keep any mesh after wearable filter.
         var raiders = catalog.Entries.Where(e =>
             e.RecordType == "NPC_" &&
             e.EditorId.Contains("Raider", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -57,11 +52,9 @@ public class EspCloakResearchTests
         string esm = Path.Combine(root, "Data", "SeventySix.esm");
         Assert.True(File.Exists(esm), esm);
 
-        // Archetype enum (FO4/FO76 MGEF DATA): Invisibility=39, Chameleon=40 (approx — verify).
-        // We'll collect MGEF by EDID keywords and by DATA archetype when present.
         var mgef = new Dictionary<uint, CloakMgef>();
         var efsh = new Dictionary<uint, CloakEfsh>();
-        var spel = new Dictionary<uint, List<uint>>(); // spell -> mgef ids from EFID
+        var spel = new Dictionary<uint, List<uint>>();
         var ench = new Dictionary<uint, List<uint>>();
         var npcs = new List<CloakNpc>();
 
@@ -93,14 +86,10 @@ public class EspCloakResearchTests
 
             if (type == "MGEF")
             {
-                // DATA layout: first uint32 is archetype (FO4).
                 int archetype = -1;
                 if (fields.TryGetValue("DATA", out var dataList) && dataList.Count > 0 && dataList[0].Length >= 4)
                     archetype = BitConverter.ToInt32(dataList[0], 0);
-                uint hitShader = GetFormId(fields, "ESCE"); // not right — EFSH is in DATA
-                // FO4 MGEF DATA: many fields; cast light / hit shader positions vary.
-                // Prefer EDID + archetype heuristics.
-                // Real invisibility / chameleon only — skip damage "cloak" auras.
+                uint hitShader = GetFormId(fields, "ESCE");
                 bool nameHit = edid.IndexOf("invis", StringComparison.OrdinalIgnoreCase) >= 0
                     || edid.IndexOf("chameleon", StringComparison.OrdinalIgnoreCase) >= 0
                     || edid.IndexOf("StealthBoy", StringComparison.OrdinalIgnoreCase) >= 0
@@ -150,7 +139,7 @@ public class EspCloakResearchTests
                     FormId = formId,
                     EditorId = edid,
                     SpellIds = GetFormIds(fields, "SPLO"),
-                    PerkIds = GetFormIds(fields, "PRKR"), // PRKR is perk+rank
+                    PerkIds = GetFormIds(fields, "PRKR"),
                     Keywords = GetFormIds(fields, "KWDA")
                 });
             }
@@ -173,7 +162,6 @@ public class EspCloakResearchTests
         _out.WriteLine($"SPEL with cloak MGEF: {cloakSpells.Count}");
         _out.WriteLine($"ENCH with cloak MGEF: {cloakEnch.Count}");
 
-        // NPCs that directly list a cloak SPEL in SPLO.
         var cloakingNpcs = npcs.Where(n => n.SpellIds.Any(s => cloakSpells.ContainsKey(s))).ToList();
         _out.WriteLine($"NPC_ with cloak SPEL: {cloakingNpcs.Count}");
 
@@ -290,20 +278,13 @@ public class EspCloakResearchTests
         public List<uint> Keywords = new();
     }
 
-    // FO4 MGEF DATA: Hit Effect Shader is a formid inside DATA. Offsets vary by version;
-    // also check DNAM / named fields when present. Fall back to scanning DATA for formids
-    // that resolve as EFSH later.
     private static uint ExtractHitShader(Dictionary<string, List<byte[]>> fields)
     {
         if (fields.TryGetValue("DATA", out var list) && list.Count > 0)
         {
             var d = list[0];
-            // Common FO4 layout: archetype(4) + ... hit shader around offset 0x40–0x60.
-            // Scan every aligned formid; caller resolves against EFSH map.
-            // Prefer a dedicated known offset when length allows.
             if (d.Length >= 0x48)
             {
-                // Mutagen FO4: HitShader at offset after several floats — try 0x40.
                 uint cand = BitConverter.ToUInt32(d, 0x40);
                 if (cand != 0) return cand;
             }
@@ -313,7 +294,6 @@ public class EspCloakResearchTests
 
     private static uint GetEfshFlags(Dictionary<string, List<byte[]>> fields)
     {
-        // EFSH DATA starts with flags uint32 in FO4.
         if (!fields.TryGetValue("DATA", out var list) || list.Count == 0 || list[0].Length < 4)
             return 0;
         return BitConverter.ToUInt32(list[0], 0);

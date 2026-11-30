@@ -125,6 +125,7 @@ uniform float uPointSize;
 uniform int uSkinned;
 uniform highp sampler2D uBones;
 uniform int uBoneCount;
+uniform float uInflate;
 out vec3 vNrm;
 out vec3 vPos;
 out vec2 vUv;
@@ -152,6 +153,7 @@ void main() {
             nrm = vec3(dot(s0.xyz, aNrm), dot(s1.xyz, aNrm), dot(s2.xyz, aNrm));
         }
     }
+    if (uInflate != 0.0 && dot(nrm, nrm) > 1e-12) pos += normalize(nrm) * uInflate;
     vNrm = nrm;
     vPos = pos;
     vUv = aUv;
@@ -173,8 +175,25 @@ uniform float uLookAlpha;
 uniform float uLookStrength;
 uniform vec3 uEye;
 uniform int uMarkerPass;
+uniform int uLookPattern;
+uniform float uViewportH;
 out vec4 oColor;
+highp float damascusField(highp vec2 p) {
+    p *= 4.0;
+    highp vec2 q = p + 1.2 * vec2(sin(p.y * 1.7 + 1.3 * sin(p.x * 0.9)), sin(p.x * 1.5 + 1.1 * sin(p.y * 1.2)));
+    highp vec2 r = q + 0.35 * vec2(sin(q.y * 3.9 + 0.7), sin(q.x * 3.3 + 2.1));
+    return (r.y + 0.45 * sin(r.x * 1.3 + r.y * 0.4) + 0.18 * sin(r.x * 4.1 - r.y * 1.7)) * 12.0;
+}
+vec3 damascusColor(highp float g, highp float fw) {
+    float aa = clamp(fw * 1.5, 0.02, 0.5);
+    float light = smoothstep(0.5 - aa, 0.5 + aa, abs(fract(g) - 0.5) * 2.0);
+    vec3 lightCol = fract(floor(g) * 0.5) > 0.25 ? mix(uLookColor, vec3(1.0), 0.55) : uLookColor;
+    return mix(uLookColor * 0.10, lightCol, light);
+}
 void main() {
+    highp vec2 screenP = 0.6 * vec2(gl_FragCoord.x, uViewportH - gl_FragCoord.y) / max(uViewportH, 1.0);
+    highp float damascusG = damascusField(screenP);
+    highp float damascusFw = fwidth(damascusG);
     vec3 n = normalize(vNrm);
     vec3 light = normalize(vec3(0.35, 0.55, 0.76));
     float lambert = max(dot(n, light), 0.0);
@@ -212,6 +231,15 @@ void main() {
         oColor = vec4(uLookColor * (1.0 + 1.2 * uLookStrength) * fres, a);
         return;
     }
+    if (uLookMode == 5) {
+        vec3 c = uLookPattern == 1 ? damascusColor(damascusG, damascusFw) : uLookColor;
+        oColor = vec4(c, clamp(uLookAlpha, 0.0, 1.0));
+        return;
+    }
+    if (uLookMode == 6) {
+        oColor = vec4(min(uLookColor * uLookStrength, vec3(1.0)), 1.0);
+        return;
+    }
     oColor = vec4(shaded, 1.0);
 }`;
 
@@ -219,7 +247,7 @@ export function mountMeshViewer(container, mesh, options = {}) {
     const canvas = document.createElement('canvas');
     canvas.tabIndex = 0;
     container.appendChild(canvas);
-    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, stencil: true });
     if (!gl) {
         container.textContent = typeof window._t === 'function' ? window._t('preview_webgl_unavailable') : 'WebGL2 is not available.';
         return { dispose() {}, setWireframe() {}, reset() {}, setLook() {} };
@@ -240,6 +268,12 @@ export function mountMeshViewer(container, mesh, options = {}) {
     const uLookStrength = gl.getUniformLocation(program, 'uLookStrength');
     const uEye = gl.getUniformLocation(program, 'uEye');
     const uMarkerPass = gl.getUniformLocation(program, 'uMarkerPass');
+    const uInflate = gl.getUniformLocation(program, 'uInflate');
+    const uLookPattern = gl.getUniformLocation(program, 'uLookPattern');
+    const uViewportH = gl.getUniformLocation(program, 'uViewportH');
+    const clearRgb = Array.isArray(options.background) && options.background.length >= 3
+        ? options.background.map((v) => Math.max(0, Math.min(1, Number(v) || 0)))
+        : [0.08, 0.075, 0.07];
 
     const textures = (mesh.textures || []).map(url => ({ url, tex: null, ready: false }));
     const allShapes = (mesh.shapes || []).map(shape => buildShape(gl, shape));
@@ -252,6 +286,9 @@ export function mountMeshViewer(container, mesh, options = {}) {
     let lookColor = [0.15, 1, 0.35];
     let lookAlpha = 0.55;
     let lookStrength = 1;
+    let lookOutline = true;
+    let lookOutlineWidth = 3;
+    let lookPattern = 0;
     let lookMarker = 'none';
     let lookMarkerHeight = 1.5;
     let lookMarkerGap = MARKER_GAP_DEFAULT;
@@ -628,6 +665,7 @@ export function mountMeshViewer(container, mesh, options = {}) {
     function setLook(next) {
         if (!next) {
             lookMode = 0;
+            lookPattern = 0;
             lookMarker = 'none';
             lookMarkerHeight = 1.5;
             lookMarkerGap = MARKER_GAP_DEFAULT;
@@ -652,13 +690,18 @@ export function mountMeshViewer(container, mesh, options = {}) {
             return;
         }
         const mode = String(next.mode || 'fill').toLowerCase();
-        lookMode = mode === 'fill' ? 1 : mode === 'outline' ? 2 : mode === 'bright' ? 3 : mode === 'rim' ? 4 : 0;
+        lookMode = mode === 'fill' ? 1 : mode === 'outline' ? 2 : mode === 'bright' ? 3 : mode === 'rim' ? 4 : mode === 'stealth' ? 5 : 0;
+        lookOutline = next.outline !== false;
+        lookOutlineWidth = Math.max(1, Math.min(7, Number(next.outlineWidth) || 3));
+        lookPattern = lookMode === 5 && String(next.pattern || '').toLowerCase() === 'damascus' ? 1 : 0;
         lookColor = [
             Math.max(0, Math.min(1, Number(next.r) || 0)),
             Math.max(0, Math.min(1, Number(next.g) || 0)),
             Math.max(0, Math.min(1, Number(next.b) || 0))
         ];
-        lookAlpha = Math.max(0.05, Math.min(1, Number(next.alpha) || 0.55));
+        lookAlpha = lookMode === 5
+            ? Math.max(0, Math.min(1, Number(next.alpha) || 0))
+            : Math.max(0.05, Math.min(1, Number(next.alpha) || 0.55));
         lookStrength = Math.max(0.15, Math.min(8, Number(next.strength) || 1));
         const nextHeight = normalizeMarkerScale(next.markerHeight);
         const nextGap = normalizeMarkerGap(next.markerGap);
@@ -814,12 +857,22 @@ export function mountMeshViewer(container, mesh, options = {}) {
     function draw() {
         if (disposed) return;
         gl.viewport(0, 0, canvas.width, canvas.height);
-        gl.clearColor(0.08, 0.075, 0.07, 1);
-        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.clearColor(clearRgb[0], clearRgb[1], clearRgb[2], 1);
+        gl.clearStencil(0);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
+        const stealthLook = lookMode === 5 && !wireframe;
+        if (uInflate) gl.uniform1f(uInflate, 0);
+        if (stealthLook) {
+            gl.enable(gl.STENCIL_TEST);
+            gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+            gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+        } else {
+            gl.disable(gl.STENCIL_TEST);
+        }
         gl.enable(gl.DEPTH_TEST);
         gl.depthMask(true);
         gl.depthFunc(gl.LESS);
-        if (lookMode === 1 || lookMode === 4 || markerShapes.length || outlineShapes.length) {
+        if (lookMode === 1 || lookMode === 4 || lookMode === 5 || markerShapes.length || outlineShapes.length) {
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         } else {
@@ -838,6 +891,8 @@ export function mountMeshViewer(container, mesh, options = {}) {
         gl.uniform3fv(uLookColor, lookColor);
         gl.uniform1f(uLookAlpha, lookAlpha);
         gl.uniform1f(uLookStrength, lookStrength);
+        if (uLookPattern) gl.uniform1i(uLookPattern, lookPattern);
+        if (uViewportH) gl.uniform1f(uViewportH, Math.max(canvas.height, 1));
         gl.uniform3fv(uEye, eye);
         gl.uniform1i(uMarkerPass, 0);
         if (uTex) gl.uniform1i(uTex, 0);
@@ -856,7 +911,7 @@ export function mountMeshViewer(container, mesh, options = {}) {
             gl.depthMask(true);
             gl.depthFunc(gl.LESS);
             const image = shape.texture >= 0 ? textures[shape.texture] : null;
-            if (!wireframe && image?.ready && bodyMode !== 1) {
+            if (!wireframe && image?.ready && bodyMode !== 1 && bodyMode !== 5) {
                 gl.activeTexture(gl.TEXTURE0);
                 gl.bindTexture(gl.TEXTURE_2D, image.tex);
                 gl.uniform1i(uHasTex, 1);
@@ -871,6 +926,28 @@ export function mountMeshViewer(container, mesh, options = {}) {
                 gl.drawElements(gl.TRIANGLES, shape.indexCount, gl.UNSIGNED_INT, 0);
             }
         }
+
+        if (stealthLook && lookOutline) {
+            gl.stencilFunc(gl.NOTEQUAL, 1, 0xff);
+            gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+            gl.disable(gl.CULL_FACE);
+            gl.disable(gl.DEPTH_TEST);
+            gl.depthMask(false);
+            gl.uniform1i(uLookMode, 6);
+            gl.uniform1i(uHasTex, 0);
+            gl.uniform1f(uInflate, radius * 0.0045 * lookOutlineWidth);
+            for (const shape of shapes) {
+                gl.bindVertexArray(shape.vao);
+                gl.uniform1i(uSkinned, skinEnabled && shape.skinned ? 1 : 0);
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, shape.indices);
+                gl.drawElements(gl.TRIANGLES, shape.indexCount, gl.UNSIGNED_INT, 0);
+            }
+            gl.uniform1f(uInflate, 0);
+            gl.enable(gl.DEPTH_TEST);
+            gl.depthMask(true);
+            gl.depthFunc(gl.LESS);
+        }
+        gl.disable(gl.STENCIL_TEST);
 
         // Through-wall hard-edge strips after the body (flat color, normal blend).
         if (outlineShapes.length && !wireframe && (lookMode === 2 || writtenOutlineShapes.length)) {
@@ -1237,7 +1314,7 @@ function resolveMeshBounds(mesh) {
     let max = [-Infinity, -Infinity, -Infinity];
     let any = false;
     for (const shape of mesh?.shapes || []) {
-        const positions = shape.positions ? b64ToF32(shape.positions) : null;
+        const positions = shape._decoded?.positions || (shape.positions ? b64ToF32(shape.positions) : null);
         if (!positions || positions.length < 3) continue;
         for (let i = 0; i + 2 < positions.length; i += 3) {
             any = true;
@@ -1341,6 +1418,8 @@ function applyMarkerPose(positions, normals, rot, tx, ty, tz) {
     }
 }
 
+const BEAM_HEIGHT = 30000;
+
 function buildEspMarkerGeometry(kind, bounds, opts = {}) {
     // Build at a local origin, then apply Euler + base placement + user offset.
     // Viewer camera treats Z as up. Prefer the C# actor-space marker block when present.
@@ -1365,7 +1444,7 @@ function buildEspMarkerGeometry(kind, bounds, opts = {}) {
     let indices;
     if (kind === 'beam') {
         const s = Math.max(2, 4 * scale);
-        const h = Math.max(meshH * 3, 64);
+        const h = BEAM_HEIGHT;
         positions = new Float32Array([
             -s, -s, 0, s, -s, 0, s, s, 0, -s, s, 0,
             -s, -s, h, s, -s, h, s, s, h, -s, s, h
@@ -1721,7 +1800,8 @@ function eyePosition(camera) {
     ];
 }
 
-function buildShape(gl, shape) {
+function getDecodedShape(shape) {
+    if (shape._decoded) return shape._decoded;
     const positions = b64ToF32(shape.positions);
     const count = Math.floor(positions.length / 3);
     let normals = shape.normals ? b64ToF32(shape.normals) : null;
@@ -1744,6 +1824,12 @@ function buildShape(gl, shape) {
             weights[i] = weightSrc[i];
         }
     }
+    shape._decoded = { positions, normals, uvs, indices, lines, joints, weights, skinned };
+    return shape._decoded;
+}
+
+function buildShape(gl, shape) {
+    const { positions, normals, uvs, indices, lines, joints, weights, skinned } = getDecodedShape(shape);
 
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);

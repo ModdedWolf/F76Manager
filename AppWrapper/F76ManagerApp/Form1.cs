@@ -53,7 +53,7 @@ public partial class Form1 : Form, IMessageFilter
     private int _webViewRendererReloadCount;
     private bool _ipcServerStarted;
     private bool _ipcHandleCreatedHooked;
-    public const string CurrentVersion = "1.1.2";
+    public const string CurrentVersion = "1.1.3";
 
     public static string GetRunningProductVersion()
     {
@@ -188,6 +188,7 @@ public partial class Form1 : Form, IMessageFilter
     private bool pipboyPrefsIniScrubV1 = false;
     private bool gameIntegrityRepairV1 = false;
     private bool looseConfigDeployRepairV1 = false;
+    private bool ptsCreationsSeparated = false;
     private string steamVolumQuality = "High", steamShadowRes = "2048", steamShadowFilter = "High";
     private string steamTextureQuality = "High", steamDecalsPerFrame = "High", steamGridLoad = "5", steamCorpseHighlight = "Low";
     private bool steamFocusShadows = true, steamRenderGrass = true, steamSsr = true, steamRainOcclusion = true;
@@ -284,11 +285,15 @@ public partial class Form1 : Form, IMessageFilter
     {
         if (!quick)
             TryAutoPopulateArchiveExecutablePaths();
+        string previousEspSource = $"{AppPaths.DataPath}|{AppPaths.IsXbox}|{AppPaths.IsPts}";
         AppPaths.GamePath = gamePath;
         AppPaths.DocumentsPath = documentsPath;
         AppPaths.LocalAppDataPath = localAppDataPath;
         AppPaths.StringsPath = stringsPath;
         AppPaths.SetPlatform(_platformManager.IsXbox(), _platformManager.IsPts);
+        string currentEspSource = $"{AppPaths.DataPath}|{AppPaths.IsXbox}|{AppPaths.IsPts}";
+        if (!string.Equals(previousEspSource, currentEspSource, StringComparison.OrdinalIgnoreCase))
+            ResetEspCatalog();
         _modManager.ArchiveKeyPreference = archiveKeyName;
         _modManager.VirtualModMode = virtualModMode;
         _modManager.IgnoreArchiveIniFiles = ignoreArchiveIniFiles;

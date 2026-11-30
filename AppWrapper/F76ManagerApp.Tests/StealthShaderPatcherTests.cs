@@ -6,11 +6,10 @@ using Xunit;
 
 public class StealthShaderPatcherTests
 {
-    private static readonly string ModBa2 = @"D:\Users\modded\Downloads\VisableStealths.ba2";
     private static readonly string VanillaBa2 =
         @"D:\Users\modded\Desktop\Source Code\1.Fallout\F76Manager-Source\Release\Backups\Vanilla\Steam\SeventySix - Shaders.ba2";
 
-    private static bool LocalFilesAvailable() => File.Exists(ModBa2) && File.Exists(VanillaBa2);
+    private static bool VanillaAvailable() => File.Exists(VanillaBa2);
 
     private static byte[] GroupBody(byte[] fxp, string name)
     {
@@ -19,128 +18,147 @@ public class StealthShaderPatcherTests
         return fxp.AsSpan(g.BodyOffset, g.BodySize).ToArray();
     }
 
-    [Fact]
-    public void Dxbc_checksum_matches_stored_hashes()
+    private static byte[] Chunk(byte[] data, int dxbc, string fourcc)
     {
-        if (!LocalFilesAvailable()) return;
-        foreach (var path in new[] { VanillaBa2, ModBa2 })
+        int count = BitConverter.ToInt32(data, dxbc + 28);
+        for (int i = 0; i < count; i++)
         {
-            var body = GroupBody(StealthShaderPatcher.ReadShaderFxp(path), StealthShaderPatcher.RefractionGroup);
-            int search = 0;
-            int checkedCount = 0;
-            while (true)
+            int at = dxbc + BitConverter.ToInt32(data, dxbc + 32 + i * 4);
+            if (System.Text.Encoding.ASCII.GetString(data, at, 4) == fourcc)
             {
-                int dxbc = -1;
-                for (int i = search; i + 4 <= body.Length; i++)
-                {
-                    if (body[i] == (byte)'D' && body[i + 1] == (byte)'X' && body[i + 2] == (byte)'B' && body[i + 3] == (byte)'C')
-                    {
-                        dxbc = i;
-                        break;
-                    }
-                }
-                if (dxbc < 0) break;
-                int size = BitConverter.ToInt32(body, dxbc + 24);
-                if (size >= 32 && dxbc + size <= body.Length)
-                {
-                    Assert.True(StealthShaderPatcher.VerifyDxbcChecksum(body, dxbc, size),
-                        $"Checksum mismatch in {Path.GetFileName(path)} at {dxbc}");
-                    checkedCount++;
-                    search = dxbc + size;
-                }
-                else search = dxbc + 4;
+                int size = BitConverter.ToInt32(data, at + 4);
+                return data.AsSpan(at + 8, size).ToArray();
             }
-            Assert.True(checkedCount >= 1);
         }
+        throw new InvalidOperationException(fourcc + " missing");
     }
 
     [Fact]
-    public void Group_parse_round_trips_both_archives()
+    public void Compiled_shader_is_signed_pixel_shader()
     {
-        if (!LocalFilesAvailable()) return;
-        foreach (var path in new[] { VanillaBa2, ModBa2 })
-        {
-            var fxp = StealthShaderPatcher.ReadShaderFxp(path);
-            var groups = StealthShaderPatcher.ParseGroups(fxp);
-            Assert.Equal(94, groups.Count);
-            var rebuilt = StealthShaderPatcher.RebuildFxp(fxp, groups);
-            Assert.Equal(fxp, rebuilt);
-        }
+        var ps = StealthShaderPatcher.CompilePixelShader(new StealthShaderOptions { R = 1, G = 0, B = 1 });
+        Assert.Equal("DXBC", System.Text.Encoding.ASCII.GetString(ps, 0, 4));
+        Assert.Equal(ps.Length, BitConverter.ToInt32(ps, 24));
+        Assert.True(StealthShaderPatcher.VerifyDxbcChecksum(ps, 0, ps.Length));
+        Assert.True(StealthShaderPatcher.HasCloakBand(WrapAsGroup(ps)));
+
+        int count = BitConverter.ToInt32(ps, 28);
+        var names = Enumerable.Range(0, count)
+            .Select(i => System.Text.Encoding.ASCII.GetString(ps, BitConverter.ToInt32(ps, 32 + i * 4), 4))
+            .ToArray();
+        Assert.Equal(new[] { "ISGN", "OSGN", "SHEX" }, names);
+
+        var bodyOnly = StealthShaderPatcher.CompilePixelShader(new StealthShaderOptions { Outline = false });
+        Assert.True(bodyOnly.Length < ps.Length, "outline-off shader should be smaller");
     }
 
     [Fact]
-    public void Outline_color_found_in_mod_not_vanilla()
+    public void Damascus_pattern_compiles_to_a_different_signed_shader_with_the_same_signature()
     {
-        if (!LocalFilesAvailable()) return;
-        var modBody = GroupBody(StealthShaderPatcher.ReadShaderFxp(ModBa2), StealthShaderPatcher.RefractionGroup);
-        Assert.True(StealthShaderPatcher.TryFindOutlineColor(modBody, out var hit, out var err), err);
-        Assert.Equal(1f, hit.R, 3);
-        Assert.Equal(0f, hit.G, 3);
-        Assert.Equal(0f, hit.B, 3);
+        var solid = StealthShaderPatcher.CompilePixelShader(new StealthShaderOptions { R = 1, G = 0, B = 0 });
+        var damascus = StealthShaderPatcher.CompilePixelShader(new StealthShaderOptions { R = 1, G = 0, B = 0, Pattern = StealthPatterns.Damascus });
+        Assert.True(StealthShaderPatcher.VerifyDxbcChecksum(damascus, 0, damascus.Length));
+        Assert.True(StealthShaderPatcher.HasCloakBand(WrapAsGroup(damascus)));
+        Assert.False(solid.AsSpan().SequenceEqual(damascus));
+        Assert.Equal(Chunk(solid, 0, "ISGN"), Chunk(damascus, 0, "ISGN"));
+        Assert.Equal(Chunk(solid, 0, "OSGN"), Chunk(damascus, 0, "OSGN"));
 
-        var vanBody = GroupBody(StealthShaderPatcher.ReadShaderFxp(VanillaBa2), StealthShaderPatcher.RefractionGroup);
-        Assert.False(StealthShaderPatcher.TryFindOutlineColor(vanBody, out _, out _));
+        var unknown = StealthShaderPatcher.CompilePixelShader(new StealthShaderOptions { R = 1, G = 0, B = 0, Pattern = "plaid" });
+        Assert.True(solid.AsSpan().SequenceEqual(unknown));
+    }
+
+    private static byte[] WrapAsGroup(byte[] ps)
+    {
+        var buf = new byte[12 + ps.Length];
+        BitConverter.TryWriteBytes(buf.AsSpan(0, 4), 1u);
+        BitConverter.TryWriteBytes(buf.AsSpan(4, 4), 0x11223344u);
+        BitConverter.TryWriteBytes(buf.AsSpan(8, 4), ps.Length);
+        Buffer.BlockCopy(ps, 0, buf, 12, ps.Length);
+        return buf;
     }
 
     [Fact]
-    public void Recolor_paints_full_silhouette_and_keeps_other_groups()
+    public void Vanilla_refraction_group_has_one_framed_pixel_shader_and_no_cloak_band()
     {
-        if (!LocalFilesAvailable()) return;
+        if (!VanillaAvailable()) return;
+        var body = GroupBody(StealthShaderPatcher.ReadShaderFxp(VanillaBa2), StealthShaderPatcher.RefractionGroup);
+        var ps = StealthShaderPatcher.FindPixelShader(body);
+        Assert.Equal(ps.DxbcSize, BitConverter.ToInt32(body, ps.SizeFieldOffset));
+        Assert.False(StealthShaderPatcher.HasCloakBand(body));
+        Assert.True(StealthShaderPatcher.IsVanillaBaseArchive(VanillaBa2));
+        Assert.False(StealthShaderPatcher.IsStealthShaderArchive(VanillaBa2));
+    }
+
+    [Fact]
+    public void Compiled_shader_matches_vanilla_inputs_and_outputs()
+    {
+        if (!VanillaAvailable()) return;
+        var body = GroupBody(StealthShaderPatcher.ReadShaderFxp(VanillaBa2), StealthShaderPatcher.RefractionGroup);
+        var vps = StealthShaderPatcher.FindPixelShader(body);
+        var ps = StealthShaderPatcher.CompilePixelShader(new StealthShaderOptions());
+
+        Assert.Equal(Chunk(body, vps.DxbcOffset, "ISGN"), Chunk(ps, 0, "ISGN"));
+        Assert.Equal(Chunk(body, vps.DxbcOffset, "OSGN"), Chunk(ps, 0, "OSGN"));
+    }
+
+    [Fact]
+    public void Build_swaps_only_the_refraction_pixel_shader()
+    {
+        if (!VanillaAvailable()) return;
         string outDir = Path.Combine(Path.GetTempPath(), "F76M_StealthTest_" + Guid.NewGuid().ToString("N").Substring(0, 8));
         Directory.CreateDirectory(outDir);
         string outBa2 = Path.Combine(outDir, StealthShaderPatcher.ArchiveName);
         try
         {
-            var built = StealthShaderPatcher.Build(VanillaBa2, ModBa2, 0f, 1f, 0f, 1f, outBa2);
+            var options = new StealthShaderOptions { R = 0, G = 1, B = 0, Intensity = 1.5f, Outline = true, OutlineWidth = 4 };
+            var built = StealthShaderPatcher.Build(VanillaBa2, options, outBa2);
             Assert.True(built.Ok, built.Error);
-            Assert.True(File.Exists(built.OutputBa2!));
 
+            var vanFxp = StealthShaderPatcher.ReadShaderFxp(VanillaBa2);
             var outFxp = StealthShaderPatcher.ReadShaderFxp(built.OutputBa2!);
-            var modFxp = StealthShaderPatcher.ReadShaderFxp(ModBa2);
+            var vanGroups = StealthShaderPatcher.ParseGroups(vanFxp);
             var outGroups = StealthShaderPatcher.ParseGroups(outFxp);
-            var modGroups = StealthShaderPatcher.ParseGroups(modFxp);
-            Assert.Equal(modGroups.Count, outGroups.Count);
+            Assert.Equal(vanGroups.Count, outGroups.Count);
 
-            foreach (var modGroup in modGroups)
+            for (int i = 0; i < vanGroups.Count; i++)
             {
-                var outGroup = outGroups.First(g => g.Name == modGroup.Name);
-                if (string.Equals(modGroup.Name, StealthShaderPatcher.RefractionGroup, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                Assert.Equal(modGroup.BodySize, outGroup.BodySize);
-                Assert.True(modFxp.AsSpan(modGroup.BodyOffset, modGroup.BodySize)
-                    .SequenceEqual(outFxp.AsSpan(outGroup.BodyOffset, outGroup.BodySize)),
-                    $"group {modGroup.Name} diverged from the working mod");
+                Assert.Equal(vanGroups[i].Name, outGroups[i].Name);
+                Assert.Equal(vanGroups[i].Hash, outGroups[i].Hash);
+                if (vanGroups[i].Name == StealthShaderPatcher.RefractionGroup ||
+                    vanGroups[i].Name == StealthShaderPatcher.UtilityGroup) continue;
+                Assert.True(vanFxp.AsSpan(vanGroups[i].BodyOffset, vanGroups[i].BodySize)
+                    .SequenceEqual(outFxp.AsSpan(outGroups[i].BodyOffset, outGroups[i].BodySize)),
+                    $"group {vanGroups[i].Name} changed");
             }
 
+            var vanBody = GroupBody(vanFxp, StealthShaderPatcher.RefractionGroup);
             var outBody = GroupBody(outFxp, StealthShaderPatcher.RefractionGroup);
-            var modBody = GroupBody(modFxp, StealthShaderPatcher.RefractionGroup);
-            Assert.True(StealthShaderPatcher.TryFindOutlineColor(modBody, out var modHit, out var modErr), modErr);
-            Assert.True(StealthShaderPatcher.TryFindOutlineColor(outBody, out var outHit, out var outErr), outErr);
-            Assert.Equal(0f, outHit.R, 3);
-            Assert.Equal(1f, outHit.G, 3);
-            Assert.Equal(0f, outHit.B, 3);
-            Assert.True(StealthShaderPatcher.VerifyDxbcChecksum(outBody, outHit.DxbcOffset, outHit.DxbcSize));
-            Assert.True(StealthShaderPatcher.TryVerifyCloakOnlyPatch(outBody, out var verifyErr), verifyErr);
-            Assert.Equal(modHit.DestRegIndex, outHit.DestRegIndex);
+            var vps = StealthShaderPatcher.FindPixelShader(vanBody);
+            var ops = StealthShaderPatcher.FindPixelShader(outBody);
+            byte[] expected = StealthShaderPatcher.CompilePixelShader(options);
 
-            // Body tint keeps its 0.455 weight, now in the picked color.
-            Assert.True(StealthShaderPatcher.TryFindBodyTint(outBody, outHit, out int bodyLit));
-            Assert.Equal(0f, BitConverter.ToSingle(outBody, bodyLit), 3);
-            Assert.Equal(0.455f, BitConverter.ToSingle(outBody, bodyLit + 4), 3);
-            Assert.Equal(0f, BitConverter.ToSingle(outBody, bodyLit + 8), 3);
+            Assert.True(outBody.AsSpan(ops.DxbcOffset, ops.DxbcSize).SequenceEqual(expected));
+            Assert.Equal(expected.Length, BitConverter.ToInt32(outBody, ops.SizeFieldOffset));
 
-            // Only the two RGB literals and the DXBC checksum may change. Every instruction
-            // (and both conditional selects) stays byte-identical, so non-cloak pixels keep the scene.
-            Assert.Equal(modBody.Length, outBody.Length);
-            for (int i = 0; i < modBody.Length; i++)
-            {
-                if (modBody[i] == outBody[i]) continue;
-                bool allowed =
-                    (i >= outHit.DxbcOffset + 4 && i < outHit.DxbcOffset + 20) ||
-                    (i >= outHit.LiteralOffset && i < outHit.LiteralOffset + 12) ||
-                    (i >= bodyLit && i < bodyLit + 12);
-                Assert.True(allowed, $"unexpected byte change at {i}");
-            }
+            Assert.Equal(vps.DxbcOffset, ops.DxbcOffset);
+            var vanHead = vanBody.AsSpan(0, vps.DxbcOffset).ToArray();
+            var outHead = outBody.AsSpan(0, ops.DxbcOffset).ToArray();
+            BitConverter.TryWriteBytes(vanHead.AsSpan(vps.SizeFieldOffset, 4), 0);
+            BitConverter.TryWriteBytes(outHead.AsSpan(ops.SizeFieldOffset, 4), 0);
+            Assert.Equal(vanHead, outHead);
+            Assert.True(vanBody.AsSpan(vps.DxbcOffset + vps.DxbcSize)
+                .SequenceEqual(outBody.AsSpan(ops.DxbcOffset + ops.DxbcSize)));
+
+            Assert.True(StealthShaderPatcher.IsCurrentBuild(built.OutputBa2!, VanillaBa2, options));
+            Assert.False(StealthShaderPatcher.IsCurrentBuild(built.OutputBa2!, VanillaBa2,
+                new StealthShaderOptions { R = 1, G = 0, B = 0 }));
+            Assert.False(StealthShaderPatcher.IsCurrentBuild(built.OutputBa2!, VanillaBa2,
+                new StealthShaderOptions { R = 0, G = 1, B = 0, Intensity = 1.5f, Outline = true, OutlineWidth = 4, Pattern = StealthPatterns.Damascus }));
+            Assert.False(StealthShaderPatcher.IsVanillaBaseArchive(built.OutputBa2!));
+            Assert.True(StealthShaderPatcher.IsStealthShaderArchive(built.OutputBa2!));
+
+            var again = StealthShaderPatcher.Build(built.OutputBa2!, options, Path.Combine(outDir, "again.ba2"));
+            Assert.False(again.Ok);
         }
         finally
         {
@@ -148,18 +166,70 @@ public class StealthShaderPatcherTests
         }
     }
 
-    [Fact]
-    public void Old_style_unconditional_patch_fails_verification()
-    {
-        if (!LocalFilesAvailable()) return;
-        var modBody = GroupBody(StealthShaderPatcher.ReadShaderFxp(ModBa2), StealthShaderPatcher.RefractionGroup);
-        Assert.True(StealthShaderPatcher.TryVerifyCloakOnlyPatch(modBody, out var err), err);
+    private static string ModBa2 => @"D:\Users\modded\Downloads\VisableStealths.ba2";
 
-        // Simulate the old bug: rim movc turned into an unconditional mov.
-        Assert.True(StealthShaderPatcher.TryFindOutlineColor(modBody, out var hit, out _));
-        var broken = (byte[])modBody.Clone();
-        uint tok = BitConverter.ToUInt32(broken, hit.InstrOffset);
-        BitConverter.TryWriteBytes(broken.AsSpan(hit.InstrOffset, 4), (tok & ~0x7FFu) | 54u);
-        Assert.False(StealthShaderPatcher.TryVerifyCloakOnlyPatch(broken, out _));
+    private static byte[] Shex(byte[] body, StealthShaderPatcher.ShaderBlob b) => Chunk(body, b.DxbcOffset, "SHEX");
+
+    [Fact]
+    public void Utility_gets_the_cloak_marker_on_exactly_the_actor_refraction_shaders()
+    {
+        if (!VanillaAvailable()) return;
+        var van = GroupBody(StealthShaderPatcher.ReadShaderFxp(VanillaBa2), StealthShaderPatcher.UtilityGroup);
+        Assert.False(StealthShaderPatcher.HasMarker(van));
+
+        var patched = StealthShaderPatcher.PatchUtility(van);
+        Assert.True(StealthShaderPatcher.HasMarker(patched));
+
+        var vb = StealthShaderPatcher.FindShaderBlobs(van);
+        var pb = StealthShaderPatcher.FindShaderBlobs(patched);
+        Assert.Equal(vb.Count, pb.Count);
+
+        int changedVs = 0, changedPs = 0;
+        for (int i = 0; i < vb.Count; i++)
+        {
+            var a = van.AsSpan(vb[i].DxbcOffset, vb[i].DxbcSize).ToArray();
+            var b = patched.AsSpan(pb[i].DxbcOffset, pb[i].DxbcSize).ToArray();
+            if (a.SequenceEqual(b)) continue;
+            Assert.True(StealthShaderPatcher.VerifyDxbcChecksum(patched, pb[i].DxbcOffset, pb[i].DxbcSize), $"bad checksum #{i}");
+
+            if (!vb[i].IsPixelShader)
+            {
+                changedVs++;
+                Assert.Equal(a.Length, b.Length);
+                var sa = Shex(van, vb[i]);
+                var sp = Shex(patched, pb[i]);
+                int diffs = Enumerable.Range(0, sa.Length / 4)
+                    .Count(k => BitConverter.ToUInt32(sa, k * 4) != BitConverter.ToUInt32(sp, k * 4));
+                Assert.InRange(diffs, 1, 2);
+            }
+            else
+            {
+                changedPs++;
+                Assert.Equal(Chunk(van, vb[i].DxbcOffset, "ISGN"), Chunk(patched, pb[i].DxbcOffset, "ISGN"));
+                Assert.Equal(Chunk(van, vb[i].DxbcOffset, "OSGN"), Chunk(patched, pb[i].DxbcOffset, "OSGN"));
+                Assert.Equal(BitConverter.ToInt32(patched, pb[i].SizeFieldOffset), pb[i].DxbcSize);
+            }
+        }
+        Assert.Equal(StealthShaderPatcher.VisableStealthsMarkerCount, changedVs);
+        Assert.Equal(1, changedPs);
+    }
+
+    [Fact]
+    public void Marker_vertex_shaders_match_what_VisableStealths_ships()
+    {
+        if (!VanillaAvailable() || !File.Exists(ModBa2)) return;
+        var van = GroupBody(StealthShaderPatcher.ReadShaderFxp(VanillaBa2), StealthShaderPatcher.UtilityGroup);
+        var mod = GroupBody(StealthShaderPatcher.ReadShaderFxp(ModBa2), StealthShaderPatcher.UtilityGroup);
+        var patched = StealthShaderPatcher.PatchUtility(van);
+
+        HashSet<string> VsCode(byte[] body) => StealthShaderPatcher.FindShaderBlobs(body)
+            .Where(b => !b.IsPixelShader).Select(b => Convert.ToHexString(Shex(body, b))).ToHashSet();
+        var vanVs = VsCode(van);
+        var modVs = VsCode(mod);
+        var ourVs = VsCode(patched);
+
+        var oursNew = ourVs.Except(vanVs).ToHashSet();
+        Assert.Equal(StealthShaderPatcher.VisableStealthsMarkerCount, oursNew.Count);
+        Assert.Subset(modVs, oursNew);
     }
 }
