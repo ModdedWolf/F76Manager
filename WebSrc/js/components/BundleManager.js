@@ -394,8 +394,18 @@ export class BundleManager {
     }
 
     _getBundleMenuItems(name, status) {
+        const editInEspLabel = window._t('edit_in_esp');
         const items = [
             { action: 'edit', icon: 'file-pen', label: window._t('edit_bundle'), run: () => this.startEditBundle(name) },
+            {
+                action: 'edit-in-esp',
+                icon: 'sparkles',
+                label: editInEspLabel && editInEspLabel !== 'edit_in_esp' ? editInEspLabel : 'Edit in ESP',
+                run: () => {
+                    window.app?.navigateTo?.('esp');
+                    window.app?.sections?.esp?.importMod?.(name);
+                }
+            },
             { action: 'rename', icon: 'edit-2', label: window._t('rename'), run: () => window.handleRenameBundle(name) },
             {
                 action: 'toggle',
@@ -2747,10 +2757,15 @@ export class BundleManager {
         const stage = document.getElementById('ba2-mesh-stage');
         const mesh = this.previewResult?.kind === 'mesh' ? this.previewResult.mesh : null;
         if (!stage || !mesh) return;
-        const showModel = Boolean(this._meshModelVisible) && Array.isArray(mesh.shapes) && mesh.shapes.length > 0;
-        const display = showModel
-            ? { ...mesh, bones: null }
-            : { ...mesh, shapes: [], textures: [], vertexCount: 0, triangleCount: 0 };
+        const boneCount = mesh.bones && Array.isArray(mesh.bones.names) ? mesh.bones.names.length : 0;
+        const isHkx = Boolean(mesh.animation) && boneCount > 0;
+        let display = mesh;
+        if (isHkx) {
+            const showModel = Boolean(this._meshModelVisible) && Array.isArray(mesh.shapes) && mesh.shapes.length > 0;
+            display = showModel
+                ? { ...mesh, bones: null }
+                : { ...mesh, shapes: [], textures: [], vertexCount: 0, triangleCount: 0 };
+        }
         this._meshViewer = mountMeshViewer(stage, display);
         if (this._meshWireframe) this._meshViewer.setWireframe(true);
         this.bindMeshAnimControls();

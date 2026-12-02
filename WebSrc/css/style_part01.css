@@ -677,15 +677,20 @@ body:not(.no-platform-glow) .platform-badge.xbox {
     background-color: #4752c4;
 }
 
+.profile-selector {
+    display: flex;
+    align-items: center;
+}
+
 .profile-selector select {
     background-color: var(--bg-surface-light);
     color: var(--text-main);
     border: 1px solid var(--border-color);
-    padding: 0 10px;
-    height: 32px;
+    padding: 6px 10px;
     border-radius: 6px;
     outline: none;
     cursor: pointer;
+    font-family: inherit;
     font-size: 0.85rem;
     box-sizing: border-box;
 }

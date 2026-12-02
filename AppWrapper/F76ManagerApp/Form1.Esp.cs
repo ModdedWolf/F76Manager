@@ -1055,6 +1055,13 @@ public partial class Form1
     {
         if (!TryGetString(root, "path", out var path, required: true) || string.IsNullOrWhiteSpace(path))
             return;
+        SyncAppPaths();
+        string resolvedPath = path!;
+        if (!File.Exists(resolvedPath) && _modManager != null)
+        {
+            try { resolvedPath = _modManager.ResolveArchiveOnDisk(resolvedPath); }
+            catch { /* fall through so ImportBa2Selection reports a clean error */ }
+        }
         Task.Run(() =>
         {
             try
@@ -1065,13 +1072,13 @@ public partial class Form1
                     catalog = _espCatalog ?? EspCatalogBuilder.LoadOrBuild();
                     _espCatalog = catalog;
                 }
-                var result = EspBuilder.ImportBa2Selection(path!, catalog);
+                var result = EspBuilder.ImportBa2Selection(resolvedPath, catalog);
                 if (result.Ok && result.ArchiveKind == EspBuilder.ImportKindStealthShader)
                 {
                     SendMessageToWeb(JsonSerializer.Serialize(new
                     {
                         type = "ESP_SHADER_IMPORT_CONFIRM",
-                        path,
+                        path = resolvedPath,
                         fileName = EspBuilder.StealthShaderArchiveName,
                         editingVanilla = true
                     }));
@@ -1084,7 +1091,8 @@ public partial class Form1
                     error = result.Error,
                     archiveKind = result.ArchiveKind,
                     matchedEntryIds = result.Warnings,
-                    unmatchedMeshes = result.MissingMeshes
+                    unmatchedMeshes = result.MissingMeshes,
+                    detectedColor = result.DetectedColor
                 }));
             }
             catch (Exception ex)
@@ -1101,11 +1109,14 @@ public partial class Form1
 
     private void HandleEspPickImportBa2()
     {
+        SyncAppPaths();
         using var dlg = new OpenFileDialog
         {
             Filter = "BA2 archives (*.ba2)|*.ba2|All files (*.*)|*.*",
             Title = "Import ESP BA2"
         };
+        if (Directory.Exists(AppPaths.DataPath))
+            dlg.InitialDirectory = AppPaths.DataPath;
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         HandleEspImportBa2(JsonDocument.Parse(JsonSerializer.Serialize(new { path = dlg.FileName })).RootElement);
     }

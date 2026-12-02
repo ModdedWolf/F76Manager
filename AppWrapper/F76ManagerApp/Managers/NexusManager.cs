@@ -190,7 +190,15 @@ public class NexusManager : IDisposable
         public Action<long>? OnContentLengthDiscovered { get; set; }
     }
 
-    public async Task DownloadMod(
+    public enum DownloadModOutcome
+    {
+        Downloaded,
+        OpenedInBrowser,
+        Cancelled,
+        Failed
+    }
+
+    public async Task<DownloadModOutcome> DownloadMod(
         long modId,
         long fileId,
         string fileName,
@@ -207,7 +215,7 @@ public class NexusManager : IDisposable
             if (!IsAuthenticated && !hasNxmAuth)
             {
                 _statusReporter("error", "Log in to Nexus Mods in Settings to download mods.");
-                return;
+                return DownloadModOutcome.Failed;
             }
 
             if (!suppressInfo)
@@ -218,7 +226,7 @@ public class NexusManager : IDisposable
             {
                 OpenModInBrowser(modId, fileId, triggerModManagerDownload: true);
                 _statusReporter("nexus_download_free_user", modId.ToString());
-                return;
+                return DownloadModOutcome.OpenedInBrowser;
             }
 
             string linkUrl = $"{BASE_URL}/games/{GAME_DOMAIN}/mods/{modId}/files/{fileId}/download_link.json";
@@ -243,11 +251,11 @@ public class NexusManager : IDisposable
                     _statusReporter(
                         premiumBlocked ? "nexus_download_premium" : "nexus_download_forbidden",
                         modId.ToString());
-                    return;
+                    return DownloadModOutcome.OpenedInBrowser;
                 }
 
                 _statusReporter("error", $"Failed to retrieve download link. HTTP {linkResponse.StatusCode}: {linkResponse.ReasonPhrase}");
-                return;
+                return DownloadModOutcome.Failed;
             }
 
             var linkJson = await linkResponse.Content.ReadAsStringAsync();
@@ -263,7 +271,7 @@ public class NexusManager : IDisposable
             if (string.IsNullOrEmpty(downloadUri))
             {
                 _statusReporter("error", "No valid download URI found.");
-                return;
+                return DownloadModOutcome.Failed;
             }
 
             string downloadsDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Nexus", "downloads");
@@ -323,18 +331,21 @@ public class NexusManager : IDisposable
 
             _logger($"[IMPORT] [NEXUS] Successfully downloaded and prepared: {fileName}");
             _statusReporter("download_complete", localPath);
+            return DownloadModOutcome.Downloaded;
         }
         catch (OperationCanceledException)
         {
             _logger($"[NEXUS] Download cancelled by user: {fileName}");
             TryDeletePartialDownload(localPathForCleanup);
             _statusReporter("nexus_download_cancelled", fileName);
+            return DownloadModOutcome.Cancelled;
         }
         catch (Exception ex)
         {
             _logger($"[NEXUS] Download failed: {ex.Message}");
             TryDeletePartialDownload(localPathForCleanup);
             _statusReporter("error", $"Download failed: {ex.Message}");
+            return DownloadModOutcome.Failed;
         }
     }
 

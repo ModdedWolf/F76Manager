@@ -1035,12 +1035,14 @@ function textureReason(shape) {
 function renderMeshPreview(manager, result) {
     const mesh = result.mesh || {};
     const allShapes = Array.isArray(mesh.shapes) ? mesh.shapes : [];
-    const showModel = Boolean(manager._meshModelVisible) && allShapes.length > 0;
-    const shapes = showModel ? allShapes : [];
     const boneCount = mesh.bones && Array.isArray(mesh.bones.names) ? mesh.bones.names.length : 0;
     const anim = mesh.animation || null;
     const hasAnim = anim && Number(anim.frameCount) > 1 && Number(anim.duration) > 0;
     const isHkx = Boolean(anim) && boneCount > 0;
+    const showModel = isHkx
+        ? Boolean(manager._meshModelVisible) && allShapes.length > 0
+        : allShapes.length > 0;
+    const shapes = showModel ? allShapes : [];
     const skeleton = boneCount > 0 && shapes.length === 0;
     const materials = [...new Set(shapes.map(shape => shape.material).filter(Boolean))];
     const meta = skeleton

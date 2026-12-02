@@ -53,7 +53,7 @@ public partial class Form1 : Form, IMessageFilter
     private int _webViewRendererReloadCount;
     private bool _ipcServerStarted;
     private bool _ipcHandleCreatedHooked;
-    public const string CurrentVersion = "1.1.3";
+    public const string CurrentVersion = "1.1.4";
 
     public static string GetRunningProductVersion()
     {
@@ -102,9 +102,16 @@ public partial class Form1 : Form, IMessageFilter
         public string ExpectedArchivePath { get; set; } = "";
         public string ReplaceOriginalName { get; set; } = "";
         public bool IsBulkUpdate { get; set; }
+        public bool? PreserveDisabled { get; set; }
     }
 
     private PendingNexusImport? _pendingNexusImport;
+    private readonly Dictionary<string, PendingNexusImport> _pendingNexusImportsByPath =
+        new Dictionary<string, PendingNexusImport>(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(long ModId, long FileId), PendingNexusImport> _pendingNexusReplacements = new();
+    private readonly Dictionary<string, bool> _pendingUpdateReplaceDisabled =
+        new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+    private readonly object _pendingNexusImportLock = new();
 
     private sealed class CachedModUpdate
     {

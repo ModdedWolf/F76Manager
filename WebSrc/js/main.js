@@ -873,6 +873,7 @@ export class App {
         if (titleEl && this.currentSection && !this.sections.mods?.isConfigEditorOpen?.()) {
             titleEl.textContent = this.formatSectionTitle(this.currentSection);
         }
+        this.syncPlatformUI();
     }
 
     syncTweaksPendingBanner() {

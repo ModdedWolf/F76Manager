@@ -458,6 +458,55 @@ namespace F76ManagerApp.Managers.Esp
         private static float Clamp01(float v) => Math.Clamp(v, 0f, 1f);
 
         /// <summary>
+        /// Read the base color RGB from a compiled BGEM (ver 10..22) as #rrggbb.
+        /// </summary>
+        public static bool TryReadBgemHexColor(byte[] data, out string hex)
+        {
+            hex = "";
+            if (data == null || data.Length < 64) return false;
+            if (Encoding.ASCII.GetString(data, 0, 4) != "BGEM") return false;
+
+            uint version = BitConverter.ToUInt32(data, 4);
+            int p = 8;
+            if (!TryWalkSharedHeader(data, version, ref p, out _)) return false;
+
+            int texCount = version >= 10 ? 8 : 5;
+            for (int i = 0; i < texCount; i++)
+            {
+                if (!SkipString(data, ref p, out _)) return false;
+            }
+
+            if (version >= 21)
+            {
+                if (!SkipString(data, ref p, out _)) return false;
+                if (!SkipString(data, ref p, out _)) return false;
+                if (!Need(data, ref p, 1, out _)) return false;
+                if (data[p - 1] != 0)
+                {
+                    if (!Need(data, ref p, 12 + 4, out _)) return false;
+                    if (version >= 22 && !Need(data, ref p, 4, out _)) return false;
+                    if (!Need(data, ref p, 4, out _)) return false;
+                }
+            }
+
+            if (version >= 10 && !Need(data, ref p, 1 + 4, out _)) return false;
+            if (!Need(data, ref p, 6, out _)) return false;
+            if (!Need(data, ref p, 12, out _)) return false;
+
+            float r = BitConverter.ToSingle(data, p - 12);
+            float g = BitConverter.ToSingle(data, p - 8);
+            float b = BitConverter.ToSingle(data, p - 4);
+            if (!float.IsFinite(r) || !float.IsFinite(g) || !float.IsFinite(b))
+                return false;
+
+            int rb = (int)MathF.Round(Clamp01(r) * 255f);
+            int gb = (int)MathF.Round(Clamp01(g) * 255f);
+            int bb = (int)MathF.Round(Clamp01(b) * 255f);
+            hex = $"#{rb:x2}{gb:x2}{bb:x2}";
+            return true;
+        }
+
+        /// <summary>
         /// Confirm a handmade glow BGEM walks end-to-end with the versioned layout.
         /// </summary>
         public static bool TryValidateGlowBgem(byte[] data, out string? error)

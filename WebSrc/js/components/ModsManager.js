@@ -1115,8 +1115,15 @@ export class ModsManager {
         if (btn) btn.disabled = false;
         const updated = payload?.updated || 0;
         const failed = payload?.failed || 0;
+        const openedInBrowser = payload?.openedInBrowser || 0;
         if (payload?.error) {
             window.app?.showBanner?.({ type: 'error', text: payload.error });
+        } else if (openedInBrowser > 0) {
+            window.app?.showBanner?.({
+                type: 'info',
+                text: window._t('bulk_update_opened_in_browser', openedInBrowser)
+            });
+            return;
         } else {
             window.app?.showBanner?.({
                 type: updated > 0 ? 'success' : 'info',
@@ -3097,6 +3104,30 @@ export class ModsManager {
                         <span>${escapeAttr(window._t('preset_in_all_presets'))}</span>
                     </div>`;
 
+                const appData = window.app?.realData || {};
+                const curPlatform = String(appData.platform || 'steam').toLowerCase();
+                const curInstall = curPlatform === 'xbox'
+                    ? 'xbox'
+                    : (String(appData.steamBranch || 'live').toLowerCase() === 'pts' ? 'pts' : 'live');
+                const copyTargets = [];
+                const tOr = (k, fb) => { const v = window._t?.(k); return v && v !== k ? v : fb; };
+                if (curInstall !== 'live' && appData.liveAvailable !== false) {
+                    copyTargets.push({ id: 'live', label: tOr('copy_mod_to_live', 'Copy to Steam Live') });
+                }
+                if (curInstall !== 'pts' && appData.ptsAvailable === true) {
+                    copyTargets.push({ id: 'pts', label: tOr('copy_mod_to_pts', 'Copy to Steam PTS') });
+                }
+                if (curInstall !== 'xbox' && appData.xboxAvailable === true) {
+                    copyTargets.push({ id: 'xbox', label: tOr('copy_mod_to_xbox', 'Copy to Xbox') });
+                }
+                const copyPlatformHtml = copyTargets.length
+                    ? `<div class="bundle-menu-divider" role="separator"></div>` + copyTargets.map(t => `
+                    <div class="bundle-menu-item" data-action="copy-to-install" data-target="${escapeAttr(t.id)}">
+                        <i data-lucide="arrow-right-left"></i>
+                        <span>${escapeAttr(t.label)}</span>
+                    </div>`).join('')
+                    : '';
+
                 menu.innerHTML = `
                     <div class="bundle-menu-item" data-action="edit">
                         <i data-lucide="pencil"></i>
@@ -3127,11 +3158,17 @@ export class ModsManager {
                         <i data-lucide="file-pen"></i>
                         <span>${escapeAttr(window._t('edit_in_ba2_studio'))}</span>
                     </div>
+                    ${!isLooseRow ? `
+                    <div class="bundle-menu-item" data-action="edit-in-esp">
+                        <i data-lucide="sparkles"></i>
+                        <span>${escapeAttr(window._t('edit_in_esp') !== 'edit_in_esp' ? window._t('edit_in_esp') : 'Edit in ESP')}</span>
+                    </div>` : ''}
                     ${canMoveToBundles ? `
                     <div class="bundle-menu-item" data-action="move-to-bundles">
                         <i data-lucide="package-plus"></i>
                         <span>${escapeAttr(window._t('move_mod_to_bundles'))}</span>
                     </div>` : ''}` : ''}
+                    ${copyPlatformHtml}
                     <div class="bundle-menu-divider" role="separator"></div>
                     <div class="bundle-menu-item danger" data-action="delete">
                         <i data-lucide="trash-2"></i>
@@ -3139,12 +3176,34 @@ export class ModsManager {
                     </div>
                 `;
 
+                menu.querySelectorAll('[data-action="copy-to-install"]').forEach(item => {
+                    item.addEventListener('click', (ev) => {
+                        ev.stopPropagation();
+                        this._closeModsContextMenu();
+                        const target = item.getAttribute('data-target') || '';
+                        if (target) {
+                            window.chrome?.webview?.postMessage?.({
+                                type: 'COPY_MOD_TO_INSTALL',
+                                name,
+                                target
+                            });
+                        }
+                    });
+                });
+
                 menu.querySelector('[data-action="edit-in-ba2-studio"]')?.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     this._closeModsContextMenu();
                     window.app?.navigateTo?.('bundle');
                     if (isLooseRow) window.app?.sections?.bundle?.startEditLoose?.(name);
                     else window.app?.sections?.bundle?.startEditBundle?.(name, { keepAsMod: true });
+                });
+
+                menu.querySelector('[data-action="edit-in-esp"]')?.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    this._closeModsContextMenu();
+                    window.app?.navigateTo?.('esp');
+                    window.app?.sections?.esp?.importMod?.(name);
                 });
 
                 menu.querySelector('[data-action="move-to-bundles"]')?.addEventListener('click', async (ev) => {

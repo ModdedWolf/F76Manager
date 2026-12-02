@@ -613,13 +613,34 @@ export class EspManager {
       case 'ESP_IMPORT_RESULT':
         if (data.ok) {
           const ids = data.matchedEntryIds || [];
+          const hex = typeof data.detectedColor === 'string' && /^#[0-9a-f]{6}$/i.test(data.detectedColor)
+            ? data.detectedColor.toLowerCase()
+            : null;
+          if (hex) {
+            const r = parseInt(hex.slice(1, 3), 16) / 255;
+            const g = parseInt(hex.slice(3, 5), 16) / 255;
+            const b = parseInt(hex.slice(5, 7), 16) / 255;
+            this.look = { ...this.look, r, g, b };
+          }
           for (const id of ids) this._selectEntry(id, true);
           this._patchPicksAndList();
+          if (hex) {
+            this._patchLookEditor();
+            this._syncPreviewLook();
+          }
+          if (this._pendingEditImport && ids.length > 0) {
+            this._pendingEditImport = false;
+            this.activeCategory = PICKS_VIEW_ID;
+            this.queryEntries({ reset: true });
+          } else {
+            this._pendingEditImport = false;
+          }
           this._status(
             t('esp_import_done', 'Matched {0} entries ({1} unmatched meshes)', ids.length, (data.unmatchedMeshes || []).length),
             'success'
           );
         } else {
+          this._pendingEditImport = false;
           this._status(data.error || 'Import failed', 'error');
         }
         break;
@@ -636,6 +657,23 @@ export class EspManager {
       default:
         break;
     }
+  }
+
+  importMod(modKey) {
+    if (!modKey) return;
+    const base = String(modKey)
+      .replace(/\\/g, '/')
+      .split('/')
+      .pop()
+      .replace(/\.ba2$/i, '')
+      .replace(/^ESP_/i, '');
+    if (base) {
+      this.buildName = sanitizeModBase(base);
+    }
+    this.selected.clear();
+    this._pendingEditImport = true;
+    this._patchPicksAndList();
+    window.chrome?.webview?.postMessage?.({ type: 'ESP_IMPORT_BA2', path: modKey });
   }
 
   _resetCatalog() {

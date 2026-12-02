@@ -870,14 +870,37 @@ public partial class ModManager
             {
                 string key = NormalizeMetadataKey(kv.Key);
                 if (string.IsNullOrWhiteSpace(key)) continue;
-                if (!keySet.Contains(key) &&
-                    !(kv.Value?.Files?.Any(f => keySet.Contains(NormalizeMetadataKey(f ?? ""))) ?? false))
+                bool matchedDirect = keySet.Contains(key);
+                bool matchedFile = kv.Value?.Files?.Any(f => keySet.Contains(NormalizeMetadataKey(f ?? ""))) ?? false;
+                if (!matchedDirect && !matchedFile)
                     continue;
 
-                if (dest.TryGetValue(key, out var existing) && existing != null)
-                    dest[key] = MergeMetadataEntries(existing, kv.Value);
-                else
-                    dest[key] = kv.Value;
+                // Avoid creating a duplicate when dest already tracks this archive under a different prefix
+                // (e.g. "Bundles/Griddy.ba2" vs "Griddy.ba2" or "Disabled/Foo.ba2" vs "Foo.ba2").
+                string targetKey = key;
+                if (!dest.ContainsKey(targetKey))
+                {
+                    string fileName = Path.GetFileName(targetKey);
+                    if (!string.IsNullOrEmpty(fileName) && fileName.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var existingAlt = dest.Keys.FirstOrDefault(dk =>
+                            string.Equals(Path.GetFileName(dk.Replace('\\', '/')), fileName, StringComparison.OrdinalIgnoreCase));
+                        if (!string.IsNullOrEmpty(existingAlt))
+                            targetKey = existingAlt;
+                    }
+                }
+
+                // Remove any stale "Disabled/<key>" duplicate in dest if we just copied the enabled file.
+                string disabledKey = "Disabled/" + key.TrimStart('/');
+                if (!string.Equals(disabledKey, targetKey, StringComparison.OrdinalIgnoreCase) && dest.ContainsKey(disabledKey))
+                    dest.Remove(disabledKey);
+
+                var entryToWrite = dest.TryGetValue(targetKey, out var existing) && existing != null
+                    ? MergeMetadataEntries(existing, kv.Value)
+                    : kv.Value;
+                if (entryToWrite != null)
+                    entryToWrite.IsEnabled = true;
+                dest[targetKey] = entryToWrite;
                 merged++;
             }
 
@@ -5575,15 +5598,35 @@ public partial class ModManager
         if (changed) SaveMetadata(metadata);
     }
 
-    public List<string> ReplaceModAfterNexusUpdate(string replaceOriginalName, IReadOnlyList<string> importedKeys)
+    public bool IsModCurrentlyDisabled(string originalName)
+    {
+        if (string.IsNullOrWhiteSpace(originalName)) return false;
+        string normalized = NormalizeMetadataKey(originalName);
+        var metadata = LoadMetadata();
+        string resolved = ResolveMetadataKey(metadata, normalized);
+        if (!string.IsNullOrEmpty(resolved))
+        {
+            if (resolved.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (metadata.TryGetValue(resolved, out var meta) && meta != null)
+                return !meta.IsEnabled;
+        }
+        return normalized.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public List<string> ReplaceModAfterNexusUpdate(
+        string replaceOriginalName,
+        IReadOnlyList<string> importedKeys,
+        bool? preserveDisabledOverride = null)
     {
         var finalKeys = new List<string>();
         if (string.IsNullOrWhiteSpace(replaceOriginalName) || importedKeys == null || importedKeys.Count == 0)
             return finalKeys;
 
         var metadata = LoadMetadata();
-        string oldKey = ResolveMetadataKey(metadata, NormalizeMetadataKey(replaceOriginalName));
-        if (string.IsNullOrEmpty(oldKey)) oldKey = NormalizeMetadataKey(replaceOriginalName);
+        string normalizedReplaceName = NormalizeMetadataKey(replaceOriginalName);
+        string oldKey = ResolveMetadataKey(metadata, normalizedReplaceName);
+        if (string.IsNullOrEmpty(oldKey)) oldKey = normalizedReplaceName;
 
         var newKeys = importedKeys
             .Select(NormalizeMetadataKey)
@@ -5595,8 +5638,10 @@ public partial class ModManager
         var newKeySet = new HashSet<string>(newKeys, StringComparer.OrdinalIgnoreCase);
         metadata.TryGetValue(oldKey, out var oldMeta);
 
-        bool preserveDisabled = oldKey.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase) ||
-                                (oldMeta != null && !oldMeta.IsEnabled);
+        bool preserveDisabled = preserveDisabledOverride ??
+                                (normalizedReplaceName.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase) ||
+                                 oldKey.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase) ||
+                                 (oldMeta != null && !oldMeta.IsEnabled));
         bool oldWasLoosePack = oldKey.StartsWith("Loose/", StringComparison.OrdinalIgnoreCase) ||
                                (oldMeta?.IsLoose ?? false);
 
