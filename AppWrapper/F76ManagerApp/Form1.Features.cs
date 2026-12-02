@@ -738,6 +738,7 @@ public partial class Form1
             try
             {
                 var updates = await CollectModUpdatesAsync();
+                bool isPremium = await _nexusManager!.IsPremiumUserAsync();
                 foreach (var u in updates)
                 {
                     _modUpdateCache[u.OriginalName] = new CachedModUpdate
@@ -750,7 +751,7 @@ public partial class Form1
                     };
                 }
 
-                this.Invoke(StartBulkUpdateFromCache);
+                this.Invoke(() => StartBulkUpdateFromCache(isPremium));
             }
             catch (Exception ex)
             {
@@ -819,7 +820,7 @@ public partial class Form1
         return updates;
     }
 
-    private void StartBulkUpdateFromCache()
+    private void StartBulkUpdateFromCache(bool isPremium)
     {
         _bulkUpdatePreflightInProgress = false;
         _bulkUpdateQueue.Clear();
@@ -851,6 +852,14 @@ public partial class Form1
             return;
         }
 
+        if (!isPremium)
+        {
+            var itemsToOpen = _bulkUpdateQueue.ToList();
+            _bulkUpdateQueue.Clear();
+            OpenBulkUpdateInBrowser(itemsToOpen, alreadyOpenedCount: 0);
+            return;
+        }
+
         _bulkUpdateInProgress = true;
         _bulkUpdateSuppressReplaceConfirm = true;
         _bulkUpdateTotal = _bulkUpdateQueue.Count;
@@ -864,6 +873,104 @@ public partial class Form1
         }));
 
         ProcessNextBulkUpdate();
+    }
+
+    private PendingNexusImport BuildBulkPendingNexusImport(BulkUpdateQueueItem item, bool isBulkUpdate)
+    {
+        var existingMeta = _modManager.GetMetadataForMod(item.OriginalName);
+        var pending = BuildPendingNexusImport(
+            item.ModId,
+            item.FileId,
+            item.FileName,
+            item.FileVersion,
+            item.FileUploaded,
+            existingMeta?.Name ?? "",
+            existingMeta?.Author ?? "",
+            existingMeta?.Details ?? "",
+            existingMeta?.Category ?? "",
+            replaceOriginalName: item.OriginalName);
+        pending.IsBulkUpdate = isBulkUpdate;
+        return pending;
+    }
+
+    private void OpenBulkUpdateInBrowser(List<BulkUpdateQueueItem> itemsToOpen, int alreadyOpenedCount)
+    {
+        int totalToOpen = alreadyOpenedCount + itemsToOpen.Count;
+        _bulkUpdateInProgress = true;
+        _bulkUpdateSuppressReplaceConfirm = false;
+        _bulkUpdateTotal = totalToOpen;
+
+        foreach (var item in itemsToOpen)
+        {
+            var pending = BuildBulkPendingNexusImport(item, isBulkUpdate: false);
+            RegisterPendingNexusImport(pending, registerReplacement: true);
+        }
+
+        if (alreadyOpenedCount == 0)
+        {
+            SendMessageToWeb(JsonSerializer.Serialize(new
+            {
+                type = "BULK_UPDATE_STARTED",
+                total = totalToOpen
+            }));
+        }
+
+        Task.Run(async () =>
+        {
+            try
+            {
+                for (int i = 0; i < itemsToOpen.Count; i++)
+                {
+                    var item = itemsToOpen[i];
+                    int current = alreadyOpenedCount + i + 1;
+                    RunOnUiThreadSafe(() =>
+                    {
+                        SendMessageToWeb(JsonSerializer.Serialize(new
+                        {
+                            type = "BULK_UPDATE_PROGRESS",
+                            current,
+                            total = totalToOpen,
+                            modName = Path.GetFileName(item.OriginalName)
+                        }));
+                    });
+
+                    NexusManager.OpenModInBrowser(item.ModId, item.FileId, triggerModManagerDownload: true);
+                    LogActivity($"[BULK] Opened Nexus download page in browser ({current}/{totalToOpen}): mod={item.ModId}, file={item.FileId}");
+
+                    if (i < itemsToOpen.Count - 1)
+                        await Task.Delay(200);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogError($"[BULK] Failed opening browser pages: {ex.Message}");
+            }
+            finally
+            {
+                RunOnUiThreadSafe(() => FinishBulkUpdateBrowserHandoff(totalToOpen));
+            }
+        });
+    }
+
+    private void FinishBulkUpdateBrowserHandoff(int openedCount)
+    {
+        _bulkUpdateInProgress = false;
+        _bulkUpdatePreflightInProgress = false;
+        _bulkUpdateSuppressReplaceConfirm = false;
+        _bulkUpdateQueue.Clear();
+        SendMessageToWeb(JsonSerializer.Serialize(new
+        {
+            type = "BULK_UPDATE_COMPLETE",
+            updated = 0,
+            failed = 0,
+            total = openedCount,
+            openedInBrowser = openedCount
+        }));
+        SendStatusMessage(
+            "info",
+            $"Free Nexus account: opened {openedCount} mod page(s) in your browser. Confirm each download — F76 Manager will import and replace them automatically.",
+            "bulk_update_opened_in_browser",
+            new object[] { openedCount });
     }
 
     private void ProcessNextBulkUpdate()
@@ -886,31 +993,49 @@ public partial class Form1
             modName = Path.GetFileName(item.OriginalName)
         }));
 
-        var existingMeta = _modManager.GetMetadataForMod(item.OriginalName);
-        _pendingNexusImport = BuildPendingNexusImport(
-            item.ModId,
-            item.FileId,
-            item.FileName,
-            item.FileVersion,
-            item.FileUploaded,
-            existingMeta?.Name ?? "",
-            existingMeta?.Author ?? "",
-            existingMeta?.Details ?? "",
-            existingMeta?.Category ?? "",
-            replaceOriginalName: item.OriginalName);
-        _pendingNexusImport.IsBulkUpdate = true;
+        var pending = BuildBulkPendingNexusImport(item, isBulkUpdate: true);
+        RegisterPendingNexusImport(pending, registerReplacement: true);
 
         Task.Run(async () =>
         {
             try
             {
-                await _nexusManager!.DownloadMod(item.ModId, item.FileId, item.FileName);
+                var outcome = await _nexusManager!.DownloadMod(item.ModId, item.FileId, item.FileName);
+                if (outcome == NexusManager.DownloadModOutcome.OpenedInBrowser)
+                {
+                    RunOnUiThreadSafe(() =>
+                    {
+                        pending.IsBulkUpdate = false;
+                        var remaining = _bulkUpdateQueue.ToList();
+                        _bulkUpdateQueue.Clear();
+                        if (remaining.Count > 0)
+                        {
+                            OpenBulkUpdateInBrowser(remaining, alreadyOpenedCount: 1);
+                        }
+                        else
+                        {
+                            FinishBulkUpdateBrowserHandoff(1);
+                        }
+                    });
+                }
+                else if (outcome == NexusManager.DownloadModOutcome.Failed ||
+                         outcome == NexusManager.DownloadModOutcome.Cancelled)
+                {
+                    RunOnUiThreadSafe(() =>
+                    {
+                        _bulkUpdateFailed++;
+                        ProcessNextBulkUpdate();
+                    });
+                }
             }
             catch (Exception ex)
             {
                 LogError($"[BULK] Download failed for {item.OriginalName}: {ex.Message}");
-                _bulkUpdateFailed++;
-                this.Invoke(ProcessNextBulkUpdate);
+                RunOnUiThreadSafe(() =>
+                {
+                    _bulkUpdateFailed++;
+                    ProcessNextBulkUpdate();
+                });
             }
         });
     }

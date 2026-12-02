@@ -66,15 +66,144 @@ public partial class Form1
         return existing.ReplaceOriginalName ?? "";
     }
 
-    private void CompleteModUpdateReplace(string replaceOriginalName, IReadOnlyList<string> importedKeys, bool fromBulkUpdate)
+    private void RegisterPendingNexusImport(PendingNexusImport pending, bool registerReplacement = false)
+    {
+        if (pending == null) return;
+        lock (_pendingNexusImportLock)
+        {
+            _pendingNexusImport = pending;
+            if (!string.IsNullOrWhiteSpace(pending.ExpectedArchivePath))
+            {
+                try
+                {
+                    _pendingNexusImportsByPath[Path.GetFullPath(pending.ExpectedArchivePath)] = pending;
+                }
+                catch
+                {
+                    _pendingNexusImportsByPath[pending.ExpectedArchivePath] = pending;
+                }
+            }
+
+            if (registerReplacement && pending.ModId > 0 && !string.IsNullOrWhiteSpace(pending.ReplaceOriginalName))
+            {
+                _pendingNexusReplacements[(pending.ModId, pending.FileId)] = pending;
+            }
+        }
+    }
+
+    private PendingNexusImport? ResolvePendingReplacementForMod(long modId, long fileId)
+    {
+        if (modId <= 0) return null;
+        lock (_pendingNexusImportLock)
+        {
+            if (fileId > 0 && _pendingNexusReplacements.TryGetValue((modId, fileId), out var exact))
+                return exact;
+
+            foreach (var kvp in _pendingNexusReplacements)
+            {
+                if (kvp.Key.ModId == modId)
+                    return kvp.Value;
+            }
+
+            if (_pendingNexusImport != null && _pendingNexusImport.ModId == modId)
+                return _pendingNexusImport;
+        }
+        return null;
+    }
+
+    private PendingNexusImport? ConsumePendingNexusImport(IReadOnlyList<string> normalizedFiles)
+    {
+        lock (_pendingNexusImportLock)
+        {
+            PendingNexusImport? matched = null;
+            string? matchedPathKey = null;
+
+            foreach (var f in normalizedFiles)
+            {
+                string fullPath;
+                try { fullPath = Path.GetFullPath(f); }
+                catch { fullPath = f; }
+
+                if (_pendingNexusImportsByPath.TryGetValue(fullPath, out var byPath))
+                {
+                    matched = byPath;
+                    matchedPathKey = fullPath;
+                    break;
+                }
+            }
+
+            if (matched != null)
+            {
+                if (matchedPathKey != null)
+                    _pendingNexusImportsByPath.Remove(matchedPathKey);
+                if (ReferenceEquals(_pendingNexusImport, matched))
+                    _pendingNexusImport = null;
+                RemovePendingReplacementEntryLocked(matched);
+                return matched;
+            }
+
+            if (_pendingNexusImport != null)
+            {
+                var candidate = _pendingNexusImport;
+                bool pathMatches = string.IsNullOrEmpty(candidate.ExpectedArchivePath) ||
+                    normalizedFiles.Any(f => string.Equals(Path.GetFullPath(f), candidate.ExpectedArchivePath, StringComparison.OrdinalIgnoreCase));
+                bool isUpdateReplace = !string.IsNullOrWhiteSpace(candidate.ReplaceOriginalName);
+
+                if (pathMatches || isUpdateReplace)
+                {
+                    _pendingNexusImport = null;
+                    if (!string.IsNullOrWhiteSpace(candidate.ExpectedArchivePath))
+                    {
+                        try { _pendingNexusImportsByPath.Remove(Path.GetFullPath(candidate.ExpectedArchivePath)); }
+                        catch { _pendingNexusImportsByPath.Remove(candidate.ExpectedArchivePath); }
+                    }
+                    RemovePendingReplacementEntryLocked(candidate);
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void RemovePendingReplacementEntryLocked(PendingNexusImport consumed)
+    {
+        if (consumed.ModId <= 0 || string.IsNullOrWhiteSpace(consumed.ReplaceOriginalName))
+            return;
+
+        var keysToRemove = new List<(long ModId, long FileId)>();
+        foreach (var kvp in _pendingNexusReplacements)
+        {
+            if (kvp.Key.ModId == consumed.ModId &&
+                string.Equals(kvp.Value.ReplaceOriginalName, consumed.ReplaceOriginalName, StringComparison.OrdinalIgnoreCase))
+            {
+                keysToRemove.Add(kvp.Key);
+            }
+        }
+
+        foreach (var key in keysToRemove)
+            _pendingNexusReplacements.Remove(key);
+    }
+
+    private void CompleteModUpdateReplace(
+        string replaceOriginalName,
+        IReadOnlyList<string> importedKeys,
+        bool fromBulkUpdate,
+        bool? preserveDisabledOverride = null)
     {
         if (string.IsNullOrWhiteSpace(replaceOriginalName) || importedKeys == null || importedKeys.Count == 0)
             return;
 
-        var replacedKeys = _modManager.ReplaceModAfterNexusUpdate(replaceOriginalName, importedKeys);
+        var replacedKeys = _modManager.ReplaceModAfterNexusUpdate(
+            replaceOriginalName,
+            importedKeys,
+            preserveDisabledOverride);
         if (replacedKeys.Count > 0)
         {
-            PropagateModUpdateToPresets(replaceOriginalName, replacedKeys, fromBulkUpdate);
+            PropagateModUpdateToPresets(
+                replaceOriginalName,
+                replacedKeys,
+                fromBulkUpdate,
+                preserveDisabledOverride == true);
             if (updateModsInAllPresets)
                 ReplaceModInAllProfiles(replaceOriginalName, replacedKeys);
             else
@@ -100,7 +229,7 @@ public partial class Form1
     private void PlaceImportedModsWithSetting(IEnumerable<string> keys)
         => _modManager.PlaceImportedMods(keys, importModPlacement);
 
-    private void PropagateModUpdateToPresets(string oldKey, IReadOnlyList<string> newKeys, bool fromBulk)
+    private void PropagateModUpdateToPresets(string oldKey, IReadOnlyList<string> newKeys, bool fromBulk, bool preserveDisabled = false)
     {
         if (string.IsNullOrWhiteSpace(oldKey) || newKeys == null || newKeys.Count == 0)
             return;
@@ -164,7 +293,7 @@ public partial class Form1
                     {
                         if (modsSet.Add(nk))
                             preset.Mods.Add(nk);
-                        if (hadOldInEnabled && enabledSet.Add(nk))
+                        if (hadOldInEnabled && !(isActive && preserveDisabled) && enabledSet.Add(nk))
                             preset.Enabled.Add(nk);
                     }
                     changed = true;
@@ -184,7 +313,7 @@ public partial class Form1
                             preset.Mods.Add(nk);
                             changed = true;
                         }
-                        if (enabledSet.Add(nk))
+                        if (!preserveDisabled && enabledSet.Add(nk))
                         {
                             preset.Enabled.Add(nk);
                             changed = true;
@@ -205,8 +334,11 @@ public partial class Form1
         }
     }
 
-    private void PromptModUpdateReplace(string replaceOriginalName, IReadOnlyList<string> importedKeys)
+    private void PromptModUpdateReplace(string replaceOriginalName, IReadOnlyList<string> importedKeys, bool? preserveDisabled = null)
     {
+        if (preserveDisabled.HasValue && !string.IsNullOrWhiteSpace(replaceOriginalName))
+            _pendingUpdateReplaceDisabled[replaceOriginalName] = preserveDisabled.Value;
+
         SendMessageToWeb(JsonSerializer.Serialize(new
         {
             type = "CONFIRM_MOD_UPDATE_REPLACE",
@@ -540,8 +672,9 @@ public partial class Form1
 
             this.Invoke(() =>
             {
-                string replaceOriginalName = GetPendingReplaceOriginalName(_pendingNexusImport, info.ModId);
-                _pendingNexusImport = BuildPendingNexusImport(
+                var existingPending = ResolvePendingReplacementForMod(info.ModId, info.FileId);
+                string replaceOriginalName = existingPending?.ReplaceOriginalName ?? "";
+                var pending = BuildPendingNexusImport(
                     info.ModId,
                     info.FileId,
                     info.FileName,
@@ -552,6 +685,8 @@ public partial class Form1
                     info.Details,
                     info.Category,
                     replaceOriginalName: replaceOriginalName);
+                pending.IsBulkUpdate = existingPending?.IsBulkUpdate == true;
+                RegisterPendingNexusImport(pending);
             });
 
             await DownloadSingleModWithProgressAsync(
@@ -1597,6 +1732,11 @@ public partial class Form1
                             TryGetString(root, "name", out var transferCreationName) ? transferCreationName : "",
                             TryGetString(root, "target", out var transferCreationTarget) ? transferCreationTarget : "");
                         break;
+                    case "COPY_MOD_TO_INSTALL":
+                        HandleCopyModToInstall(
+                            TryGetString(root, "name", out var copyModName) ? copyModName : "",
+                            TryGetString(root, "target", out var copyModTarget) ? copyModTarget : "");
+                        break;
                     case "OPEN_BUNDLE_FOLDER":
                         if (TryGetString(root, "name", out var openBundleName, required: true))
                             HandleOpenBundleFolder(openBundleName);
@@ -1847,12 +1987,19 @@ public partial class Form1
 
                             if (confirmed && importedKeys.Count > 0)
                             {
-                                CompleteModUpdateReplace(replaceOrigResp, importedKeys, fromBulkUpdate: false);
+                                bool? preserveDisabled = null;
+                                if (_pendingUpdateReplaceDisabled.TryGetValue(replaceOrigResp, out var wasDisabled))
+                                {
+                                    preserveDisabled = wasDisabled;
+                                    _pendingUpdateReplaceDisabled.Remove(replaceOrigResp);
+                                }
+                                CompleteModUpdateReplace(replaceOrigResp, importedKeys, fromBulkUpdate: false, preserveDisabledOverride: preserveDisabled);
                                 RefreshConflictCount(false, sendDataUpdate: false);
                                 SendDataToWeb();
                             }
                             else if (!confirmed)
                             {
+                                _pendingUpdateReplaceDisabled.Remove(replaceOrigResp);
                                 if (importedKeys.Count > 0)
                                 {
                                     AddImportedKeysToActivePreset(importedKeys);
@@ -1922,7 +2069,7 @@ public partial class Form1
                                     if (!string.IsNullOrWhiteSpace(existingMeta.Category)) uCategory = existingMeta.Category;
                                 }
 
-                                _pendingNexusImport = BuildPendingNexusImport(
+                                var pendingUpdate = BuildPendingNexusImport(
                                     updateModId,
                                     updateFileId,
                                     updateFileName,
@@ -1933,6 +2080,7 @@ public partial class Form1
                                     uDetails,
                                     uCategory,
                                     replaceOriginalName: updateOrigName);
+                                RegisterPendingNexusImport(pendingUpdate, registerReplacement: true);
                                 Task.Run(async () => {
                                     await DownloadSingleModWithProgressAsync(updateModId, updateFileId, updateFileName);
                                 });
@@ -3383,19 +3531,10 @@ public partial class Form1
 
         LogActivity($"[IMPORT] Handling import request for {normalizedFiles.Count} items.");
 
-        PendingNexusImport? pendingNexus = null;
-        if (_pendingNexusImport != null)
+        PendingNexusImport? pendingNexus = ConsumePendingNexusImport(normalizedFiles);
+        if (pendingNexus != null && !string.IsNullOrWhiteSpace(pendingNexus.ReplaceOriginalName))
         {
-            var candidate = _pendingNexusImport;
-            bool pathMatches = string.IsNullOrEmpty(candidate.ExpectedArchivePath) ||
-                normalizedFiles.Any(f => string.Equals(Path.GetFullPath(f), candidate.ExpectedArchivePath, StringComparison.OrdinalIgnoreCase));
-            bool isUpdateReplace = !string.IsNullOrWhiteSpace(candidate.ReplaceOriginalName);
-
-            if (pathMatches || isUpdateReplace)
-            {
-                pendingNexus = candidate;
-                _pendingNexusImport = null;
-            }
+            pendingNexus.PreserveDisabled = _modManager.IsModCurrentlyDisabled(pendingNexus.ReplaceOriginalName);
         }
 
         Task.Run(() => {
@@ -3428,11 +3567,15 @@ public partial class Form1
                                 {
                                     if (confirmBeforeRemoveOldModOnUpdate && !_bulkUpdateSuppressReplaceConfirm)
                                     {
-                                        PromptModUpdateReplace(pendingNexus.ReplaceOriginalName, result);
+                                        PromptModUpdateReplace(pendingNexus.ReplaceOriginalName, result, pendingNexus.PreserveDisabled);
                                     }
                                     else
                                     {
-                                        CompleteModUpdateReplace(pendingNexus.ReplaceOriginalName, result, pendingNexus.IsBulkUpdate);
+                                        CompleteModUpdateReplace(
+                                            pendingNexus.ReplaceOriginalName,
+                                            result,
+                                            pendingNexus.IsBulkUpdate,
+                                            pendingNexus.PreserveDisabled);
                                     }
                                 }
                                 else
@@ -7736,6 +7879,222 @@ public partial class Form1
         return (data, sp, gameRoot, docs, prefix, metaFile);
     }
 
+    private void HandleCopyModToInstall(string modKey, string rawTarget)
+    {
+        try
+        {
+            if (IsFallout76Running())
+            {
+                SendStatusMessage("warning",
+                    "Close Fallout 76 before transferring mods — its files are locked while the game is running.",
+                    "transfer_mods_game_running");
+                return;
+            }
+
+            string sourceId = GetCurrentInstallId();
+            string targetId = NormalizeInstallId(rawTarget);
+            if (string.IsNullOrWhiteSpace(modKey) || string.IsNullOrEmpty(targetId) || sourceId == targetId)
+            {
+                SendStatusMessage("warning", "Pick two different installs to copy between.", "transfer_same_install");
+                return;
+            }
+
+            SyncAppPaths();
+            string normalizedKey = modKey.Trim().Replace('\\', '/');
+            string dstLabel = GetInstallLabel(targetId);
+
+            // Creation / Bundle key between Steam Live and Steam PTS
+            if (normalizedKey.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase) &&
+                ((sourceId == InstallLive && targetId == InstallPts) || (sourceId == InstallPts && targetId == InstallLive)))
+            {
+                HandleTransferCreation(normalizedKey, targetId == InstallPts ? "pts" : "live");
+                return;
+            }
+
+            if (targetId == InstallPts)
+                EnsurePtsSeededForTransfer();
+
+            var src = ResolveInstallLocation(sourceId);
+            var dst = ResolveInstallLocation(targetId);
+
+            if (string.IsNullOrWhiteSpace(dst.data))
+            {
+                SendStatusMessage("error",
+                    $"The {dstLabel} install path isn't set. Configure it in Settings, then try again.",
+                    "transfer_mods_no_path", new object[] { dstLabel });
+                return;
+            }
+
+            var relKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string displayName = Path.GetFileName(normalizedKey);
+            if (!string.IsNullOrWhiteSpace(src.metaFile) && File.Exists(src.metaFile))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(src.metaFile));
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var prop in doc.RootElement.EnumerateObject())
+                        {
+                            if (!string.Equals(prop.Name.Replace('\\', '/'), normalizedKey, StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            if (prop.Value.ValueKind == JsonValueKind.Object)
+                            {
+                                if (prop.Value.TryGetProperty("Name", out var nEl) && nEl.ValueKind == JsonValueKind.String)
+                                {
+                                    var n = nEl.GetString();
+                                    if (!string.IsNullOrWhiteSpace(n)) displayName = n;
+                                }
+                                if (prop.Value.TryGetProperty("Files", out var fEl) && fEl.ValueKind == JsonValueKind.Array)
+                                {
+                                    foreach (var f in fEl.EnumerateArray())
+                                    {
+                                        var s = f.ValueKind == JsonValueKind.String ? f.GetString() : null;
+                                        if (!string.IsNullOrWhiteSpace(s)) relKeys.Add(s.Trim().Replace('\\', '/'));
+                                    }
+                                }
+                                if (prop.Value.TryGetProperty("Directories", out var dEl) && dEl.ValueKind == JsonValueKind.Array)
+                                {
+                                    foreach (var d in dEl.EnumerateArray())
+                                    {
+                                        var s = d.ValueKind == JsonValueKind.String ? d.GetString() : null;
+                                        if (!string.IsNullOrWhiteSpace(s)) relKeys.Add(s.Trim().Replace('\\', '/'));
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
+                catch { }
+            }
+            if (relKeys.Count == 0)
+                relKeys.Add(normalizedKey);
+
+            int copied = 0;
+            var copiedKeys = new List<string>();
+            Directory.CreateDirectory(dst.data);
+
+            foreach (var rawKey in relKeys)
+            {
+                string key = rawKey.TrimStart('/');
+                if (key.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase))
+                {
+                    string rel = key.Substring("GameRoot/".Length);
+                    string srcFile = Path.Combine(src.gameRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(srcFile))
+                        srcFile = Path.Combine(AppPaths.DisabledModsPath, "GameRoot", rel.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(srcFile) && !string.IsNullOrWhiteSpace(dst.gameRoot))
+                    {
+                        string dstFile = Path.Combine(dst.gameRoot, rel.Replace('/', Path.DirectorySeparatorChar));
+                        Directory.CreateDirectory(Path.GetDirectoryName(dstFile)!);
+                        File.Copy(srcFile, dstFile, true);
+                        copied++;
+                        copiedKeys.Add(key);
+                    }
+                    continue;
+                }
+
+                if (key.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
+                {
+                    string fileName = Path.GetFileName(key);
+                    string? srcBundle = null;
+                    try { srcBundle = _modManager.ResolveArchiveOnDisk(key); } catch { }
+                    if (!string.IsNullOrEmpty(srcBundle) && File.Exists(srcBundle))
+                    {
+                        string dstFile = Path.Combine(dst.data, fileName);
+                        File.Copy(srcBundle, dstFile, true);
+                        copied++;
+                        copiedKeys.Add(fileName);
+                    }
+                    continue;
+                }
+
+                string cleanRel = key.StartsWith("Loose/", StringComparison.OrdinalIgnoreCase)
+                    ? key.Substring("Loose/".Length)
+                    : key;
+                string relWin = cleanRel.Replace('/', Path.DirectorySeparatorChar);
+                string srcPath = Path.Combine(src.data, relWin);
+                if (!File.Exists(srcPath) && !Directory.Exists(srcPath))
+                {
+                    string disabledCandidate = Path.Combine(AppPaths.DisabledModsPath, relWin);
+                    if (File.Exists(disabledCandidate) || Directory.Exists(disabledCandidate))
+                        srcPath = disabledCandidate;
+                }
+
+                if (File.Exists(srcPath))
+                {
+                    string dstFile = Path.Combine(dst.data, relWin);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dstFile)!);
+                    File.Copy(srcPath, dstFile, true);
+                    copied++;
+                    copiedKeys.Add(key);
+                }
+                else if (Directory.Exists(srcPath))
+                {
+                    string dstDir = Path.Combine(dst.data, relWin);
+                    CopyDirectoryContentsRecursive(srcPath, dstDir);
+                    copied++;
+                    copiedKeys.Add(key);
+                }
+            }
+
+            if (copied == 0)
+            {
+                SendStatusMessage("warning", $"Could not find files for '{displayName}' to copy.", "transfer_mods_failed");
+                return;
+            }
+
+            if (!copiedKeys.Any(k => string.Equals(k, normalizedKey, StringComparison.OrdinalIgnoreCase)))
+                copiedKeys.Add(normalizedKey);
+
+            // Clean up any stale disabled copy in the target's Disabled Mods folder for files we just copied into Data.
+            string dstDisabledDir = targetId == InstallPts ? AppPaths.PtsDisabledModsPath : AppPaths.LiveDisabledModsPath;
+            if (!string.IsNullOrWhiteSpace(dstDisabledDir) && Directory.Exists(dstDisabledDir))
+            {
+                foreach (var ck in copiedKeys)
+                {
+                    try
+                    {
+                        string rel = ck.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
+                        string stale = Path.Combine(dstDisabledDir, rel);
+                        if (File.Exists(stale))
+                            File.Delete(stale);
+                    }
+                    catch { }
+                }
+            }
+
+            try
+            {
+                _modManager.MergeMetadataKeysFromFile(src.metaFile, copiedKeys, dst.metaFile);
+                AddKeysToPresetSlot(targetId == InstallPts, copiedKeys);
+                MergeArchiveIniEntries(src.docs, src.prefix, dst.docs, dst.prefix);
+            }
+            catch (Exception metaEx)
+            {
+                LogError($"[TRANSFER] Metadata/preset update skipped: {metaEx.Message}");
+            }
+
+            LogActivity($"[TRANSFER] Copied '{displayName}' ({copied} item(s)) from {GetInstallLabel(sourceId)} to {dstLabel}.");
+            SendStatusMessage("success",
+                $"Copied {displayName} to {dstLabel}.",
+                "copy_mod_done", new object[] { displayName, dstLabel });
+        }
+        catch (UnauthorizedAccessException)
+        {
+            string dstLabel = GetInstallLabel(NormalizeInstallId(rawTarget));
+            SendStatusMessage("error",
+                $"Couldn't write to the {dstLabel} folder (access denied). Xbox/Game Pass installs are protected — run F76 Manager as administrator, or use Virtual Mod Mode.",
+                "transfer_mods_denied", new object[] { dstLabel });
+        }
+        catch (Exception ex)
+        {
+            LogError($"[TRANSFER] Single mod copy failed: {ex.Message}");
+            SendStatusMessage("error", $"Mod copy failed: {ex.Message}", "transfer_mods_failed");
+        }
+    }
+
     private void HandleTransferModsBetweenInstalls(string sourceId, string targetId, string scope, bool overwrite)
     {
         try
@@ -7805,6 +8164,27 @@ public partial class Form1
                 return;
             }
 
+            // Remove stale disabled copies in the target's Disabled Mods folder for any files we just copied into Data
+            // so the same mod doesn't appear twice (once enabled in Data and once in Disabled Mods).
+            if (!configsOnly && copiedKeys.Count > 0)
+            {
+                string dstDisabled = targetId == InstallPts ? AppPaths.PtsDisabledModsPath : AppPaths.LiveDisabledModsPath;
+                if (!string.IsNullOrWhiteSpace(dstDisabled) && Directory.Exists(dstDisabled))
+                {
+                    foreach (var ck in copiedKeys)
+                    {
+                        try
+                        {
+                            string rel = ck.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
+                            string stale = Path.Combine(dstDisabled, rel);
+                            if (File.Exists(stale))
+                                File.Delete(stale);
+                        }
+                        catch { }
+                    }
+                }
+            }
+
             try
             {
                 int merged = _modManager.MergeMetadataKeysFromFile(src.metaFile, copiedKeys, dst.metaFile);
@@ -7818,9 +8198,7 @@ public partial class Form1
             }
 
             int iniAdded = 0;
-            bool liveXboxPair = (sourceId == InstallLive && targetId == InstallXbox)
-                || (sourceId == InstallXbox && targetId == InstallLive);
-            if (!configsOnly && liveXboxPair)
+            if (!configsOnly)
                 iniAdded = MergeArchiveIniEntries(src.docs, src.prefix, dst.docs, dst.prefix);
 
             string what = configsOnly ? "config" : "mod";
@@ -9491,6 +9869,7 @@ public partial class Form1
   "nexus_download_complete": "Download complete. Importing {0}...",
   "nexus_download_premium": "Direct Nexus downloads require Premium. Opening the mod page — use Slow Download or Mod Manager Download.",
   "nexus_download_free_user": "Free Nexus account: opening Mod Manager Download in your browser. Confirm once — F76 Manager will import automatically.",
+  "bulk_update_opened_in_browser": "Free Nexus account: opened {0} mod page(s) in your browser. Confirm each download — F76 Manager will import and replace them automatically.",
   "nexus_download_forbidden": "Nexus blocked the download request. Try reconnecting your Nexus account in Settings, or download from the opened mod page.",
   "nexus_collection_heading": "Import Nexus Collection",
   "nexus_collection_desc": "Paste a collection URL to download all mods via the Nexus API.",

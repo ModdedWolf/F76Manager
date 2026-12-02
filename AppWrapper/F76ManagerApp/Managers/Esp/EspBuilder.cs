@@ -70,6 +70,7 @@ namespace F76ManagerApp.Managers.Esp
         public List<string> Warnings { get; set; } = new();
         public List<string> MissingMeshes { get; set; } = new();
         public string ArchiveKind { get; set; } = EspBuilder.ImportKindMeshes;
+        public string? DetectedColor { get; set; }
     }
 
     /// <summary>Per-mesh outcome from <see cref="EspBuilder.ProcessMesh"/> (build + audit).</summary>
@@ -447,12 +448,34 @@ namespace F76ManagerApp.Managers.Esp
                 }
                 result.Warnings = matched.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 result.MissingMeshes = unmatched;
+                result.DetectedColor = TryDetectBa2Color(ba2Path, entryPaths);
                 return result;
             }
             catch (Exception ex)
             {
                 return Fail(result, ex.Message);
             }
+        }
+
+        private static string? TryDetectBa2Color(string ba2Path, List<string> entryPaths)
+        {
+            var bgems = entryPaths
+                .Where(p => p.EndsWith(".bgem", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(p => p.Replace('\\', '/').StartsWith("materials/f76manager/esp/", StringComparison.OrdinalIgnoreCase))
+                .ThenBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            foreach (var bgem in bgems)
+            {
+                try
+                {
+                    var bytes = BA2Utility.ReadEntryBytes(ba2Path, bgem);
+                    if (bytes != null && EspMaterialWriter.TryReadBgemHexColor(bytes, out var hex))
+                        return hex;
+                }
+                catch { }
+            }
+            return null;
         }
 
         private sealed class MeshJob

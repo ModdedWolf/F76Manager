@@ -160,10 +160,15 @@ function mountMeshPreview(result) {
     const stage = root.querySelector('#ba2-mesh-stage');
     const mesh = result.mesh;
     if (stage && mesh) {
-        const showModel = modelVisible && Array.isArray(mesh.shapes) && mesh.shapes.length > 0;
-        const display = showModel
-            ? { ...mesh, bones: null }
-            : { ...mesh, shapes: [], textures: [], vertexCount: 0, triangleCount: 0 };
+        const boneCount = mesh.bones && Array.isArray(mesh.bones.names) ? mesh.bones.names.length : 0;
+        const isHkx = Boolean(mesh.animation) && boneCount > 0;
+        let display = mesh;
+        if (isHkx) {
+            const showModel = modelVisible && Array.isArray(mesh.shapes) && mesh.shapes.length > 0;
+            display = showModel
+                ? { ...mesh, bones: null }
+                : { ...mesh, shapes: [], textures: [], vertexCount: 0, triangleCount: 0 };
+        }
         meshViewer = mountMeshViewer(stage, display);
     }
     const wireBtn = root.querySelector('#btn-mesh-wire');
