@@ -738,7 +738,7 @@ export class EspManager {
       items.push({
         entryId,
         partIds: sel.partIds ? [...sel.partIds] : null,
-        look: sel.look || this.look
+        look: sel.look || null
       });
     }
     window.chrome?.webview?.postMessage?.({
@@ -766,7 +766,7 @@ export class EspManager {
       items.push({
         entryId,
         partIds: sel.partIds ? [...sel.partIds] : null,
-        look: sel.look || this.look,
+        look: sel.look || null,
         category: sel.category || null
       });
     }
@@ -1541,11 +1541,13 @@ export class EspManager {
             }
           });
           bindAction(menu, 'apply-look', () => {
+            const look = { ...this._activeLook() };
             if (!this.selected.has(id)) this._selectEntry(id, true, { category });
             const sel = this.selected.get(id);
-            if (sel) sel.look = { ...this.look };
+            if (sel) sel.look = look;
             this._status(t('esp_look_applied_one', 'Look applied to pick'), 'success');
             this._patchPicksAndList();
+            if (id === this.selectedEntryId) this._syncPreviewLook();
           });
           bindAction(menu, 'select-visible', () => this._selectVisibleEntries());
           bindAction(menu, 'clear', () => this._clearPicks());
@@ -1609,11 +1611,14 @@ export class EspManager {
         bindAction(menu, 'pick-all', () => this._pickEntireCategory(catId));
         bindAction(menu, 'unpick-all', () => this._unpickCategory(catId));
         bindAction(menu, 'apply-look-list', () => {
+          const look = this._activeLook();
+          const changedCat = this.activeCategory !== catId || this._isSearching();
           this._clearSearchUi();
           this.activeCategory = catId;
           this._patchCategories();
           this._patchListHeader();
-          this._applyLookToActiveList();
+          this._applyLookToActiveList(look);
+          if (changedCat) this.queryEntries({ reset: true });
         });
       });
     }, { signal });
@@ -1621,43 +1626,48 @@ export class EspManager {
 
   _normalizeLook(look) {
     if (!look || typeof look !== 'object') return {};
-    const heightRaw = look.markerHeight ?? look.MarkerHeight;
-    const height = heightRaw == null || heightRaw === ''
-      ? undefined
-      : normalizeMarkerScale(heightRaw);
-    const gapRaw = look.markerGap ?? look.MarkerGap;
-    const gap = gapRaw == null || gapRaw === ''
-      ? undefined
-      : normalizeMarkerGap(gapRaw);
-    const off = normalizeMarkerOffset(look);
-    return {
-      mode: look.mode ?? look.Mode,
-      r: look.r ?? look.R,
-      g: look.g ?? look.G,
-      b: look.b ?? look.B,
-      alpha: look.alpha ?? look.Alpha,
-      strength: look.strength ?? look.Strength,
-      throughWalls: look.throughWalls ?? look.ThroughWalls,
-      marker: look.marker ?? look.Marker,
-      markerHeight: height,
-      markerGap: gap,
-      markerText: sanitizeMarkerText(look.markerText ?? look.MarkerText ?? ''),
-      markerSpin: look.markerSpin ?? look.MarkerSpin,
-      markerFaceCamera: !!(look.markerFaceCamera ?? look.MarkerFaceCamera),
-      markerCenter: !!(look.markerCenter ?? look.MarkerCenter),
-      markerFont: normalizeMarkerFont(look.markerFont ?? look.MarkerFont),
-      ...off
+    const out = {};
+    const set = (key, val) => {
+      if (val !== undefined) out[key] = val;
     };
+    const heightRaw = look.markerHeight ?? look.MarkerHeight;
+    const gapRaw = look.markerGap ?? look.MarkerGap;
+    set('mode', look.mode ?? look.Mode);
+    set('r', look.r ?? look.R);
+    set('g', look.g ?? look.G);
+    set('b', look.b ?? look.B);
+    set('alpha', look.alpha ?? look.Alpha);
+    set('strength', look.strength ?? look.Strength);
+    set('throughWalls', look.throughWalls ?? look.ThroughWalls);
+    set('marker', look.marker ?? look.Marker);
+    if (heightRaw != null && heightRaw !== '') out.markerHeight = normalizeMarkerScale(heightRaw);
+    if (gapRaw != null && gapRaw !== '') out.markerGap = normalizeMarkerGap(gapRaw);
+    const textRaw = look.markerText ?? look.MarkerText;
+    if (textRaw !== undefined) out.markerText = sanitizeMarkerText(textRaw ?? '');
+    set('markerSpin', look.markerSpin ?? look.MarkerSpin);
+    if (look.markerFaceCamera !== undefined || look.MarkerFaceCamera !== undefined) {
+      out.markerFaceCamera = !!(look.markerFaceCamera ?? look.MarkerFaceCamera);
+    }
+    if (look.markerCenter !== undefined || look.MarkerCenter !== undefined) {
+      out.markerCenter = !!(look.markerCenter ?? look.MarkerCenter);
+    }
+    if (look.markerFont !== undefined || look.MarkerFont !== undefined) {
+      out.markerFont = normalizeMarkerFont(look.markerFont ?? look.MarkerFont);
+    }
+    return { ...out, ...normalizeMarkerOffset(look) };
   }
 
-  /** Active look for the selected entry (per-pick fields override the editor defaults). */
-  _activeLook() {
-    const sel = this.selectedEntryId ? this.selected.get(this.selectedEntryId) : null;
+  /** Effective look for any entry (per-pick fields override the editor defaults). */
+  _entryLook(entryId) {
+    const sel = entryId ? this.selected.get(entryId) : null;
     const base = { ...defaultLook(), ...this.look };
     if (!sel?.look) return base;
+    const merged = { ...base, ...sel.look };
     return {
-      ...base,
-      ...sel.look,
+      ...merged,
+      r: Number.isFinite(Number(merged.r)) ? Number(merged.r) : base.r,
+      g: Number.isFinite(Number(merged.g)) ? Number(merged.g) : base.g,
+      b: Number.isFinite(Number(merged.b)) ? Number(merged.b) : base.b,
       markerHeight: Number.isFinite(Number(sel.look.markerHeight))
         ? Number(sel.look.markerHeight)
         : base.markerHeight,
@@ -1665,13 +1675,19 @@ export class EspManager {
         ? normalizeMarkerGap(sel.look.markerGap)
         : base.markerGap,
       markerText: sanitizeMarkerText(sel.look.markerText ?? base.markerText),
-      ...normalizeMarkerOffset({ ...base, ...sel.look })
+      ...normalizeMarkerOffset(merged)
     };
   }
 
+  /** Active look for the selected entry (per-pick fields override the editor defaults). */
+  _activeLook() {
+    return this._entryLook(this.selectedEntryId);
+  }
+
   /**
-   * Single write path for look edits: update the editor defaults and the selected
-   * pick (when any), then refresh the preview in place.
+   * Single write path for look edits: update only the selected pick (leaving the
+   * default look for other entries untouched unless explicitly requested), then
+   * refresh the list and preview in place.
    */
   _updateLook(patch, opts = {}) {
     if (!patch || typeof patch !== 'object') return;
@@ -1685,24 +1701,38 @@ export class EspManager {
     if (Object.prototype.hasOwnProperty.call(next, 'markerGap')) {
       next.markerGap = normalizeMarkerGap(next.markerGap);
     }
-    Object.assign(this.look, next);
-    Object.assign(this.look, normalizeMarkerOffset(this.look));
-    if (this.selectedEntryId) this._writePickLook(next);
+    let addedPick = false;
+    if (this.selectedEntryId && !opts.updateDefaultOnly) {
+      addedPick = this._writePickLook(next);
+    }
+    if (opts.updateDefault || !this.selectedEntryId) {
+      Object.assign(this.look, next);
+      Object.assign(this.look, normalizeMarkerOffset(this.look));
+    }
     if (opts.rerenderLook) this._patchLookEditor();
     else if (opts.syncOffsetFields) this._syncOffsetFields();
+    if (addedPick && this._isPicksView()) {
+      this._patchPicksAndList();
+    } else {
+      this._patchPicksCount();
+      this._patchCategories();
+      this._patchEntryList();
+    }
     this._syncPreviewLook();
   }
 
   _writePickLook(patch) {
     const id = this.selectedEntryId;
-    if (!id) return;
+    if (!id) return false;
+    let added = false;
     let sel = this.selected.get(id);
     if (!sel) {
       this._selectEntry(id, true, {});
       sel = this.selected.get(id);
+      added = true;
     }
-    if (!sel) return;
-    const next = { ...(sel.look || { ...this.look }), ...patch };
+    if (!sel) return false;
+    const next = { ...this._entryLook(id), ...patch };
     if (Object.prototype.hasOwnProperty.call(patch, 'markerText')) {
       next.markerText = sanitizeMarkerText(patch.markerText);
     }
@@ -1714,6 +1744,7 @@ export class EspManager {
     }
     Object.assign(next, normalizeMarkerOffset(next));
     sel.look = next;
+    return added;
   }
 
   _syncOffsetFields() {
@@ -1787,29 +1818,44 @@ export class EspManager {
       || '';
   }
 
-  _applyLookToActiveList() {
+  _applyLookToActiveList(sourceLook = null) {
+    const src = {
+      ...defaultLook(),
+      ...this.look,
+      ...(sourceLook ? this._normalizeLook(sourceLook) : this._activeLook())
+    };
+    const searching = this._isSearching();
+    const visibleIds = searching ? new Set(this.entries.map((e) => e.id)) : null;
     const cat = this.activeCategory || '';
-    const applyAll = !cat || cat === PICKS_VIEW_ID;
+    const applyAll = !searching && (!cat || cat === PICKS_VIEW_ID);
     let n = 0;
     for (const [id, sel] of this.selected.entries()) {
-      const pickCat = this._pickCategory(sel, id);
-      if (!applyAll && pickCat !== cat) continue;
+      if (searching) {
+        if (!visibleIds.has(id)) continue;
+      } else {
+        const pickCat = this._pickCategory(sel, id);
+        if (!applyAll && pickCat !== cat) continue;
+      }
       // Keep each pick's height and letter text; copy shared look fields only.
       const prev = sel.look || {};
       sel.look = {
-        ...this.look,
+        ...src,
         markerHeight: Number.isFinite(Number(prev.markerHeight))
           ? Number(prev.markerHeight)
-          : this.look.markerHeight,
+          : src.markerHeight,
         markerText: sanitizeMarkerText(
           prev.markerText != null && prev.markerText !== ''
             ? prev.markerText
-            : this.look.markerText
+            : src.markerText
         )
       };
-      if (!sel.category && !applyAll && cat) sel.category = cat;
+      if (!sel.category && !applyAll && !searching && cat) sel.category = cat;
       n += 1;
     }
+    this._patchPicksCount();
+    this._patchCategories();
+    this._patchEntryList();
+    this._syncPreviewLook();
     this._status(t('esp_look_applied', 'Look applied to {0} picks in this list', n), 'success');
   }
 
@@ -1895,6 +1941,8 @@ export class EspManager {
         if (catLabel) metaBits.push(catLabel);
       }
       if (shared) metaBits.push(t('esp_shares_mesh', 'Shares Mesh'));
+      const look = on ? this._entryLook(e.id) : null;
+      const swatchHex = look ? this._toHex(look.r, look.g, look.b) : '';
       return `
         <div class="esp-entry ${on ? 'selected' : ''} ${active ? 'active' : ''}" data-entry="${this._escape(e.id)}" data-category="${this._escape(e.category || '')}">
           <input type="checkbox" class="mod-select esp-entry-check" data-toggle="1" ${on ? 'checked' : ''} aria-label="toggle" onclick="event.stopPropagation();" />
@@ -1902,6 +1950,7 @@ export class EspManager {
             <div class="esp-entry-name">${this._escape(e.name || e.editorId || e.id)}</div>
             <div class="esp-entry-meta">${metaBits.map((b) => this._escape(b)).join(' · ')}</div>
           </div>
+          ${swatchHex ? `<span class="esp-entry-dot" style="--swatch:${this._escape(swatchHex)}" title="${this._escape(swatchHex)}"></span>` : ''}
         </div>
       `;
     }).join('') + (this.hasMore ? `<div class="esp-empty" id="esp-load-more">${t('esp_loading_more', 'Scroll for more...')}</div>` : '');
@@ -2429,8 +2478,9 @@ export class EspManager {
     });
     overlay.querySelector('#esp-ed-apply-list')?.addEventListener('click', () => {
       if (!this._draftLook) return;
-      this._updateLook({ ...this._draftLook }, { rerenderLook: true });
-      this._applyLookToActiveList();
+      const draft = { ...this._draftLook };
+      this._updateLook(draft, { rerenderLook: true });
+      this._applyLookToActiveList(draft);
     });
     overlay.querySelector('#esp-ed-close')?.addEventListener('click', () => {
       this._closeMarkerEditor({ discard: true });

@@ -400,7 +400,8 @@ public partial class Form1
             foreach (var list in state)
             {
                 if (!string.Equals(list.Key, "Mods", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(list.Key, "Enabled", StringComparison.OrdinalIgnoreCase))
+                    !string.Equals(list.Key, "Enabled", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(list.Key, "LoadOrder", StringComparison.OrdinalIgnoreCase))
                     continue;
                 if (list.Value is not JsonArray items) continue;
                 for (int i = items.Count - 1; i >= 0; i--)

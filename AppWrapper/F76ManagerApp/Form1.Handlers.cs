@@ -269,6 +269,7 @@ public partial class Form1
 
                 preset.Mods ??= new List<string>();
                 preset.Enabled ??= new List<string>();
+                preset.LoadOrder ??= new List<string>();
 
                 bool hadOldInMods = preset.Mods.Any(m =>
                     string.Equals(NormalizePresetModKey(m), oldNorm, StringComparison.OrdinalIgnoreCase));
@@ -277,9 +278,13 @@ public partial class Form1
 
                 if (hadOldInMods)
                 {
+                    int oldLoadOrderIdx = preset.LoadOrder.FindIndex(m =>
+                        string.Equals(NormalizePresetModKey(m), oldNorm, StringComparison.OrdinalIgnoreCase));
                     preset.Mods.RemoveAll(m =>
                         string.Equals(NormalizePresetModKey(m), oldNorm, StringComparison.OrdinalIgnoreCase));
                     preset.Enabled.RemoveAll(m =>
+                        string.Equals(NormalizePresetModKey(m), oldNorm, StringComparison.OrdinalIgnoreCase));
+                    preset.LoadOrder.RemoveAll(m =>
                         string.Equals(NormalizePresetModKey(m), oldNorm, StringComparison.OrdinalIgnoreCase));
 
                     var modsSet = new HashSet<string>(
@@ -288,13 +293,21 @@ public partial class Form1
                     var enabledSet = new HashSet<string>(
                         preset.Enabled.Select(NormalizePresetModKey).Where(s => !string.IsNullOrWhiteSpace(s)),
                         StringComparer.OrdinalIgnoreCase);
+                    var loadOrderSet = new HashSet<string>(
+                        preset.LoadOrder.Select(NormalizePresetModKey).Where(s => !string.IsNullOrWhiteSpace(s)),
+                        StringComparer.OrdinalIgnoreCase);
 
+                    int insertIdx = oldLoadOrderIdx >= 0 && oldLoadOrderIdx <= preset.LoadOrder.Count
+                        ? oldLoadOrderIdx
+                        : -1;
                     foreach (var nk in newNormKeys)
                     {
                         if (modsSet.Add(nk))
                             preset.Mods.Add(nk);
                         if (hadOldInEnabled && !(isActive && preserveDisabled) && enabledSet.Add(nk))
                             preset.Enabled.Add(nk);
+                        if (insertIdx >= 0 && loadOrderSet.Add(nk))
+                            preset.LoadOrder.Insert(insertIdx++, nk);
                     }
                     changed = true;
                 }
@@ -1178,8 +1191,11 @@ public partial class Form1
                 switch (type)
                 {
                     case "GET_DATA":
-                        _modManager.InvalidateModsListCache();
-                        SendDataToWeb(deferHeavyWork: true, deferModScan: false);
+                        bool isInitial = !_initialGetDataHandled;
+                        if (!isInitial)
+                            _modManager.InvalidateModsListCache();
+                        _initialGetDataHandled = true;
+                        SendDataToWeb(deferHeavyWork: true, deferModScan: false, allowPrewarmed: isInitial);
                         break;
                     case "SYNC_TWEAKS_FROM_INI":
                         SyncTweakValuesFromIni();
@@ -1275,7 +1291,9 @@ public partial class Form1
                         HandleSetActiveModPreset(TryGetString(root, "name", out var setPresetName) ? setPresetName : "");
                         break;
                     case "APPLY_MOD_PRESET":
-                        HandleApplyModPreset(TryGetString(root, "name", out var applyPresetName) ? applyPresetName : "");
+                        HandleApplyModPreset(
+                            TryGetString(root, "name", out var applyPresetName) ? applyPresetName : "",
+                            root.TryGetProperty("presets", out var applyPresetsElem) ? applyPresetsElem : (JsonElement?)null);
                         break;
                     case "EXPORT_MOD_PRESET":
                         HandleExportModPreset(TryGetString(root, "name", out var exportPresetName) ? exportPresetName : "");
@@ -1427,7 +1445,13 @@ public partial class Form1
                     case "JS_LOG":
                         if (TryGetString(root, "message", out var logMessage))
                         {
-                            if (logMessage.StartsWith("[BOOT]", StringComparison.Ordinal)) StartupTrace.Mark("JS " + logMessage);
+                            if (logMessage.StartsWith("[BOOT]", StringComparison.Ordinal))
+                            {
+                                if (logMessage.Contains("UPDATE_DATA applied (first=true", StringComparison.Ordinal))
+                                    StartupTrace.Stop("JS " + logMessage);
+                                else
+                                    StartupTrace.Mark("JS " + logMessage);
+                            }
                             LogActivity($"[JS-LOG] {logMessage}");
                         }
                         break;
@@ -2950,24 +2974,45 @@ public partial class Form1
         try {
             bool previousVirtualMode = virtualModMode;
 
+            string previousGamePath = gamePath;
+            string previousDocsPath = documentsPath;
+            string previousLocalPath = localAppDataPath;
+            string previousStringsPath = stringsPath;
+
+            bool hasIncomingDocs = settings.TryGetProperty("documentsPath", out var dp);
+            string incomingDocs = hasIncomingDocs ? (dp.GetString() ?? documentsPath) : documentsPath;
+            bool docsExplicitlyChanged = hasIncomingDocs && !string.Equals(incomingDocs.Trim(), previousDocsPath.Trim(), StringComparison.OrdinalIgnoreCase);
+
+            bool hasIncomingLocal = settings.TryGetProperty("localAppDataPath", out var lap);
+            string incomingLocal = hasIncomingLocal ? (lap.GetString() ?? localAppDataPath) : localAppDataPath;
+            bool localExplicitlyChanged = hasIncomingLocal && !string.Equals(incomingLocal.Trim(), previousLocalPath.Trim(), StringComparison.OrdinalIgnoreCase);
+
+            bool hasIncomingStrings = settings.TryGetProperty("stringsPath", out var sp);
+            string incomingStrings = hasIncomingStrings ? (sp.GetString() ?? stringsPath) : stringsPath;
+            bool stringsExplicitlyChanged = hasIncomingStrings && !string.Equals(incomingStrings.Trim(), previousStringsPath.Trim(), StringComparison.OrdinalIgnoreCase);
+
+            bool gamePathChanged = false;
             if (settings.TryGetProperty("gamePath", out var gp)) {
-                gamePath = gp.GetString() ?? gamePath;
-                if (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts) ptsGamePath = gamePath;
-                else if (_platformManager.CurrentPlatform == GamePlatform.Steam) steamGamePath = gamePath;
-                else xboxGamePath = gamePath;
+                string nextGamePath = gp.GetString() ?? gamePath;
+                gamePathChanged = !string.Equals(nextGamePath.Trim(), previousGamePath.Trim(), StringComparison.OrdinalIgnoreCase);
+                ApplyUserSelectedGamePath(
+                    nextGamePath,
+                    docsExplicitlyChanged,
+                    localExplicitlyChanged,
+                    stringsExplicitlyChanged);
             }
-            if (settings.TryGetProperty("documentsPath", out var dp)) {
-                documentsPath = dp.GetString() ?? documentsPath;
+            if (hasIncomingDocs && (docsExplicitlyChanged || !gamePathChanged)) {
+                documentsPath = incomingDocs;
                 if (_platformManager.CurrentPlatform == GamePlatform.Steam) steamDocsPath = documentsPath;
                 else xboxDocsPath = documentsPath;
             }
-            if (settings.TryGetProperty("localAppDataPath", out var lap)) {
-                localAppDataPath = lap.GetString() ?? localAppDataPath;
+            if (hasIncomingLocal && (localExplicitlyChanged || !gamePathChanged)) {
+                localAppDataPath = incomingLocal;
                 if (_platformManager.CurrentPlatform == GamePlatform.Steam) steamLocalPath = localAppDataPath;
                 else xboxLocalPath = localAppDataPath;
             }
-            if (settings.TryGetProperty("stringsPath", out var sp)) {
-                stringsPath = sp.GetString() ?? stringsPath;
+            if (hasIncomingStrings && (stringsExplicitlyChanged || !gamePathChanged)) {
+                stringsPath = incomingStrings;
                 if (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts) ptsStringsPath = stringsPath;
                 else if (_platformManager.CurrentPlatform == GamePlatform.Steam) steamStringsPath = stringsPath;
                 else xboxStringsPath = stringsPath;
@@ -3005,8 +3050,9 @@ public partial class Form1
                 keybindsJson = kb.GetRawText();
             
             LogActivity($"[SETTINGS] Manager settings saved by user. GamePath: {gamePath}, Language: {applicationLanguage}");
-            SaveSettings();
             SyncAppPaths();
+            _modManager.InvalidateModsListCache();
+            SaveSettings();
             EnsureAllPrefsIniWritable();
 
             if (previousVirtualMode != virtualModMode)
@@ -3666,44 +3712,176 @@ public partial class Form1
             try
             {
                 SyncAppPaths();
-                var modNames = _modManager.GetModsList()
-                    .Select(m => (string)((dynamic)m).originalName)
-                    .Where(n => !string.IsNullOrWhiteSpace(n))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                var allMods = _modManager.GetModsList();
+
+                if (activeProfile != "Default Profile")
+                {
+                    var p = profiles.FirstOrDefault(x => x.Name == activeProfile);
+                    if (p == null)
+                    {
+                        this.Invoke(() => SendStatusMessage("info", "No mods to delete.", "delete_all_mods_none"));
+                        return;
+                    }
+
+                    p.ProfileMods ??= new List<string>();
+                    p.EnabledMods ??= new List<string>();
+                    var allowed = new HashSet<string>(p.ProfileMods, StringComparer.OrdinalIgnoreCase);
+
+                    var profileMods = allMods
+                        .Where(m => !string.IsNullOrWhiteSpace(m.originalName) &&
+                                    !IsCoreIniHealthKey(m.originalName) &&
+                                    ProfileAllowsMod(allowed, m.originalName))
+                        .ToList();
+
+                    if (profileMods.Count == 0 && p.ProfileMods.Count == 0)
+                    {
+                        this.Invoke(() => SendStatusMessage("info", "No mods to delete.", "delete_all_mods_none"));
+                        return;
+                    }
+
+                    LogActivity($"[RCV-DELETE-ALL] Removing {profileMods.Count} mods from profile '{activeProfile}' (preserving files for other profiles).");
+
+                    foreach (var m in profileMods)
+                    {
+                        if (string.Equals(m.status, "enabled", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _modManager.ToggleModEnabled(m.originalName, false, out _);
+                        }
+                    }
+
+                    int removedCount = profileMods.Count > 0 ? profileMods.Count : p.ProfileMods.Count;
+                    p.ProfileMods.Clear();
+                    p.EnabledMods.Clear();
+                    SaveProfiles();
+
+                    this.Invoke(() =>
+                    {
+                        RefreshConflictCount();
+                        SendDataToWeb();
+                        SendStatusMessage(
+                            "success",
+                            $"Removed {removedCount} mod{(removedCount == 1 ? "" : "s")} from profile.",
+                            "removed_all_mods_from_profile",
+                            new object[] { removedCount });
+                    });
+                    return;
+                }
+
+                EnsureModPresetsInitialized();
+                var presets = LoadModPresetsDictionary();
+                string activePresetName = string.IsNullOrWhiteSpace(activeModPreset) ? DefaultModPresetName : activeModPreset;
+                presets.TryGetValue(activePresetName, out var activePresetState);
+
+                var otherPresetKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var kvp in presets)
+                {
+                    if (string.Equals(kvp.Key, activePresetName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (kvp.Value?.Mods == null) continue;
+                    foreach (var m in kvp.Value.Mods)
+                    {
+                        string k = NormalizePresetModKey(m);
+                        if (!string.IsNullOrWhiteSpace(k)) otherPresetKeys.Add(k);
+                    }
+                }
+
+                var activePresetKeys = new HashSet<string>(
+                    (activePresetState?.Mods ?? new List<string>())
+                        .Select(NormalizePresetModKey)
+                        .Where(k => !string.IsNullOrWhiteSpace(k)),
+                    StringComparer.OrdinalIgnoreCase);
+
+                var targetMods = allMods
+                    .Where(m => !string.IsNullOrWhiteSpace(m.originalName) && !IsCoreIniHealthKey(m.originalName))
+                    .Where(m => activePresetKeys.Count == 0 || activePresetKeys.Contains(NormalizePresetModKey(m.originalName)))
+                    .GroupBy(m => m.originalName, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.First())
                     .ToList();
 
-                if (modNames.Count == 0)
+                if (targetMods.Count == 0)
                 {
                     this.Invoke(() => SendStatusMessage("info", "No mods to delete.", "delete_all_mods_none"));
                     return;
                 }
 
-                LogActivity($"[RCV-DELETE-ALL] Request to delete {modNames.Count} mods.");
+                LogActivity($"[RCV-DELETE-ALL] Processing {targetMods.Count} mods in preset '{activePresetName}' (preserving mods shared with other presets).");
 
-                int deletedCount = _modManager.DeleteAllMods();
-
+                int deletedCount = 0;
+                int removedFromPresetCount = 0;
                 bool profilesDirty = false;
-                foreach (var p in profiles)
+                bool presetsDirty = false;
+
+                foreach (var m in targetMods)
                 {
-                    if (p == null) continue;
-                    if (p.ProfileMods.Count > 0 || p.EnabledMods.Count > 0)
+                    string name = m.originalName;
+                    string key = NormalizePresetModKey(name);
+
+                    if (activePresetState != null && !string.IsNullOrWhiteSpace(key))
                     {
-                        p.ProfileMods.Clear();
-                        p.EnabledMods.Clear();
-                        profilesDirty = true;
+                        activePresetState.Mods ??= new List<string>();
+                        activePresetState.Enabled ??= new List<string>();
+                        int bm = activePresetState.Mods.Count;
+                        int be = activePresetState.Enabled.Count;
+                        activePresetState.Mods.RemoveAll(x => string.Equals(NormalizePresetModKey(x), key, StringComparison.OrdinalIgnoreCase));
+                        activePresetState.Enabled.RemoveAll(x => string.Equals(NormalizePresetModKey(x), key, StringComparison.OrdinalIgnoreCase));
+                        if (activePresetState.Mods.Count != bm || activePresetState.Enabled.Count != be)
+                            presetsDirty = true;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(key) && otherPresetKeys.Contains(key))
+                    {
+                        if (string.Equals(m.status, "enabled", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _modManager.ToggleModEnabled(name, false, out _);
+                            SyncProfileModsAfterToggle(name, false);
+                        }
+                        removedFromPresetCount++;
+                    }
+                    else
+                    {
+                        foreach (var p in profiles)
+                        {
+                            if (p == null) continue;
+                            p.ProfileMods ??= new List<string>();
+                            p.EnabledMods ??= new List<string>();
+                            int beforeProfile = p.ProfileMods.Count;
+                            int beforeEnabled = p.EnabledMods.Count;
+                            p.ProfileMods.RemoveAll(x =>
+                                ProfileAllowsMod(new HashSet<string> { x }, name) ||
+                                string.Equals(NormalizeProfileModPath(x), NormalizeProfileModPath(name), StringComparison.OrdinalIgnoreCase));
+                            p.EnabledMods.RemoveAll(x =>
+                                ProfileAllowsMod(new HashSet<string> { x }, name) ||
+                                string.Equals(NormalizeProfileModPath(x), NormalizeProfileModPath(name), StringComparison.OrdinalIgnoreCase));
+                            if (p.ProfileMods.Count != beforeProfile || p.EnabledMods.Count != beforeEnabled)
+                                profilesDirty = true;
+                        }
+                        _modManager.DeleteMod(name);
+                        deletedCount++;
                     }
                 }
+
+                if (presetsDirty) PersistModPresets(presets);
                 if (profilesDirty) SaveProfiles();
 
                 this.Invoke(() =>
                 {
                     RefreshConflictCount();
                     SendDataToWeb();
-                    SendStatusMessage(
-                        "success",
-                        $"Deleted {deletedCount} mod{(deletedCount == 1 ? "" : "s")}.",
-                        "delete_all_mods_success",
-                        new object[] { deletedCount });
+                    if (deletedCount == 0 && removedFromPresetCount > 0)
+                    {
+                        SendStatusMessage(
+                            "success",
+                            $"Removed {removedFromPresetCount} mod{(removedFromPresetCount == 1 ? "" : "s")} from preset '{activePresetName}'.",
+                            "removed_all_mods_from_preset",
+                            new object[] { removedFromPresetCount, activePresetName });
+                    }
+                    else
+                    {
+                        SendStatusMessage(
+                            "success",
+                            $"Deleted {deletedCount} mod{(deletedCount == 1 ? "" : "s")}.",
+                            "delete_all_mods_success",
+                            new object[] { deletedCount });
+                    }
                 });
             }
             catch (Exception ex)
@@ -3720,6 +3898,49 @@ public partial class Form1
 
     private void HandleDeleteMod(string name) { 
         try {
+            if (activeProfile != "Default Profile")
+            {
+                var p = profiles.FirstOrDefault(x => x.Name == activeProfile);
+                if (p != null)
+                {
+                    p.ProfileMods ??= new List<string>();
+                    p.EnabledMods ??= new List<string>();
+
+                    var modItem = _modManager.GetModsList().FirstOrDefault(m =>
+                        !string.IsNullOrWhiteSpace(m.originalName) &&
+                        (string.Equals(NormalizeProfileModPath(m.originalName), NormalizeProfileModPath(name), StringComparison.OrdinalIgnoreCase) ||
+                         ProfileAllowsMod(new HashSet<string> { name }, m.originalName)));
+
+                    if (modItem != null && string.Equals(modItem.status, "enabled", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _modManager.ToggleModEnabled(modItem.originalName, false, out _);
+                    }
+
+                    p.ProfileMods.RemoveAll(x =>
+                        ProfileAllowsMod(new HashSet<string> { x }, name) ||
+                        string.Equals(NormalizeProfileModPath(x), NormalizeProfileModPath(name), StringComparison.OrdinalIgnoreCase));
+                    p.EnabledMods.RemoveAll(x =>
+                        ProfileAllowsMod(new HashSet<string> { x }, name) ||
+                        string.Equals(NormalizeProfileModPath(x), NormalizeProfileModPath(name), StringComparison.OrdinalIgnoreCase));
+                    SaveProfiles();
+
+                    LogActivity($"[HANDLER] Removed '{name}' from profile '{activeProfile}' (file preserved for other profiles).");
+                    SendStatusMessage("success", $"Removed '{name}' from profile.", "removed_mod_from_profile", new object[] { name });
+                    SendDataToWeb();
+                    RefreshConflictCount(false, sendDataUpdate: true);
+                }
+                return;
+            }
+
+            if (TryRemoveModFromActivePresetIfShared(name, out string sharedPresetName))
+            {
+                LogActivity($"[HANDLER] Removed '{name}' from preset '{sharedPresetName}' (file preserved for other presets).");
+                SendStatusMessage("success", $"Removed '{name}' from preset '{sharedPresetName}'.", "removed_mod_from_preset", new object[] { name, sharedPresetName });
+                SendDataToWeb();
+                RefreshConflictCount(false, sendDataUpdate: true);
+                return;
+            }
+
             // Add to Mod List keeps IsBundle + Bundles/ file. Trash on Mods should
             // return it to Creations. Move to Mods clears IsBundle, so that path
             // still permanently deletes.
@@ -3729,6 +3950,8 @@ public partial class Form1
                 RefreshConflictCount(false, sendDataUpdate: true);
                 return;
             }
+
+            RemoveModFromActivePresetLists(name);
 
             bool profilesDirty = false;
             foreach (var p in profiles)
@@ -3757,6 +3980,85 @@ public partial class Form1
         } catch (Exception ex) {
             LogError($"[DELETE_FAIL] {ex}");
             SendStatusMessage("error", $"Delete failed: {ex.Message}", "delete_mod_failed", new object[] { ex.Message });
+        }
+    }
+
+    private bool TryRemoveModFromActivePresetIfShared(string name, out string activePresetName)
+    {
+        activePresetName = string.IsNullOrWhiteSpace(activeModPreset) ? DefaultModPresetName : activeModPreset;
+        string currentPreset = activePresetName;
+        try
+        {
+            EnsureModPresetsInitialized();
+            var presets = LoadModPresetsDictionary();
+            string key = NormalizePresetModKey(name);
+            if (string.IsNullOrWhiteSpace(key)) return false;
+
+            bool inOtherPreset = presets.Any(kvp =>
+                !string.Equals(kvp.Key, currentPreset, StringComparison.OrdinalIgnoreCase) &&
+                kvp.Value?.Mods != null &&
+                kvp.Value.Mods.Any(m => string.Equals(NormalizePresetModKey(m), key, StringComparison.OrdinalIgnoreCase)));
+
+            if (!inOtherPreset) return false;
+
+            var modItem = _modManager.GetModsList().FirstOrDefault(m =>
+                !string.IsNullOrWhiteSpace(m.originalName) &&
+                (string.Equals(NormalizePresetModKey(m.originalName), key, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(NormalizeProfileModPath(m.originalName), NormalizeProfileModPath(name), StringComparison.OrdinalIgnoreCase)));
+
+            if (modItem != null && string.Equals(modItem.status, "enabled", StringComparison.OrdinalIgnoreCase))
+            {
+                _modManager.ToggleModEnabled(modItem.originalName, false, out _);
+                SyncProfileModsAfterToggle(modItem.originalName, false);
+            }
+
+            if (presets.TryGetValue(activePresetName, out var activePresetState) && activePresetState != null)
+            {
+                activePresetState.Mods ??= new List<string>();
+                activePresetState.Enabled ??= new List<string>();
+                activePresetState.Mods.RemoveAll(m =>
+                    string.Equals(NormalizePresetModKey(m), key, StringComparison.OrdinalIgnoreCase));
+                activePresetState.Enabled.RemoveAll(m =>
+                    string.Equals(NormalizePresetModKey(m), key, StringComparison.OrdinalIgnoreCase));
+                PersistModPresets(presets);
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LogError($"[PRESETS] Shared-preset check failed for '{name}': {ex.Message}");
+            return false;
+        }
+    }
+
+    private void RemoveModFromActivePresetLists(string name)
+    {
+        try
+        {
+            EnsureModPresetsInitialized();
+            var presets = LoadModPresetsDictionary();
+            string activePresetName = string.IsNullOrWhiteSpace(activeModPreset) ? DefaultModPresetName : activeModPreset;
+            string key = NormalizePresetModKey(name);
+            if (string.IsNullOrWhiteSpace(key)) return;
+
+            if (presets.TryGetValue(activePresetName, out var activePresetState) && activePresetState != null)
+            {
+                activePresetState.Mods ??= new List<string>();
+                activePresetState.Enabled ??= new List<string>();
+                int bm = activePresetState.Mods.Count;
+                int be = activePresetState.Enabled.Count;
+                activePresetState.Mods.RemoveAll(m =>
+                    string.Equals(NormalizePresetModKey(m), key, StringComparison.OrdinalIgnoreCase));
+                activePresetState.Enabled.RemoveAll(m =>
+                    string.Equals(NormalizePresetModKey(m), key, StringComparison.OrdinalIgnoreCase));
+                if (activePresetState.Mods.Count != bm || activePresetState.Enabled.Count != be)
+                    PersistModPresets(presets);
+            }
+        }
+        catch (Exception ex)
+        {
+            LogError($"[PRESETS] Failed to remove '{name}' from active preset: {ex.Message}");
         }
     }
 
@@ -3829,7 +4131,52 @@ public partial class Form1
     private void HandleUpdateModOrder(JsonElement order) {
         var newOrder = order.EnumerateArray().Select(s => s.GetString() ?? "").ToList();
         _modManager.UpdateModOrder(newOrder);
+        RecordActivePresetLoadOrder(newOrder);
         SendDataToWeb();
+    }
+
+    private void RecordActivePresetLoadOrder(IEnumerable<string> orderedNames)
+    {
+        try
+        {
+            EnsureModPresetsInitialized();
+            var presets = LoadModPresetsDictionary();
+            string activeName = string.IsNullOrWhiteSpace(activeModPreset) ? DefaultModPresetName : activeModPreset;
+            if (!presets.TryGetValue(activeName, out var preset) || preset == null)
+                return;
+
+            var members = (preset.Mods ?? new List<string>())
+                .Select(NormalizePresetModKey)
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var memberSet = new HashSet<string>(members, StringComparer.OrdinalIgnoreCase);
+
+            var nextOrder = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string raw in orderedNames ?? Array.Empty<string>())
+            {
+                string key = NormalizePresetModKey(raw);
+                if (string.IsNullOrWhiteSpace(key)) continue;
+                if (memberSet.Count > 0 && !memberSet.Contains(key)) continue;
+                if (seen.Add(key)) nextOrder.Add(key);
+            }
+
+            foreach (string existingKey in (preset.LoadOrder ?? new List<string>()).Concat(members))
+            {
+                string key = NormalizePresetModKey(existingKey);
+                if (string.IsNullOrWhiteSpace(key)) continue;
+                if (memberSet.Count > 0 && !memberSet.Contains(key)) continue;
+                if (seen.Add(key)) nextOrder.Add(key);
+            }
+
+            preset.LoadOrder = nextOrder;
+            PersistModPresets(presets);
+        }
+        catch (Exception ex)
+        {
+            LogError($"[PRESETS] Failed to record active preset load order: {ex.Message}");
+        }
     }
     private void HandleToggleMod(string name, bool enabled) {
         try {
@@ -3897,11 +4244,19 @@ public partial class Form1
     {
         try
         {
+            var existingPresets = LoadModPresetsDictionary();
             var dict = new Dictionary<string, ModPresetState>(StringComparer.OrdinalIgnoreCase);
             if (presetsElem.ValueKind == JsonValueKind.Object)
             {
                 foreach (var prop in presetsElem.EnumerateObject())
-                    dict[prop.Name] = ParsePresetElement(prop.Value);
+                {
+                    var parsed = ParsePresetElement(prop.Value);
+                    bool hasLoadOrderProp = prop.Value.ValueKind == JsonValueKind.Object &&
+                        (prop.Value.TryGetProperty("loadOrder", out _) || prop.Value.TryGetProperty("LoadOrder", out _));
+                    if (!hasLoadOrderProp && existingPresets.TryGetValue(prop.Name, out var prevPreset) && prevPreset != null)
+                        parsed.LoadOrder = new List<string>(prevPreset.LoadOrder ?? new List<string>());
+                    dict[prop.Name] = parsed;
+                }
             }
             if (dict.Count == 0)
             {
@@ -3943,10 +4298,48 @@ public partial class Form1
         SendDataToWeb(deferHeavyWork: true);
     }
 
-    private void HandleApplyModPreset(string name)
+    private readonly object _presetApplyLock = new();
+    private long _presetApplySeq = 0;
+
+    private void HandleApplyModPreset(string name, JsonElement? presetsElem = null)
     {
         try
         {
+            var existingBefore = LoadModPresetsDictionary();
+            string leavingName = string.IsNullOrWhiteSpace(activeModPreset) ? DefaultModPresetName : activeModPreset;
+
+            if (presetsElem.HasValue && presetsElem.Value.ValueKind == JsonValueKind.Object)
+            {
+                var updated = new Dictionary<string, ModPresetState>(StringComparer.OrdinalIgnoreCase);
+                foreach (var prop in presetsElem.Value.EnumerateObject())
+                {
+                    var parsed = ParsePresetElement(prop.Value);
+                    bool hasLoadOrderProp = prop.Value.ValueKind == JsonValueKind.Object &&
+                        (prop.Value.TryGetProperty("loadOrder", out _) || prop.Value.TryGetProperty("LoadOrder", out _));
+                    if (!hasLoadOrderProp && existingBefore.TryGetValue(prop.Name, out var prevPreset) && prevPreset != null)
+                        parsed.LoadOrder = new List<string>(prevPreset.LoadOrder ?? new List<string>());
+                    updated[prop.Name] = parsed;
+                }
+                if (updated.Count > 0)
+                {
+                    if (!updated.ContainsKey(DefaultModPresetName))
+                    {
+                        updated[DefaultModPresetName] = existingBefore.TryGetValue(DefaultModPresetName, out var prev)
+                            ? prev
+                            : new ModPresetState();
+                    }
+                    if (!string.Equals(leavingName, name, StringComparison.OrdinalIgnoreCase) &&
+                        updated.TryGetValue(leavingName, out var leavingPreset) &&
+                        leavingPreset != null &&
+                        leavingPreset.Mods.Count > 0 &&
+                        leavingPreset.LoadOrder.Count == 0)
+                    {
+                        leavingPreset.LoadOrder = CapturePresetLoadOrderFromCurrentMods(leavingPreset);
+                    }
+                    PersistModPresets(updated);
+                }
+            }
+
             EnsureModPresetsInitialized();
             var presets = LoadModPresetsDictionary();
             if (string.IsNullOrWhiteSpace(name) || !presets.TryGetValue(name, out var preset))
@@ -3955,21 +4348,218 @@ public partial class Form1
                 return;
             }
 
-            activeModPreset = name;
-            ApplyPresetEnabledSet(preset);
+            if (!string.Equals(leavingName, name, StringComparison.OrdinalIgnoreCase) &&
+                presets.TryGetValue(leavingName, out var leavingState) &&
+                leavingState != null &&
+                leavingState.Mods.Count > 0 &&
+                leavingState.LoadOrder.Count == 0)
+            {
+                leavingState.LoadOrder = CapturePresetLoadOrderFromCurrentMods(leavingState);
+                PersistModPresets(presets);
+            }
 
+            activeModPreset = name;
             SaveSettings();
-            RefreshConflictCount();
-            var enabledCount = (preset.Enabled ?? new List<string>()).Count;
-            LogActivity($"[PRESETS] Applied preset '{name}' ({enabledCount} enabled snapshot).");
-            SendStatusMessage("success", $"Applied preset {name}.", "applied_mod_preset", new object[] { name });
-            SendDataToWeb();
+
+            long seq = Interlocked.Increment(ref _presetApplySeq);
+            var presetSnapshot = new ModPresetState
+            {
+                Mods = new List<string>(preset.Mods ?? new List<string>()),
+                Enabled = new List<string>(preset.Enabled ?? new List<string>()),
+                LoadOrder = new List<string>(preset.LoadOrder ?? new List<string>()),
+                ReceiveUpdates = preset.ReceiveUpdates
+            };
+            string targetName = name;
+
+            Task.Run(() =>
+            {
+                try
+                {
+                    lock (_presetApplyLock)
+                    {
+                        if (Volatile.Read(ref _presetApplySeq) != seq)
+                            return;
+
+                        ApplyPresetEnabledSet(presetSnapshot);
+                        if (presetSnapshot.LoadOrder.Count > 0)
+                            _modManager.ApplyPresetLoadOrder(presetSnapshot.LoadOrder, syncIni: true);
+                        else
+                            _modManager.SyncArchiveListToCustomIni();
+                        ReconcileActiveProfileEnabledMods();
+                    }
+
+                    if (Volatile.Read(ref _presetApplySeq) != seq)
+                        return;
+
+                    RunOnUiThreadSafe(() =>
+                    {
+                        if (Volatile.Read(ref _presetApplySeq) != seq)
+                            return;
+
+                        var enabledCount = presetSnapshot.Enabled.Count;
+                        LogActivity($"[PRESETS] Applied preset '{targetName}' ({enabledCount} enabled snapshot, {presetSnapshot.LoadOrder.Count} load-order entries).");
+                        SendStatusMessage("success", $"Applied preset {targetName}.", "applied_mod_preset", new object[] { targetName });
+                        SendDataToWeb();
+                        RefreshConflictCount();
+                    });
+                }
+                catch (Exception ex)
+                {
+                    LogError($"[PRESETS] Apply failed: {ex.Message}");
+                    RunOnUiThreadSafe(() =>
+                        SendStatusMessage("error", "Failed to apply preset.", "preset_apply_failed"));
+                }
+            });
         }
         catch (Exception ex)
         {
             LogError($"[PRESETS] Apply failed: {ex.Message}");
             SendStatusMessage("error", "Failed to apply preset.", "preset_apply_failed");
         }
+    }
+
+    private List<string> CapturePresetLoadOrderFromCurrentMods(ModPresetState preset)
+    {
+        var members = (preset.Mods ?? new List<string>())
+            .Select(NormalizePresetModKey)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (members.Count == 0) return new List<string>();
+
+        var memberSet = new HashSet<string>(members, StringComparer.OrdinalIgnoreCase);
+        var ordered = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var m in _modManager.GetModsList())
+        {
+            string key = NormalizePresetModKey(m.originalName);
+            if (string.IsNullOrWhiteSpace(key) || !memberSet.Contains(key)) continue;
+            if (seen.Add(key)) ordered.Add(key);
+        }
+
+        foreach (string raw in (preset.LoadOrder ?? new List<string>()).Concat(members))
+        {
+            string key = NormalizePresetModKey(raw);
+            if (string.IsNullOrWhiteSpace(key) || !memberSet.Contains(key)) continue;
+            if (seen.Add(key)) ordered.Add(key);
+        }
+
+        return ordered;
+    }
+
+    private void CaptureActivePresetStateSnapshot(Dictionary<string, ModPresetState> presets)
+    {
+        string leavingName = string.IsNullOrWhiteSpace(activeModPreset) ? DefaultModPresetName : activeModPreset;
+        if (!presets.TryGetValue(leavingName, out var leaving) || leaving == null || leaving.Mods.Count == 0)
+            return;
+
+        var members = leaving.Mods
+            .Select(NormalizePresetModKey)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var memberSet = new HashSet<string>(members, StringComparer.OrdinalIgnoreCase);
+
+        var enabled = new List<string>();
+        var enabledSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ordered = new List<string>();
+        var orderedSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var m in _modManager.GetModsList())
+        {
+            string key = NormalizePresetModKey(m.originalName);
+            if (string.IsNullOrWhiteSpace(key) || !memberSet.Contains(key)) continue;
+            if (orderedSeen.Add(key)) ordered.Add(key);
+            if (string.Equals(m.status, "enabled", StringComparison.OrdinalIgnoreCase) && enabledSeen.Add(key))
+                enabled.Add(key);
+        }
+
+        foreach (string raw in (leaving.LoadOrder ?? new List<string>()).Concat(members))
+        {
+            string key = NormalizePresetModKey(raw);
+            if (string.IsNullOrWhiteSpace(key) || !memberSet.Contains(key)) continue;
+            if (orderedSeen.Add(key)) ordered.Add(key);
+        }
+
+        leaving.Mods = members;
+        leaving.Enabled = enabled;
+        leaving.LoadOrder = ordered;
+    }
+
+    private static ModPresetState NormalizeImportedPresetState(ModPresetState raw)
+    {
+        var mods = (raw.Mods ?? new List<string>())
+            .Select(NormalizePresetModKey)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var memberSet = new HashSet<string>(mods, StringComparer.OrdinalIgnoreCase);
+
+        var enabled = (raw.Enabled ?? new List<string>())
+            .Select(NormalizePresetModKey)
+            .Where(s => !string.IsNullOrWhiteSpace(s) && (memberSet.Count == 0 || memberSet.Contains(s)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var loadOrder = new List<string>();
+        var loSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string key in (raw.LoadOrder ?? new List<string>()).Select(NormalizePresetModKey))
+        {
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            if (memberSet.Count > 0 && !memberSet.Contains(key)) continue;
+            if (loSeen.Add(key)) loadOrder.Add(key);
+        }
+        if (loadOrder.Count > 0)
+        {
+            foreach (string m in mods)
+            {
+                if (loSeen.Add(m)) loadOrder.Add(m);
+            }
+        }
+
+        return new ModPresetState
+        {
+            Mods = mods,
+            Enabled = enabled,
+            LoadOrder = loadOrder,
+            ReceiveUpdates = raw.ReceiveUpdates
+        };
+    }
+
+    private List<string> BuildPresetLoadOrderForExport(ModPresetState preset)
+    {
+        var members = (preset.Mods ?? new List<string>())
+            .Select(NormalizePresetModKey)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (members.Count == 0) return new List<string>();
+
+        var memberSet = new HashSet<string>(members, StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string raw in preset.LoadOrder ?? new List<string>())
+        {
+            string key = NormalizePresetModKey(raw);
+            if (string.IsNullOrWhiteSpace(key) || !memberSet.Contains(key)) continue;
+            if (seen.Add(key)) result.Add(key);
+        }
+
+        foreach (var m in _modManager.GetModsList())
+        {
+            string key = NormalizePresetModKey(m.originalName);
+            if (string.IsNullOrWhiteSpace(key) || !memberSet.Contains(key)) continue;
+            if (seen.Add(key)) result.Add(key);
+        }
+
+        foreach (string m in members)
+        {
+            if (seen.Add(m)) result.Add(m);
+        }
+
+        return result;
     }
 
     private void ApplyPresetEnabledSet(ModPresetState preset)
@@ -3983,22 +4573,27 @@ public partial class Form1
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        foreach (dynamic m in _modManager.GetModsList().ToList())
+        var ops = new List<(string FileName, bool Enabled)>();
+        foreach (var m in _modManager.GetModsList())
         {
-            string original = (string)m.originalName;
+            string original = m.originalName;
             if (string.IsNullOrWhiteSpace(original)) continue;
             if (IsStringModFileName(Path.GetFileName(original.Replace('\\', '/')))) continue;
             if (IsConfigListKey(NormalizePresetModKey(original))) continue;
             string key = NormalizePresetModKey(original);
-            bool currentlyEnabled = string.Equals((string)m.status, "enabled", StringComparison.OrdinalIgnoreCase);
+            bool currentlyEnabled = string.Equals(m.status, "enabled", StringComparison.OrdinalIgnoreCase);
             bool shouldEnable = members.Count > 0 && members.Contains(key) && wantEnabled.Contains(key);
             if (currentlyEnabled == shouldEnable) continue;
             if (!shouldEnable && IsUnlistedGameRootInjector(key, members)) continue;
-            if (!_modManager.ToggleModEnabled(original, shouldEnable, out string? err) &&
-                !string.IsNullOrWhiteSpace(err))
+            ops.Add((original, shouldEnable));
+        }
+
+        if (ops.Count > 0)
+        {
+            _modManager.ToggleModsBatch(ops, (fileName, shouldEnable, err) =>
             {
-                LogActivity($"[PRESETS] Toggle '{original}' → {shouldEnable} failed: {err}");
-            }
+                LogActivity($"[PRESETS] Toggle '{fileName}' → {shouldEnable} failed: {err}");
+            });
         }
     }
 
@@ -4028,15 +4623,18 @@ public partial class Form1
             bool metadataOnly = ext.Equals(".f76preset", StringComparison.OrdinalIgnoreCase)
                                 || ext.Equals(".json", StringComparison.OrdinalIgnoreCase);
 
+            var exportLoadOrder = BuildPresetLoadOrderForExport(preset);
+
             if (metadataOnly)
             {
                 var payload = new
                 {
                     format = "f76preset",
-                    version = 1,
+                    version = 2,
                     name,
                     mods = preset.Mods,
                     enabled = preset.Enabled,
+                    loadOrder = exportLoadOrder,
                     receiveUpdates = preset.ReceiveUpdates
                 };
                 File.WriteAllText(sfd.FileName, JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
@@ -4047,7 +4645,7 @@ public partial class Form1
 
             SyncAppPaths();
             var modKeys = preset.Mods ?? new List<string>();
-            var fileEntries = _modManager.CollectModsBackupEntriesForListKeys(modKeys);
+            var fileEntries = _modManager.CollectModsBackupEntriesForListKeys(modKeys, preset.Enabled);
             var metaSubset = _modManager.GetMetadataSubsetForListKeys(modKeys);
 
             string outPath = sfd.FileName;
@@ -4061,10 +4659,11 @@ public partial class Form1
                 var presetPayload = new
                 {
                     format = "f76presetpack",
-                    version = 2,
+                    version = 3,
                     name,
                     mods = preset.Mods,
                     enabled = preset.Enabled,
+                    loadOrder = exportLoadOrder,
                     receiveUpdates = preset.ReceiveUpdates
                 };
                 var presetEntry = archive.CreateEntry("preset.json", CompressionLevel.Optimal);
@@ -4237,9 +4836,12 @@ public partial class Form1
         var state = ParsePresetElement(root);
         if (state.Mods.Count == 0 && root.TryGetProperty("mods", out var modsArr))
             state = ParsePresetElement(JsonDocument.Parse($"{{\"mods\":{modsArr.GetRawText()},\"enabled\":{(root.TryGetProperty("enabled", out var en) ? en.GetRawText() : "[]")}}}").RootElement);
+        state = NormalizeImportedPresetState(state);
 
         EnsureModPresetsInitialized();
         var presets = LoadModPresetsDictionary();
+        CaptureActivePresetStateSnapshot(presets);
+
         string finalName = name;
         int suffix = 2;
         while (presets.ContainsKey(finalName))
@@ -4251,18 +4853,31 @@ public partial class Form1
         activeModPreset = finalName;
         PersistModPresets(presets);
 
+        lock (_presetApplyLock)
+        {
+            Interlocked.Increment(ref _presetApplySeq);
+            ApplyPresetEnabledSet(state);
+            if (state.LoadOrder.Count > 0)
+                _modManager.ApplyPresetLoadOrder(state.LoadOrder, syncIni: true);
+            else
+                _modManager.SyncArchiveListToCustomIni();
+            ReconcileActiveProfileEnabledMods();
+        }
+        _modManager.InvalidateModsListCache();
+
         var installed = new HashSet<string>(
             _modManager.GetModsList().Select(m => (string)((dynamic)m).originalName),
             StringComparer.OrdinalIgnoreCase);
         int missing = state.Mods.Count(m => !installed.Contains(m) && !installed.Contains("Disabled/" + m)
             && !(m.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase) && installed.Contains(m.Substring("Disabled/".Length))));
 
-        LogActivity($"[PRESETS] Imported metadata '{finalName}' ({state.Mods.Count} mods, {missing} not installed).");
+        LogActivity($"[PRESETS] Imported metadata '{finalName}' ({state.Mods.Count} mods, {state.LoadOrder.Count} load-order entries, {missing} not installed).");
         if (missing > 0)
             SendStatusMessage("warning", $"{missing} mods in the preset are not installed.", "preset_import_missing", new object[] { missing });
         else
             SendStatusMessage("success", "Preset imported.", "preset_imported");
-        SendDataToWeb(deferHeavyWork: true);
+        SendDataToWeb();
+        RefreshConflictCount();
     }
 
     private void ImportModPresetPack(string zipPath)
@@ -4290,30 +4905,75 @@ public partial class Form1
             if (state.Mods.Count == 0 && root.TryGetProperty("mods", out var modsArr))
                 state = ParsePresetElement(JsonDocument.Parse($"{{\"mods\":{modsArr.GetRawText()},\"enabled\":{(root.TryGetProperty("enabled", out var en) ? en.GetRawText() : "[]")}}}").RootElement);
 
+            Dictionary<string, ModManager.ModMetadata>? incomingMetadata = null;
+            string settingsMeta = Path.Combine(extractRoot, "Settings", "mods.json");
+            if (File.Exists(settingsMeta))
+            {
+                try
+                {
+                    var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                    incomingMetadata = JsonSerializer.Deserialize<Dictionary<string, ModManager.ModMetadata>>(
+                        File.ReadAllText(settingsMeta), options);
+                }
+                catch (Exception metaEx)
+                {
+                    LogError($"[PRESETS] Failed to read pack metadata: {metaEx.Message}");
+                }
+            }
+
+            if (state.LoadOrder.Count == 0 && incomingMetadata != null && incomingMetadata.Count > 0)
+            {
+                state.LoadOrder = ModManager.DeriveLoadOrderFromMetadata(incomingMetadata, state.Mods);
+            }
+            state = NormalizeImportedPresetState(state);
+
+            EnsureModPresetsInitialized();
+            var presets = LoadModPresetsDictionary();
+            CaptureActivePresetStateSnapshot(presets);
+
+            var wantEnabledSet = new HashSet<string>(
+                state.Enabled.Select(NormalizePresetModKey).Where(s => !string.IsNullOrWhiteSpace(s)),
+                StringComparer.OrdinalIgnoreCase);
+
             string configBackupRoot = Path.Combine(
                 AppDomain.CurrentDomain.BaseDirectory, "Backups", "PresetImports", DateTime.Now.ToString("yyyyMMdd-HHmmss"));
 
             string dataSrc = Path.Combine(extractRoot, "Data");
+            string disabledSrc = Path.Combine(extractRoot, "Disabled Mods");
+            string dataDest = virtualModMode ? AppPaths.ManagedStagingDataPath : AppPaths.DataPath;
+
             if (Directory.Exists(dataSrc))
             {
-                string dataDest = virtualModMode ? AppPaths.ManagedStagingDataPath : AppPaths.DataPath;
-                CopyPresetPackModFiles(dataSrc, dataDest, Path.Combine(configBackupRoot, "Data"));
+                CopyPresetPackModFiles(
+                    dataSrc,
+                    dataDest,
+                    Path.Combine(configBackupRoot, "Data"),
+                    oppositeDestDir: AppPaths.DisabledModsPath,
+                    oppositeSrcDir: disabledSrc,
+                    preferThisSide: relKey => wantEnabledSet.Contains(relKey) || wantEnabledSet.Contains(Path.GetFileName(relKey)));
             }
 
             string stringsSrc = Path.Combine(extractRoot, "Data", "Strings");
             if (Directory.Exists(stringsSrc))
             {
                 string stringsDest = virtualModMode ? AppPaths.ManagedStagingStringsPath : AppPaths.StringsPath;
-                CopyDirectoryContentsRecursive(stringsSrc, stringsDest);
+                CopyPresetPackStringsFiles(stringsSrc, stringsDest);
             }
 
             string bundlesSrc = Path.Combine(extractRoot, "Bundles");
             if (Directory.Exists(bundlesSrc))
                 CopyDirectoryContentsRecursive(bundlesSrc, AppPaths.BundlesPath);
 
-            string disabledSrc = Path.Combine(extractRoot, "Disabled Mods");
             if (Directory.Exists(disabledSrc))
-                CopyPresetPackModFiles(disabledSrc, AppPaths.DisabledModsPath, Path.Combine(configBackupRoot, "Disabled Mods"));
+            {
+                CopyPresetPackModFiles(
+                    disabledSrc,
+                    AppPaths.DisabledModsPath,
+                    Path.Combine(configBackupRoot, "Disabled Mods"),
+                    oppositeDestDir: dataDest,
+                    oppositeSrcDir: dataSrc,
+                    preferThisSide: relKey => !wantEnabledSet.Contains(relKey) && !wantEnabledSet.Contains(Path.GetFileName(relKey)));
+            }
 
             string gameInstallSrc = Path.Combine(extractRoot, "GameInstall");
             if (Directory.Exists(gameInstallSrc))
@@ -4321,30 +4981,23 @@ public partial class Form1
                 CopyDirectoryContentsRecursive(gameInstallSrc, AppPaths.DisabledModsPath);
             }
 
-            string settingsMeta = Path.Combine(extractRoot, "Settings", "mods.json");
-            if (File.Exists(settingsMeta))
+            if (incomingMetadata != null && incomingMetadata.Count > 0)
             {
                 try
                 {
-                    var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
-                    var incoming = JsonSerializer.Deserialize<Dictionary<string, ModManager.ModMetadata>>(
-                        File.ReadAllText(settingsMeta), options);
-                    if (incoming != null && incoming.Count > 0)
+                    var packFiles = GetPresetPackModFiles(extractRoot);
+                    var present = new Dictionary<string, ModManager.ModMetadata>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var kvp in incomingMetadata)
                     {
-                        var packFiles = GetPresetPackModFiles(extractRoot);
-                        var present = new Dictionary<string, ModManager.ModMetadata>(StringComparer.OrdinalIgnoreCase);
-                        foreach (var kvp in incoming)
-                        {
-                            if (kvp.Value == null) continue;
-                            var shipped = GetShippedPresetPackFiles(kvp.Key, kvp.Value, packFiles);
-                            if (shipped.Count == 0) continue;
-                            kvp.Value.Files = shipped;
-                            present[kvp.Key] = kvp.Value;
-                        }
-                        if (present.Count < incoming.Count)
-                            LogActivity($"[PRESETS] Skipped metadata for {incoming.Count - present.Count} mod(s) whose files are not in the pack.");
-                        _modManager.MergeMetadataSubset(present, preferIncoming: true);
+                        if (kvp.Value == null) continue;
+                        var shipped = GetShippedPresetPackFiles(kvp.Key, kvp.Value, packFiles);
+                        if (shipped.Count == 0) continue;
+                        kvp.Value.Files = shipped;
+                        present[kvp.Key] = kvp.Value;
                     }
+                    if (present.Count < incomingMetadata.Count)
+                        LogActivity($"[PRESETS] Skipped metadata for {incomingMetadata.Count - present.Count} mod(s) whose files are not in the pack.");
+                    _modManager.MergeMetadataSubset(present, preferIncoming: true);
                 }
                 catch (Exception metaEx)
                 {
@@ -4354,8 +5007,6 @@ public partial class Form1
 
             _modManager.InvalidateModsListCache();
 
-            EnsureModPresetsInitialized();
-            var presets = LoadModPresetsDictionary();
             string finalName = name;
             int suffix = 2;
             while (presets.ContainsKey(finalName))
@@ -4367,6 +5018,18 @@ public partial class Form1
             activeModPreset = finalName;
             PersistModPresets(presets);
 
+            lock (_presetApplyLock)
+            {
+                Interlocked.Increment(ref _presetApplySeq);
+                ApplyPresetEnabledSet(state);
+                if (state.LoadOrder.Count > 0)
+                    _modManager.ApplyPresetLoadOrder(state.LoadOrder, syncIni: true);
+                else
+                    _modManager.SyncArchiveListToCustomIni();
+                ReconcileActiveProfileEnabledMods();
+            }
+            _modManager.InvalidateModsListCache();
+
             var installed = new HashSet<string>(
                 _modManager.GetModsList().Select(m => (string)((dynamic)m).originalName),
                 StringComparer.OrdinalIgnoreCase);
@@ -4377,8 +5040,9 @@ public partial class Form1
             int missing = state.Mods.Count - installedMembers.Count;
 
             int addedToProfile = AddModKeysToActiveProfile(installedMembers);
+            SaveSettings();
 
-            LogActivity($"[PRESETS] Imported pack '{finalName}' ({state.Mods.Count} mods in preset, {missing} not included in the pack, {addedToProfile} added to profile '{activeProfile}').");
+            LogActivity($"[PRESETS] Imported pack '{finalName}' ({state.Mods.Count} mods in preset, {state.LoadOrder.Count} load-order entries, {missing} not included in the pack, {addedToProfile} added to profile '{activeProfile}').");
             if (missing > 0)
                 SendStatusMessage("warning", $"{missing} mods in the preset are not installed.", "preset_import_missing", new object[] { missing });
             else
@@ -4387,6 +5051,7 @@ public partial class Form1
                     "Preset pack imported (mods + Nexus metadata).",
                     "preset_pack_imported");
             SendDataToWeb();
+            RefreshConflictCount();
         }
         finally
         {
@@ -4394,7 +5059,13 @@ public partial class Form1
         }
     }
 
-    private void CopyPresetPackModFiles(string sourceDir, string destDir, string backupDir)
+    private void CopyPresetPackModFiles(
+        string sourceDir,
+        string destDir,
+        string backupDir,
+        string? oppositeDestDir = null,
+        string? oppositeSrcDir = null,
+        Func<string, bool>? preferThisSide = null)
     {
         if (!Directory.Exists(sourceDir)) return;
         Directory.CreateDirectory(destDir);
@@ -4409,6 +5080,14 @@ public partial class Form1
             if (_modManager.IsVanillaModFile(relKey))
             {
                 LogActivity($"[PRESETS] Skipped vanilla game file in pack: {relKey}");
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(oppositeSrcDir) &&
+                preferThisSide != null &&
+                File.Exists(Path.Combine(oppositeSrcDir, rel)) &&
+                !preferThisSide(relKey))
+            {
                 continue;
             }
 
@@ -4427,6 +5106,51 @@ public partial class Form1
             }
 
             File.Copy(file, destFile, true);
+
+            // Prevent active+disabled duplicates (disabled mod bleeding) by removing any opposite-side copy.
+            if (!string.IsNullOrWhiteSpace(oppositeDestDir) &&
+                !relKey.StartsWith("Loose/", StringComparison.OrdinalIgnoreCase) &&
+                !relKey.StartsWith("Strings/", StringComparison.OrdinalIgnoreCase))
+            {
+                string oppositeFile = Path.Combine(oppositeDestDir, rel);
+                if (File.Exists(oppositeFile))
+                {
+                    try
+                    {
+                        File.Delete(oppositeFile);
+                        LogActivity($"[PRESETS] Removed duplicate opposite-side file during import: {relKey}");
+                    }
+                    catch (Exception delEx)
+                    {
+                        LogError($"[PRESETS] Could not remove duplicate file '{oppositeFile}': {delEx.Message}");
+                    }
+                }
+            }
+        }
+    }
+
+    private void CopyPresetPackStringsFiles(string sourceDir, string destDir)
+    {
+        if (!Directory.Exists(sourceDir)) return;
+        Directory.CreateDirectory(destDir);
+
+        foreach (string file in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(sourceDir, file);
+            string destFile = Path.Combine(destDir, rel);
+            string? destParent = Path.GetDirectoryName(destFile);
+            if (!string.IsNullOrEmpty(destParent) && !Directory.Exists(destParent))
+                Directory.CreateDirectory(destParent);
+
+            File.Copy(file, destFile, true);
+
+            string opposite = destFile.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase)
+                ? destFile[..^".disabled".Length]
+                : destFile + ".disabled";
+            if (File.Exists(opposite))
+            {
+                try { File.Delete(opposite); } catch { }
+            }
         }
     }
 
@@ -6766,10 +7490,11 @@ public partial class Form1
 
         if (fbd.ShowDialog() == DialogResult.OK) {
             if (target == "game") {
-                gamePath = fbd.SelectedPath;
-                if (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts) ptsGamePath = gamePath;
-                else if (_platformManager.CurrentPlatform == GamePlatform.Steam) steamGamePath = gamePath;
-                else xboxGamePath = gamePath;
+                ApplyUserSelectedGamePath(
+                    fbd.SelectedPath,
+                    docsExplicitlyChanged: false,
+                    localExplicitlyChanged: false,
+                    stringsExplicitlyChanged: false);
             }
             else if (target == "docs") {
                 documentsPath = fbd.SelectedPath;
@@ -6788,6 +7513,9 @@ public partial class Form1
                 else xboxStringsPath = stringsPath;
             }
 
+            SyncAppPaths();
+            _modManager.InvalidateModsListCache();
+            EnsureAllPrefsIniWritable();
             SaveSettings();
             SendDataToWeb();
         }
@@ -7463,60 +8191,179 @@ public partial class Form1
             try
             {
                 SyncAppPaths();
-                var configNames = _modManager.GetModsList()
-                    .Select(m => (string)((dynamic)m).originalName)
-                    .Where(n => !string.IsNullOrWhiteSpace(n))
-                    .Where(IsConfigListKey)
-                    .Where(n => !IsProtectedCoreConfigKey(n))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                var allMods = _modManager.GetModsList();
+                var configMods = allMods
+                    .Where(m => !string.IsNullOrWhiteSpace(m.originalName))
+                    .Where(m => IsConfigListKey(m.originalName))
+                    .Where(m => !IsProtectedCoreConfigKey(m.originalName))
+                    .GroupBy(m => m.originalName, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.First())
                     .ToList();
 
-                if (configNames.Count == 0)
+                if (activeProfile != "Default Profile")
+                {
+                    var p = profiles.FirstOrDefault(x => x.Name == activeProfile);
+                    if (p == null)
+                    {
+                        this.Invoke(() => SendStatusMessage("info", "No config files to delete.", "delete_all_configs_none"));
+                        return;
+                    }
+
+                    p.ProfileMods ??= new List<string>();
+                    p.EnabledMods ??= new List<string>();
+                    var allowed = new HashSet<string>(p.ProfileMods, StringComparer.OrdinalIgnoreCase);
+
+                    var profileConfigs = configMods
+                        .Where(m => ProfileAllowsMod(allowed, m.originalName))
+                        .ToList();
+
+                    if (profileConfigs.Count == 0)
+                    {
+                        this.Invoke(() => SendStatusMessage("info", "No config files to delete.", "delete_all_configs_none"));
+                        return;
+                    }
+
+                    LogActivity($"[RCV-DELETE-ALL-CONFIGS] Removing {profileConfigs.Count} config file(s) from profile '{activeProfile}'.");
+
+                    foreach (var m in profileConfigs)
+                    {
+                        if (string.Equals(m.status, "enabled", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _modManager.ToggleModEnabled(m.originalName, false, out _);
+                        }
+                        p.ProfileMods.RemoveAll(x =>
+                            ProfileAllowsMod(new HashSet<string> { x }, m.originalName) ||
+                            string.Equals(NormalizeProfileModPath(x), NormalizeProfileModPath(m.originalName), StringComparison.OrdinalIgnoreCase));
+                        p.EnabledMods.RemoveAll(x =>
+                            ProfileAllowsMod(new HashSet<string> { x }, m.originalName) ||
+                            string.Equals(NormalizeProfileModPath(x), NormalizeProfileModPath(m.originalName), StringComparison.OrdinalIgnoreCase));
+                    }
+                    SaveProfiles();
+
+                    int removedCount = profileConfigs.Count;
+                    this.Invoke(() =>
+                    {
+                        RefreshConflictCount();
+                        SendDataToWeb();
+                        SendStatusMessage(
+                            "success",
+                            $"Removed {removedCount} config file{(removedCount == 1 ? "" : "s")} from profile.",
+                            "removed_all_configs_from_profile",
+                            new object[] { removedCount });
+                    });
+                    return;
+                }
+
+                EnsureModPresetsInitialized();
+                var presets = LoadModPresetsDictionary();
+                string activePresetName = string.IsNullOrWhiteSpace(activeModPreset) ? DefaultModPresetName : activeModPreset;
+                presets.TryGetValue(activePresetName, out var activePresetState);
+
+                var otherPresetKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var kvp in presets)
+                {
+                    if (string.Equals(kvp.Key, activePresetName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (kvp.Value?.Mods == null) continue;
+                    foreach (var m in kvp.Value.Mods)
+                    {
+                        string k = NormalizePresetModKey(m);
+                        if (!string.IsNullOrWhiteSpace(k)) otherPresetKeys.Add(k);
+                    }
+                }
+
+                var activePresetKeys = new HashSet<string>(
+                    (activePresetState?.Mods ?? new List<string>())
+                        .Select(NormalizePresetModKey)
+                        .Where(k => !string.IsNullOrWhiteSpace(k)),
+                    StringComparer.OrdinalIgnoreCase);
+
+                var targetConfigs = configMods
+                    .Where(m => activePresetKeys.Count == 0 || activePresetKeys.Contains(NormalizePresetModKey(m.originalName)))
+                    .ToList();
+
+                if (targetConfigs.Count == 0)
                 {
                     this.Invoke(() => SendStatusMessage("info", "No config files to delete.", "delete_all_configs_none"));
                     return;
                 }
 
-                LogActivity($"[RCV-DELETE-ALL-CONFIGS] Request to delete {configNames.Count} config file(s).");
+                LogActivity($"[RCV-DELETE-ALL-CONFIGS] Processing {targetConfigs.Count} config file(s) in preset '{activePresetName}'.");
 
                 int deletedCount = 0;
-                if (activeProfile != "Default Profile")
+                int removedFromPresetCount = 0;
+                bool profilesDirty = false;
+                bool presetsDirty = false;
+                foreach (var m in targetConfigs)
                 {
-                    var p = profiles.FirstOrDefault(x => x.Name == activeProfile);
-                    if (p != null)
+                    string name = m.originalName;
+                    string key = NormalizePresetModKey(name);
+
+                    if (activePresetState != null && !string.IsNullOrWhiteSpace(key))
                     {
-                        foreach (var name in configNames)
-                        {
-                            string norm = name.Replace("\\", "/");
-                            p.ProfileMods.RemoveAll(x =>
-                                x.Equals(norm, StringComparison.OrdinalIgnoreCase) ||
-                                x.Equals(name, StringComparison.OrdinalIgnoreCase));
-                            p.EnabledMods.RemoveAll(x =>
-                                x.Equals(norm, StringComparison.OrdinalIgnoreCase) ||
-                                x.Equals(name, StringComparison.OrdinalIgnoreCase));
-                            deletedCount++;
-                        }
-                        SaveProfiles();
+                        activePresetState.Mods ??= new List<string>();
+                        activePresetState.Enabled ??= new List<string>();
+                        int bm = activePresetState.Mods.Count;
+                        int be = activePresetState.Enabled.Count;
+                        activePresetState.Mods.RemoveAll(x => string.Equals(NormalizePresetModKey(x), key, StringComparison.OrdinalIgnoreCase));
+                        activePresetState.Enabled.RemoveAll(x => string.Equals(NormalizePresetModKey(x), key, StringComparison.OrdinalIgnoreCase));
+                        if (activePresetState.Mods.Count != bm || activePresetState.Enabled.Count != be)
+                            presetsDirty = true;
                     }
-                }
-                else
-                {
-                    foreach (var name in configNames)
+
+                    if (!string.IsNullOrWhiteSpace(key) && otherPresetKeys.Contains(key))
                     {
+                        if (string.Equals(m.status, "enabled", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _modManager.ToggleModEnabled(name, false, out _);
+                            SyncProfileModsAfterToggle(name, false);
+                        }
+                        removedFromPresetCount++;
+                    }
+                    else
+                    {
+                        foreach (var p in profiles)
+                        {
+                            if (p == null) continue;
+                            p.ProfileMods ??= new List<string>();
+                            p.EnabledMods ??= new List<string>();
+                            int beforeProfile = p.ProfileMods.Count;
+                            int beforeEnabled = p.EnabledMods.Count;
+                            p.ProfileMods.RemoveAll(x =>
+                                ProfileAllowsMod(new HashSet<string> { x }, name) ||
+                                string.Equals(NormalizeProfileModPath(x), NormalizeProfileModPath(name), StringComparison.OrdinalIgnoreCase));
+                            p.EnabledMods.RemoveAll(x =>
+                                ProfileAllowsMod(new HashSet<string> { x }, name) ||
+                                string.Equals(NormalizeProfileModPath(x), NormalizeProfileModPath(name), StringComparison.OrdinalIgnoreCase));
+                            if (p.ProfileMods.Count != beforeProfile || p.EnabledMods.Count != beforeEnabled)
+                                profilesDirty = true;
+                        }
                         _modManager.DeleteMod(name);
                         deletedCount++;
                     }
                 }
+                if (presetsDirty) PersistModPresets(presets);
+                if (profilesDirty) SaveProfiles();
 
                 this.Invoke(() =>
                 {
                     RefreshConflictCount();
                     SendDataToWeb();
-                    SendStatusMessage(
-                        "success",
-                        $"Deleted {deletedCount} config file{(deletedCount == 1 ? "" : "s")}.",
-                        "delete_all_configs_success",
-                        new object[] { deletedCount });
+                    if (deletedCount == 0 && removedFromPresetCount > 0)
+                    {
+                        SendStatusMessage(
+                            "success",
+                            $"Removed {removedFromPresetCount} config file{(removedFromPresetCount == 1 ? "" : "s")} from preset '{activePresetName}'.",
+                            "removed_all_configs_from_preset",
+                            new object[] { removedFromPresetCount, activePresetName });
+                    }
+                    else
+                    {
+                        SendStatusMessage(
+                            "success",
+                            $"Deleted {deletedCount} config file{(deletedCount == 1 ? "" : "s")}.",
+                            "delete_all_configs_success",
+                            new object[] { deletedCount });
+                    }
                 });
             }
             catch (Exception ex)
@@ -8347,41 +9194,126 @@ public partial class Form1
         }
     }
 
+    private void ApplyUserSelectedGamePath(
+        string newGamePath,
+        bool docsExplicitlyChanged,
+        bool localExplicitlyChanged,
+        bool stringsExplicitlyChanged)
+    {
+        string normalized = (newGamePath ?? "").Trim();
+        string previousGamePath = gamePath;
+        string previousStringsPath = stringsPath;
+        var previousPlatform = _platformManager.CurrentPlatform;
+        var detectedPlatform = PlatformManager.TryDetectPlatformFromGamePath(normalized);
+
+        if (detectedPlatform.HasValue && detectedPlatform.Value != previousPlatform)
+        {
+            bool leavingPtsSlot = ActivePresetSlotIsPts;
+            if (previousPlatform == GamePlatform.Steam)
+                PersistCurrentSteamBranchPaths();
+            else
+                PersistCurrentXboxPaths();
+
+            _platformManager.SetPlatform(detectedPlatform.Value);
+            if (detectedPlatform.Value == GamePlatform.Xbox)
+            {
+                _platformManager.SetPts(false);
+                xboxGamePath = normalized;
+                gamePath = normalized;
+                if (!docsExplicitlyChanged)
+                    documentsPath = !string.IsNullOrEmpty(xboxDocsPath) ? xboxDocsPath : _platformManager.GetDefaultDocumentsPath();
+                if (!localExplicitlyChanged)
+                    localAppDataPath = !string.IsNullOrEmpty(xboxLocalPath) ? xboxLocalPath : _platformManager.GetDefaultLocalAppDataPath();
+                if (!stringsExplicitlyChanged)
+                {
+                    stringsPath = GetDefaultStringsPathFromGamePath(gamePath);
+                    xboxStringsPath = stringsPath;
+                }
+            }
+            else
+            {
+                bool targetPts = PlatformManager.LooksLikePtsGamePath(normalized);
+                _platformManager.SetPts(targetPts);
+                steamPtsActive = targetPts;
+                gamePath = normalized;
+                if (targetPts) ptsGamePath = normalized;
+                else steamGamePath = normalized;
+                if (!docsExplicitlyChanged)
+                    documentsPath = !string.IsNullOrEmpty(steamDocsPath) ? steamDocsPath : _platformManager.GetDefaultDocumentsPath();
+                if (!localExplicitlyChanged)
+                    localAppDataPath = !string.IsNullOrEmpty(steamLocalPath) ? steamLocalPath : _platformManager.GetDefaultLocalAppDataPath();
+                if (!stringsExplicitlyChanged)
+                {
+                    stringsPath = GetDefaultStringsPathFromGamePath(gamePath);
+                    if (targetPts) ptsStringsPath = stringsPath;
+                    else steamStringsPath = stringsPath;
+                }
+            }
+
+            bool enteringPtsSlot = ActivePresetSlotIsPts;
+            if (leavingPtsSlot != enteringPtsSlot)
+            {
+                StashActiveModPresetsForBranch(leavingPtsSlot);
+                LoadModPresetsForBranch(enteringPtsSlot);
+            }
+            return;
+        }
+
+        gamePath = normalized;
+        if (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts)
+            ptsGamePath = gamePath;
+        else if (_platformManager.CurrentPlatform == GamePlatform.Steam)
+            steamGamePath = gamePath;
+        else
+            xboxGamePath = gamePath;
+
+        bool pathChanged = !string.Equals(normalized, (previousGamePath ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+        if (!stringsExplicitlyChanged && pathChanged)
+        {
+            string prevDefaultStrings = GetDefaultStringsPathFromGamePath(previousGamePath);
+            bool followedOldGamePath =
+                string.IsNullOrWhiteSpace(previousStringsPath) ||
+                string.Equals(
+                    previousStringsPath.Trim().TrimEnd('\\', '/'),
+                    prevDefaultStrings.Trim().TrimEnd('\\', '/'),
+                    StringComparison.OrdinalIgnoreCase);
+            if (followedOldGamePath)
+            {
+                stringsPath = GetDefaultStringsPathFromGamePath(gamePath);
+                if (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts)
+                    ptsStringsPath = stringsPath;
+                else if (_platformManager.CurrentPlatform == GamePlatform.Steam)
+                    steamStringsPath = stringsPath;
+                else
+                    xboxStringsPath = stringsPath;
+            }
+        }
+    }
+
     private void HandleSwitchPlatform()
     {
         bool leavingPtsSlot = ActivePresetSlotIsPts;
-        if (_platformManager.CurrentPlatform == GamePlatform.Steam) {
+        if (_platformManager.CurrentPlatform == GamePlatform.Steam)
+        {
             PersistCurrentSteamBranchPaths();
             steamDocsPath = documentsPath;
             steamLocalPath = localAppDataPath;
-        } else {
-            xboxGamePath = gamePath; xboxDocsPath = documentsPath; xboxLocalPath = localAppDataPath;
-            xboxStringsPath = stringsPath;
+        }
+        else
+        {
+            PersistCurrentXboxPaths();
         }
 
         var newPlatform = _platformManager.CurrentPlatform == GamePlatform.Steam ? GamePlatform.Xbox : GamePlatform.Steam;
-        _platformManager.SetPlatform(newPlatform);
 
-        if (newPlatform == GamePlatform.Steam) {
-            ApplySteamBranchPaths(steamPtsActive);
-        } else {
-            _platformManager.SetPts(false);
-
-            if (!string.IsNullOrEmpty(xboxGamePath) && xboxGamePath.Contains("Steam", StringComparison.OrdinalIgnoreCase))
-            {
-                xboxGamePath = "";
-            }
-
-            gamePath = !string.IsNullOrEmpty(xboxGamePath) ? xboxGamePath : _platformManager.GetDefaultGamePath();
-
-            if (gamePath.Contains("Steam", StringComparison.OrdinalIgnoreCase))
-            {
-                gamePath = _platformManager.GetDefaultGamePath();
-            }
-
-            documentsPath = !string.IsNullOrEmpty(xboxDocsPath) ? xboxDocsPath : _platformManager.GetDefaultDocumentsPath();
-            localAppDataPath = !string.IsNullOrEmpty(xboxLocalPath) ? xboxLocalPath : _platformManager.GetDefaultLocalAppDataPath();
-            stringsPath = !string.IsNullOrEmpty(xboxStringsPath) ? xboxStringsPath : GetDefaultStringsPathFromGamePath(gamePath);
+        if (newPlatform == GamePlatform.Steam)
+        {
+            bool targetPts = steamPtsActive && IsPtsPathAvailable();
+            ApplySteamBranchPaths(targetPts);
+        }
+        else
+        {
+            ApplyXboxPaths();
         }
 
         bool enteringPtsSlot = ActivePresetSlotIsPts;
@@ -8392,12 +9324,16 @@ public partial class Form1
         }
 
         SyncAppPaths();
+        _modManager.InvalidateModsListCache();
         EnsureAllPrefsIniWritable();
+        try { SyncTweakValuesFromIni(); }
+        catch (Exception syncEx) { LogActivity($"[SETTINGS] SyncTweakValuesFromIni on platform switch skipped: {syncEx.Message}"); }
         if (virtualModMode)
         {
             int hydrated = _modManager.EnsureManagedStagingHydrated();
             LogActivity($"[SETTINGS] Platform switched to {_platformManager.GetPlatformLabel()} with VirtualModMode enabled. Platform staging hydration copied {hydrated} files.");
         }
+        LogActivity($"[SETTINGS] Platform switched to {_platformManager.GetGameLabel()}. GamePath: {gamePath}");
         SaveSettings();
         SendDataToWeb();
     }
@@ -8410,16 +9346,13 @@ public partial class Form1
         switch (key)
         {
             case "gamePath":
-                gamePath = val.GetString() ?? "";
-                _platformManager.SetPlatform(
-                    PlatformManager.DetectPlatformFromGamePath(gamePath, _platformManager.CurrentPlatform));
-                if (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts)
-                    ptsGamePath = gamePath;
-                else if (_platformManager.CurrentPlatform == GamePlatform.Steam)
-                    steamGamePath = gamePath;
-                else
-                    xboxGamePath = gamePath;
+                ApplyUserSelectedGamePath(
+                    val.GetString() ?? "",
+                    docsExplicitlyChanged: false,
+                    localExplicitlyChanged: false,
+                    stringsExplicitlyChanged: false);
                 SyncAppPaths();
+                _modManager.InvalidateModsListCache();
                 break;
             case "documentsPath": documentsPath = val.GetString() ?? ""; SyncAppPaths(); break;
             case "localAppDataPath": localAppDataPath = val.GetString() ?? ""; SyncAppPaths(); break;
@@ -9892,6 +10825,19 @@ public partial class Form1
   "nexus_collection_mod_skipped": "Skipped a collection mod (file {0}) — could not resolve mod info.",
   "nexus_collection_mod_failed": "Failed to queue mod file {0}: {1}",
   "removed_mod_from_profile": "Removed '{0}' from profile.",
+  "remove_from_profile": "Remove from Profile",
+  "remove_mod_from_profile_confirm": "Remove \"{0}\" from profile \"{1}\"? It will remain available in your other profiles.",
+  "remove_all_mods_from_profile": "Remove All from Profile",
+  "remove_all_mods_from_profile_confirm": "Remove all {0} mods from profile \"{1}\"? Your mod files will remain available in other profiles.",
+  "removed_all_mods_from_profile": "Removed {0} mod(s) from profile.",
+  "remove_all_configs_from_profile": "Remove All from Profile",
+  "remove_all_configs_from_profile_confirm": "Remove all {0} config files from profile \"{1}\"? They will remain available in other profiles.",
+  "removed_all_configs_from_profile": "Removed {0} config file(s) from profile.",
+  "remove_from_preset": "Remove from Preset",
+  "remove_mod_from_preset_confirm": "Remove \"{0}\" from preset \"{1}\"? It will remain available in your other presets.",
+  "removed_mod_from_preset": "Removed '{0}' from preset '{1}'.",
+  "removed_all_mods_from_preset": "Removed {0} mod(s) from preset '{1}'.",
+  "removed_all_configs_from_preset": "Removed {0} config file(s) from preset '{1}'.",
   "delete_success": "Deleted bundle file: {0}",
   "delete_failed": "Failed to delete bundle file.",
   "delete_mod_failed": "Delete failed: {0}",
@@ -10050,50 +10996,24 @@ public partial class Form1
     {
         try
         {
-            var assembly = System.Reflection.Assembly.GetExecutingAssembly();
-            var allResources = assembly.GetManifestResourceNames();
-            
-            string searchKey = $".locales.{lang}.json";
-            var resourceName = allResources.FirstOrDefault(r => r.EndsWith(searchKey, StringComparison.OrdinalIgnoreCase));
-
-            if (resourceName == null && lang.Contains("-"))
+            if (TryReadEmbeddedLocaleJson(lang, out string embeddedJson, out string? resourceName))
             {
-                string altKey = $".locales.{lang.Replace("-", "_")}.json";
-                resourceName = allResources.FirstOrDefault(r => r.EndsWith(altKey, StringComparison.OrdinalIgnoreCase));
-            }
-
-            if (resourceName != null)
-            {
-                var stream = assembly.GetManifestResourceStream(resourceName);
-                if (stream != null)
-                {
-                    using (var reader = new StreamReader(stream, Encoding.UTF8))
-                    {
-                        string json = reader.ReadToEnd();
-                        SendMessageToWeb(JsonSerializer.Serialize(new { 
-                            type = "LANGUAGE_CONTENT", 
-                            lang = lang, 
-                            content = JsonDocument.Parse(json).RootElement 
-                        }));
-                        LogActivity($"[I18N] Served {lang} from Embedded: {resourceName}");
-                        return;
-                    }
-                }
+                string escapedLang = JsonSerializer.Serialize(lang);
+                SendMessageToWeb($"{{\"type\":\"LANGUAGE_CONTENT\",\"lang\":{escapedLang},\"content\":{embeddedJson}}}");
+                LogActivity($"[I18N] Served {lang} from Embedded: {resourceName}");
+                return;
             }
             else 
             {
                 if (lang.StartsWith("en", StringComparison.OrdinalIgnoreCase))
                 {
                      LogActivity($"[I18N] Resource not found for {lang}. Using HARDCODED FALLBACK.");
-                     SendMessageToWeb(JsonSerializer.Serialize(new { 
-                            type = "LANGUAGE_CONTENT", 
-                            lang = lang, 
-                            content = JsonDocument.Parse(FallbackEnglish).RootElement 
-                        }));
+                     string escapedLang = JsonSerializer.Serialize(lang);
+                     SendMessageToWeb($"{{\"type\":\"LANGUAGE_CONTENT\",\"lang\":{escapedLang},\"content\":{FallbackEnglish}}}");
                      return;
                 }
 
-                LogActivity($"[I18N] Resource not found for {lang}. Available: {string.Join(", ", allResources.Where(r => r.Contains("locales")))}");
+                LogActivity($"[I18N] Resource not found for {lang}.");
             }
 
             string localesDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebSrc", "locales");

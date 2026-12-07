@@ -880,16 +880,74 @@ public partial class Form1
         _modManager.SaveMetadataPublic(meta);
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, long Ticks, bool IsStealth)> _espStealthArchiveCache =
+        new(StringComparer.OrdinalIgnoreCase);
+    private string? _lastEspSweepStamp;
+
+    private bool IsStealthShaderArchiveCached(string ba2Path)
+    {
+        try
+        {
+            var fi = new FileInfo(ba2Path);
+            if (!fi.Exists) return false;
+            long len = fi.Length;
+            long ticks = fi.LastWriteTimeUtc.Ticks;
+            if (_espStealthArchiveCache.TryGetValue(ba2Path, out var cached) &&
+                cached.Length == len &&
+                cached.Ticks == ticks)
+            {
+                return cached.IsStealth;
+            }
+
+            bool isStealth = StealthShaderPatcher.IsStealthShaderArchive(ba2Path);
+            _espStealthArchiveCache[ba2Path] = (len, ticks, isStealth);
+            return isStealth;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private string ComputeEspSweepStamp()
+    {
+        var sb = new System.Text.StringBuilder(256);
+        sb.Append(activeProfile).Append('|').Append(activeModPreset)
+          .Append('|').Append(AppPaths.IsXbox).Append('|').Append(AppPaths.IsPts);
+
+        string legacyOut = Path.Combine(AppPaths.SettingsFolder, "esp", "output");
+        AppendDirStamp(sb, legacyOut);
+        foreach (var dir in AppPaths.CreationBundleDirectories())
+            AppendDirStamp(sb, dir);
+        return sb.ToString();
+
+        static void AppendDirStamp(System.Text.StringBuilder b, string? dir)
+        {
+            b.Append('|');
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+            {
+                b.Append('0');
+                return;
+            }
+            try { b.Append(Directory.GetLastWriteTimeUtc(dir).Ticks); }
+            catch { b.Append('1'); }
+        }
+    }
+
     /// <summary>
     /// Move leftover Settings/esp/output archives into Bundles, register them as
     /// storage-only creations, and attach them to the active profile/preset the
     /// same way Create Bundle does so BA2 Studio Creations can show them.
     /// </summary>
-    private void EnsureEspCreationsVisible()
+    private void EnsureEspCreationsVisible(bool force = true)
     {
         if (_modManager == null) return;
         try
         {
+            string stamp = ComputeEspSweepStamp();
+            if (!force && string.Equals(_lastEspSweepStamp, stamp, StringComparison.Ordinal))
+                return;
+
             var fileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             string legacyOut = Path.Combine(AppPaths.SettingsFolder, "esp", "output");
@@ -925,7 +983,11 @@ public partial class Form1
                 }
             }
 
-            if (fileNames.Count == 0) return;
+            if (fileNames.Count == 0)
+            {
+                _lastEspSweepStamp = stamp;
+                return;
+            }
 
             var meta = _modManager.LoadMetadataPublic() ??
                        new Dictionary<string, ModManager.ModMetadata>(StringComparer.OrdinalIgnoreCase);
@@ -948,31 +1010,38 @@ public partial class Form1
                         continue;
                 }
                 visibleNames.Add(name);
-                string? ba2Path = null;
-                foreach (var dir in AppPaths.CreationBundleDirectories())
-                {
-                    if (string.IsNullOrEmpty(dir)) continue;
-                    string candidate = Path.Combine(dir, name);
-                    if (File.Exists(candidate)) { ba2Path = candidate; break; }
-                }
-
-                bool stealth = !string.IsNullOrEmpty(ba2Path) &&
-                               StealthShaderPatcher.IsStealthShaderArchive(ba2Path!);
 
                 if (meta.TryGetValue(bundleKey, out var existing) && existing != null)
                 {
-                    existing.IsBundle = true;
-                    if (stealth && !ModManager.HasStealthShaderTag(existing))
+                    bool entryChanged = false;
+                    if (!existing.IsBundle)
                     {
-                        existing.Details = string.IsNullOrWhiteSpace(existing.Details)
-                            ? StealthShaderPatcher.CreationMarker
-                            : existing.Details.TrimEnd() + "\n" + StealthShaderPatcher.CreationMarker;
+                        existing.IsBundle = true;
+                        entryChanged = true;
+                    }
+                    if (!ModManager.HasStealthShaderTag(existing))
+                    {
+                        string? ba2Path = ResolveCreationBa2Path(name);
+                        if (!string.IsNullOrEmpty(ba2Path) && IsStealthShaderArchiveCached(ba2Path!))
+                        {
+                            existing.Details = string.IsNullOrWhiteSpace(existing.Details)
+                                ? StealthShaderPatcher.CreationMarker
+                                : existing.Details.TrimEnd() + "\n" + StealthShaderPatcher.CreationMarker;
+                            entryChanged = true;
+                        }
                     }
                     if (existing.Files == null || existing.Files.Count == 0)
+                    {
                         existing.Files = new List<string> { bundleKey };
-                    metaDirty = true;
+                        entryChanged = true;
+                    }
+                    if (entryChanged) metaDirty = true;
                     continue;
                 }
+
+                string? newBa2Path = ResolveCreationBa2Path(name);
+                bool stealth = !string.IsNullOrEmpty(newBa2Path) &&
+                               IsStealthShaderArchiveCached(newBa2Path!);
 
                 meta[bundleKey] = new ModManager.ModMetadata
                 {
@@ -990,10 +1059,23 @@ public partial class Form1
 
             if (visibleNames.Count > 0)
                 AddNewBundleToActiveProfileAndPreset(visibleNames);
+
+            _lastEspSweepStamp = ComputeEspSweepStamp();
         }
         catch (Exception ex)
         {
             LogError($"[ESP] EnsureEspCreationsVisible failed: {ex.Message}");
+        }
+
+        static string? ResolveCreationBa2Path(string fileName)
+        {
+            foreach (var dir in AppPaths.CreationBundleDirectories())
+            {
+                if (string.IsNullOrEmpty(dir)) continue;
+                string candidate = Path.Combine(dir, fileName);
+                if (File.Exists(candidate)) return candidate;
+            }
+            return null;
         }
     }
 
@@ -1002,7 +1084,7 @@ public partial class Form1
     /// </summary>
     private void TrySweepOrphanEspModsIntoActivePreset()
     {
-        EnsureEspCreationsVisible();
+        EnsureEspCreationsVisible(force: false);
     }
 
     private void HandleEspListInstalled()

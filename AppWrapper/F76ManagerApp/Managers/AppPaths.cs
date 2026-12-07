@@ -60,7 +60,8 @@ namespace F76ManagerApp.Managers
         {
             IsXbox = isXbox;
             IsPts = !isXbox && isPts;
-            if (string.IsNullOrEmpty(StringsPath)) StringsPath = Path.Combine(DataPath, "Strings");
+            if (string.IsNullOrEmpty(StringsPath) && !string.IsNullOrEmpty(DataPath))
+                StringsPath = Path.Combine(DataPath, "Strings");
         }
 
         public static string IniPrefix => IsXbox ? "Project76" : "Fallout76";

@@ -9,10 +9,10 @@
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ApplicationIcon>Icon.ico</ApplicationIcon>
-    <Version>1.1.4</Version>
-    <FileVersion>1.1.4</FileVersion>
-    <AssemblyVersion>1.1.4</AssemblyVersion>
-    <InformationalVersion>1.1.4</InformationalVersion>
+    <Version>1.1.5</Version>
+    <FileVersion>1.1.5</FileVersion>
+    <AssemblyVersion>1.1.5</AssemblyVersion>
+    <InformationalVersion>1.1.5</InformationalVersion>
     <Product>F76 Manager</Product>
     <AssemblyTitle>F76 Manager</AssemblyTitle>
     <Description>Fallout 76 mod manager and config tool</Description>
@@ -42,11 +42,33 @@
       <Link>www\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <EmbeddedResource Include="Icon.ico" LogicalName="F76ManagerApp.Icon.ico" />
     <EmbeddedResource Include="Managers\Esp\Templates\weaponsrack_glass_white.bgem" />
     <EmbeddedResource Include="Managers\Esp\StealthShaderSource.hlsl" LogicalName="F76ManagerApp.StealthShaderSource.hlsl" />
     <EmbeddedResource Include="Managers\Esp\StealthMarkerSource.hlsl" LogicalName="F76ManagerApp.StealthMarkerSource.hlsl" />
-    <EmbeddedResource Include="..\..\WebSrc\**" Condition="'$(Configuration)' == 'Release'">
-      <Link>www\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    <EmbeddedResource Include="..\..\WebSrc\*.html" Condition="'$(Configuration)' == 'Release'">
+      <Link>www\%(Filename)%(Extension)</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\WebSrc\css\style.bundle.css" Condition="'$(Configuration)' == 'Release'">
+      <Link>www\css\%(Filename)%(Extension)</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\WebSrc\css\fonts\**" Condition="'$(Configuration)' == 'Release'">
+      <Link>www\css\fonts\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\WebSrc\js\*.bundle.js;..\..\WebSrc\js\user-themes-boot.js" Condition="'$(Configuration)' == 'Release'">
+      <Link>www\js\%(Filename)%(Extension)</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\WebSrc\js\vendor\**" Condition="'$(Configuration)' == 'Release'">
+      <Link>www\js\vendor\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\WebSrc\js\components\webview2-drag-polyfill.js" Condition="'$(Configuration)' == 'Release'">
+      <Link>www\js\components\%(Filename)%(Extension)</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\WebSrc\assets\**" Condition="'$(Configuration)' == 'Release'">
+      <Link>www\assets\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\WebSrc\locales\*.json" Exclude="..\..\WebSrc\locales\template-LANG.json" Condition="'$(Configuration)' == 'Release'">
+      <Link>www\locales\%(Filename)%(Extension)</Link>
     </EmbeddedResource>
   </ItemGroup>
   <Target Name="BundleWebJs" BeforeTargets="BeforeBuild" Condition="'$(SkipWebBundle)' != 'true'">

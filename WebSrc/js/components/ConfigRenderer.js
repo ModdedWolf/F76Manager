@@ -120,7 +120,7 @@ export const ConfigRenderer = {
                                 </button>
                                 <button type="button" class="mods-actions-item danger" id="config-action-delete-all">
                                     <i data-lucide="trash-2"></i>
-                                    <span>${escapeHtml(window._t?.('delete_all_configs') ?? 'Delete all Configs')}</span>
+                                    <span>${escapeHtml((data?.activeProfile || window.app?.realData?.activeProfile || 'Default Profile') !== 'Default Profile' ? (window._t?.('remove_all_configs_from_profile') ?? 'Remove All from Profile') : (window._t?.('delete_all_configs') ?? 'Delete all Configs'))}</span>
                                 </button>
                             </div>
                         </div>
@@ -207,7 +207,7 @@ export const ConfigRenderer = {
                             <i data-lucide="edit-3"></i>
                         </button>
                         ${isCoreIni ? '' : `
-                            <button class="btn-icon btn-delete-mod" title="Delete" data-name="${safeOriginalNameAttr}" onclick="window.nuclearDelete(this); event.stopPropagation();" onpointerdown="event.stopPropagation();" onmousedown="event.stopPropagation();" style="position: relative; z-index: 50; color: var(--danger-red);">
+                            <button class="btn-icon btn-delete-mod" title="${escapeAttr((window.app?.realData?.activeProfile || 'Default Profile') !== 'Default Profile' ? (window._t?.('remove_from_profile') ?? 'Remove from Profile') : (Object.keys(window.app?.modGroups?.presets || {}).some(pn => pn.toLowerCase() !== (window.app?.modGroups?.getActiveName?.() || 'Default').toLowerCase() && window.app?.modGroups?.isModInPreset?.(pn, mod.originalName)) ? (window._t?.('remove_from_preset') ?? 'Remove from Preset') : (window._t?.('delete') ?? 'Delete')))}" data-name="${safeOriginalNameAttr}" onclick="window.nuclearDelete(this); event.stopPropagation();" onpointerdown="event.stopPropagation();" onmousedown="event.stopPropagation();" style="position: relative; z-index: 50; color: var(--danger-red);">
                                 <i data-lucide="trash-2"></i>
                             </button>
                         `}

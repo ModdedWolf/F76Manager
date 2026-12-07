@@ -106,14 +106,41 @@ public partial class ModManager
         return keys;
     }
 
-    public List<(string SourcePath, string EntryName)> CollectModsBackupEntriesForListKeys(IEnumerable<string> listKeys)
+    public List<(string SourcePath, string EntryName)> CollectModsBackupEntriesForListKeys(
+        IEnumerable<string> listKeys,
+        IEnumerable<string>? enabledKeys = null)
     {
         var wanted = BuildWantedListKeys(listKeys);
         if (wanted.Count == 0)
             return new List<(string, string)>();
 
+        HashSet<string>? enabledSet = null;
+        if (enabledKeys != null)
+        {
+            enabledSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in enabledKeys)
+            {
+                string norm = (raw ?? "").Replace('\\', '/').Trim();
+                if (norm.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase))
+                    norm = norm.Substring("Disabled/".Length);
+                if (!string.IsNullOrWhiteSpace(norm))
+                    enabledSet.Add(norm);
+            }
+        }
+
         var entries = new List<(string SourcePath, string EntryName)>();
         var seenSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenLogicalTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static string LogicalTargetKey(string entryName)
+        {
+            string norm = entryName.Replace('\\', '/').Trim();
+            if (norm.StartsWith("Data/", StringComparison.OrdinalIgnoreCase))
+                return "MOD/" + norm.Substring("Data/".Length);
+            if (norm.StartsWith("Disabled Mods/", StringComparison.OrdinalIgnoreCase))
+                return "MOD/" + norm.Substring("Disabled Mods/".Length);
+            return norm;
+        }
 
         void TryAdd(string? sourcePath, string? entryName)
         {
@@ -130,25 +157,58 @@ public partial class ModManager
                 return;
             }
 
+            string normalizedEntry = entryName.Replace('\\', '/');
+            string logical = LogicalTargetKey(normalizedEntry);
+            if (!seenLogicalTargets.Add(logical)) return;
             if (!seenSources.Add(full)) return;
-            entries.Add((full, entryName.Replace('\\', '/')));
+            entries.Add((full, normalizedEntry));
         }
 
         void TryAddListFile(string normalized)
         {
-            string? entryName = MapRelativeKeyToArchiveEntry(normalized);
-            if (entryName == null) return;
+            string clean = normalized.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase)
+                ? normalized.Substring("Disabled/".Length)
+                : normalized;
 
-            string fullPath = GetFullPath(normalized);
-            if (!File.Exists(fullPath) && IsPlainDataRelativeKey(normalized))
+            if (IsPlainDataRelativeKey(clean))
             {
-                string disabledPath = Path.Combine(AppPaths.DisabledModsPath, normalized.Replace('/', '\\'));
+                string activePath = GetFullPath(clean);
+                string disabledPath = Path.Combine(AppPaths.DisabledModsPath, clean.Replace('/', '\\'));
+                bool preferDisabled = enabledSet != null &&
+                                      !enabledSet.Contains(clean) &&
+                                      !enabledSet.Contains(Path.GetFileName(clean));
+
+                if (preferDisabled)
+                {
+                    if (File.Exists(disabledPath))
+                    {
+                        TryAdd(disabledPath, $"Disabled Mods/{clean}");
+                        return;
+                    }
+                    if (File.Exists(activePath))
+                    {
+                        TryAdd(activePath, $"Data/{clean}");
+                        return;
+                    }
+                    return;
+                }
+
+                if (File.Exists(activePath))
+                {
+                    TryAdd(activePath, $"Data/{clean}");
+                    return;
+                }
                 if (File.Exists(disabledPath))
                 {
-                    fullPath = disabledPath;
-                    entryName = $"Disabled Mods/{normalized}";
+                    TryAdd(disabledPath, $"Disabled Mods/{clean}");
+                    return;
                 }
+                return;
             }
+
+            string? entryName = MapRelativeKeyToArchiveEntry(normalized);
+            if (entryName == null) return;
+            string fullPath = GetFullPath(normalized);
             TryAdd(fullPath, entryName);
         }
 
@@ -215,6 +275,50 @@ public partial class ModManager
             result[key] = copy;
         }
         return result;
+    }
+
+    internal static List<string> DeriveLoadOrderFromMetadata(
+        Dictionary<string, ModMetadata>? metadata,
+        IEnumerable<string>? memberKeys)
+    {
+        var normalizedMembers = new List<string>();
+        var memberSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in memberKeys ?? Array.Empty<string>())
+        {
+            string clean = (raw ?? "").Replace('\\', '/').Trim();
+            if (clean.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase))
+                clean = clean.Substring("Disabled/".Length);
+            if (!string.IsNullOrWhiteSpace(clean) && memberSet.Add(clean))
+                normalizedMembers.Add(clean);
+        }
+
+        if (normalizedMembers.Count == 0)
+            return normalizedMembers;
+
+        if (metadata == null || metadata.Count == 0)
+            return normalizedMembers;
+
+        var orderByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kvp in metadata)
+        {
+            if (kvp.Value == null || kvp.Value.LoadOrder == UnassignedLoadOrder) continue;
+            string clean = (kvp.Key ?? "").Replace('\\', '/').Trim();
+            if (clean.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase))
+                clean = clean.Substring("Disabled/".Length);
+            if (string.IsNullOrWhiteSpace(clean)) continue;
+            if (!orderByKey.TryGetValue(clean, out int existing) || kvp.Value.LoadOrder < existing)
+                orderByKey[clean] = kvp.Value.LoadOrder;
+        }
+
+        return normalizedMembers
+            .Select((key, idx) => (
+                Key: key,
+                Order: orderByKey.TryGetValue(key, out int lo) ? lo : UnassignedLoadOrder,
+                Index: idx))
+            .OrderBy(x => x.Order)
+            .ThenBy(x => x.Index)
+            .Select(x => x.Key)
+            .ToList();
     }
 
     /// <param name="preferIncoming">

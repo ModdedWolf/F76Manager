@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using F76ManagerApp;
 
 namespace F76ManagerApp.Managers;
@@ -69,6 +70,153 @@ public sealed class ThemePackageLoader
 
     public void Reload() => ReloadWithResult();
 
+    private sealed class ThemeCacheIndexEntry
+    {
+        public long Length { get; set; }
+        public long LastWriteTicks { get; set; }
+        public string Id { get; set; } = "";
+        public string DisplayName { get; set; } = "";
+        public string LogoFileName { get; set; } = "";
+        public string BannerFileName { get; set; } = "";
+        public Dictionary<string, JsonElement>? BannerLayout { get; set; }
+        public string CssBlock { get; set; } = "";
+    }
+
+    private static string CacheIndexPath => Path.Combine(AppPaths.ThemesCacheFolder, "index.json");
+
+    private static Dictionary<string, ThemeCacheIndexEntry> LoadCacheIndex()
+    {
+        try
+        {
+            var path = CacheIndexPath;
+            if (!File.Exists(path))
+                return new Dictionary<string, ThemeCacheIndexEntry>(StringComparer.OrdinalIgnoreCase);
+            var json = File.ReadAllText(path);
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, ThemeCacheIndexEntry>>(json);
+            return parsed != null
+                ? new Dictionary<string, ThemeCacheIndexEntry>(parsed, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, ThemeCacheIndexEntry>(StringComparer.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return new Dictionary<string, ThemeCacheIndexEntry>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private static void SaveCacheIndex(Dictionary<string, ThemeCacheIndexEntry> index)
+    {
+        try
+        {
+            var path = CacheIndexPath;
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(index));
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch { }
+    }
+
+    private static IReadOnlyDictionary<string, object> ConvertBannerLayout(Dictionary<string, JsonElement>? raw)
+    {
+        var result = new Dictionary<string, object>();
+        if (raw == null) return result;
+        foreach (var kvp in raw)
+        {
+            result[kvp.Key] = kvp.Value.ValueKind switch
+            {
+                JsonValueKind.Number when kvp.Value.TryGetDouble(out var d) => d,
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                JsonValueKind.String => kvp.Value.GetString() ?? "",
+                _ => kvp.Value.ToString()
+            };
+        }
+        return result;
+    }
+
+    private static bool TryLoadFromCacheIndex(
+        string packagePath,
+        Dictionary<string, ThemeCacheIndexEntry> cacheIndex,
+        out LoadedUserTheme? theme)
+    {
+        theme = null;
+        var fileName = Path.GetFileName(packagePath);
+        if (!cacheIndex.TryGetValue(fileName, out var entry) || entry == null)
+            return false;
+
+        var fi = new FileInfo(packagePath);
+        if (!fi.Exists || fi.Length != entry.Length || fi.LastWriteTimeUtc.Ticks != entry.LastWriteTicks)
+            return false;
+
+        if (string.IsNullOrWhiteSpace(entry.Id) || ThemeIds.IsBuiltIn(entry.Id) || string.IsNullOrWhiteSpace(entry.LogoFileName))
+            return false;
+
+        var cacheDir = Path.Combine(AppPaths.ThemesCacheFolder, entry.Id);
+        if (!File.Exists(Path.Combine(cacheDir, entry.LogoFileName)))
+            return false;
+
+        if (!string.IsNullOrEmpty(entry.BannerFileName) && !File.Exists(Path.Combine(cacheDir, entry.BannerFileName)))
+            return false;
+
+        var revision = fi.LastWriteTimeUtc.Ticks.ToString("x");
+        theme = new LoadedUserTheme
+        {
+            Id = entry.Id,
+            DisplayName = entry.DisplayName,
+            LogoVirtualPath = $"user-theme-logo/{entry.Id}?r={revision}",
+            BannerVirtualPath = !string.IsNullOrEmpty(entry.BannerFileName) ? $"user-theme-banner/{entry.Id}?r={revision}" : "",
+            BannerLayout = ConvertBannerLayout(entry.BannerLayout),
+            CssBlock = entry.CssBlock,
+            SourceFile = packagePath,
+        };
+        return true;
+    }
+
+    private static ThemeCacheIndexEntry? BuildCacheIndexEntry(string packagePath, LoadedUserTheme theme)
+    {
+        try
+        {
+            var fi = new FileInfo(packagePath);
+            if (!fi.Exists) return null;
+            var cacheDir = Path.Combine(AppPaths.ThemesCacheFolder, theme.Id);
+            string logoFile = "";
+            string bannerFile = "";
+            if (Directory.Exists(cacheDir))
+            {
+                foreach (var ext in new[] { ".png", ".jpg", ".jpeg", ".webp", ".gif" })
+                {
+                    if (string.IsNullOrEmpty(logoFile) && File.Exists(Path.Combine(cacheDir, $"logo{ext}")))
+                        logoFile = $"logo{ext}";
+                    if (!string.IsNullOrEmpty(theme.BannerVirtualPath) && string.IsNullOrEmpty(bannerFile) && File.Exists(Path.Combine(cacheDir, $"banner{ext}")))
+                        bannerFile = $"banner{ext}";
+                }
+            }
+            if (string.IsNullOrEmpty(logoFile)) return null;
+
+            Dictionary<string, JsonElement>? layoutJson = null;
+            if (theme.BannerLayout != null && theme.BannerLayout.Count > 0)
+            {
+                var serialized = JsonSerializer.Serialize(theme.BannerLayout);
+                layoutJson = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(serialized);
+            }
+
+            return new ThemeCacheIndexEntry
+            {
+                Length = fi.Length,
+                LastWriteTicks = fi.LastWriteTimeUtc.Ticks,
+                Id = theme.Id,
+                DisplayName = theme.DisplayName,
+                LogoFileName = logoFile,
+                BannerFileName = bannerFile,
+                BannerLayout = layoutJson,
+                CssBlock = theme.CssBlock,
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public ThemeReloadResult ReloadWithResult()
     {
         var loaded = new List<ThemeLoadEntry>();
@@ -96,13 +244,39 @@ public sealed class ThemePackageLoader
 
         void Warn(string message) => _log("", message);
         var duplicateIds = new HashSet<string>(StringComparer.Ordinal);
+        var cacheIndex = LoadCacheIndex();
+        var nextCacheIndex = new Dictionary<string, ThemeCacheIndexEntry>(StringComparer.OrdinalIgnoreCase);
+        bool cacheIndexDirty = false;
 
         foreach (var path in Directory.EnumerateFiles(AppPaths.ThemesFolder, "*.f76theme", SearchOption.TopDirectoryOnly))
         {
             var fileName = Path.GetFileName(path);
             try
             {
-                if (TryLoadPackage(path, out var theme, out var err, Warn))
+                LoadedUserTheme? theme;
+                string? err = null;
+                bool ok;
+                bool fromCache = TryLoadFromCacheIndex(path, cacheIndex, out theme);
+                if (fromCache && theme != null)
+                {
+                    ok = true;
+                    nextCacheIndex[fileName] = cacheIndex[fileName];
+                }
+                else
+                {
+                    ok = TryLoadPackage(path, out theme, out err, Warn);
+                    if (ok && theme != null)
+                    {
+                        var built = BuildCacheIndexEntry(path, theme);
+                        if (built != null)
+                        {
+                            nextCacheIndex[fileName] = built;
+                            cacheIndexDirty = true;
+                        }
+                    }
+                }
+
+                if (ok && theme != null)
                 {
                     int dup = nextThemes.FindIndex(t => t.Id == theme!.Id);
                     if (dup >= 0)
@@ -133,7 +307,8 @@ public sealed class ThemePackageLoader
                         DisplayName = theme.DisplayName,
                         FileName = fileName,
                     });
-                    _log($"[THEMES] Loaded user theme '{theme.Id}' from {fileName}", "");
+                    if (!fromCache)
+                        _log($"[THEMES] Loaded user theme '{theme.Id}' from {fileName}", "");
                 }
                 else
                 {
@@ -155,13 +330,24 @@ public sealed class ThemePackageLoader
             try
             {
                 if (TryLoadPackage(nextThemes[i].SourceFile, out var reloaded, out _, Warn) && reloaded != null)
+                {
                     nextThemes[i] = reloaded;
+                    var built = BuildCacheIndexEntry(reloaded.SourceFile, reloaded);
+                    if (built != null)
+                    {
+                        nextCacheIndex[Path.GetFileName(reloaded.SourceFile)] = built;
+                        cacheIndexDirty = true;
+                    }
+                }
             }
             catch (Exception ex)
             {
                 _log("", $"[THEMES] Could not refresh logo for duplicate id '{nextThemes[i].Id}': {ex.Message}");
             }
         }
+
+        if (cacheIndexDirty || nextCacheIndex.Count != cacheIndex.Count)
+            SaveCacheIndex(nextCacheIndex);
 
         lock (_lock)
         {

@@ -9,6 +9,14 @@ public partial class Form1
 
     private void EnsureTweakIniWatcher()
     {
+        if (InvokeRequired)
+        {
+            RunOnUiThreadSafe(EnsureTweakIniWatcher);
+            return;
+        }
+        if (!IsHandleCreated || IsDisposed)
+            return;
+
         DisposeTweakIniWatcher();
 
         if (string.IsNullOrEmpty(documentsPath) || !Directory.Exists(documentsPath))

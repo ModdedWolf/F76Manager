@@ -43,36 +43,36 @@ export class ModPresetsManager {
     }
 
     getActive() {
-        return this.presets[this.activePreset] || { mods: [], enabled: [] };
+        return this.presets[this.activePreset] || { mods: [], enabled: [], loadOrder: [] };
     }
 
     listNames() {
         return Object.keys(this.presets);
     }
 
-    createPreset(name) {
+    createPreset(name, saveNow = true) {
         const trimmed = String(name || '').trim();
         if (!trimmed || this.presets[trimmed]) return false;
-        this.presets[trimmed] = { mods: [], enabled: [], receiveUpdates: false };
+        this.presets[trimmed] = { mods: [], enabled: [], loadOrder: [], receiveUpdates: false };
         this.activePreset = trimmed;
-        this.save();
+        if (saveNow) this.save();
         return true;
     }
 
-    deletePreset(name) {
+    deletePreset(name, saveNow = true) {
         const trimmed = String(name || '').trim();
         if (!this.presets[trimmed]) return false;
         if (this.isDefaultPreset(trimmed)) return false;
         delete this.presets[trimmed];
         if (Object.keys(this.presets).length === 0 || !this.presets[ModPresetsManager.DEFAULT_NAME]) {
-            this.presets[ModPresetsManager.DEFAULT_NAME] = { mods: [], enabled: [], receiveUpdates: false };
+            this.presets[ModPresetsManager.DEFAULT_NAME] = { mods: [], enabled: [], loadOrder: [], receiveUpdates: false };
         }
         if (this.activePreset === trimmed) {
             this.activePreset = this.presets[ModPresetsManager.DEFAULT_NAME]
                 ? ModPresetsManager.DEFAULT_NAME
                 : Object.keys(this.presets)[0];
         }
-        this.save();
+        if (saveNow) this.save();
         return true;
     }
 
@@ -100,6 +100,7 @@ export class ModPresetsManager {
         this.presets[dest] = {
             mods: [...(src.mods || [])],
             enabled: [...(src.enabled || [])],
+            loadOrder: [...(src.loadOrder || [])],
             receiveUpdates: !!src.receiveUpdates
         };
         this.activePreset = dest;
@@ -147,6 +148,7 @@ export class ModPresetsManager {
         const remove = this._memberKeySet(modNames);
         p.mods = (p.mods || []).filter(m => !remove.has(ModPresetsManager.normalizeModKey(m).toLowerCase()));
         p.enabled = (p.enabled || []).filter(m => !remove.has(ModPresetsManager.normalizeModKey(m).toLowerCase()));
+        p.loadOrder = (p.loadOrder || []).filter(m => !remove.has(ModPresetsManager.normalizeModKey(m).toLowerCase()));
         this.save();
         return true;
     }
@@ -178,6 +180,69 @@ export class ModPresetsManager {
         }
         p.enabled = enabled;
         this.save(false);
+    }
+
+    syncLoadOrderFromMods(allMods) {
+        const p = this.presets[this.activePreset];
+        if (!p) return;
+        const memberSet = this._memberKeySet(p.mods || []);
+        if (memberSet.size === 0) return;
+
+        const sorted = [...(allMods || [])].sort((a, b) => {
+            const loA = typeof a?.loadOrder === 'number' ? a.loadOrder : 9999;
+            const loB = typeof b?.loadOrder === 'number' ? b.loadOrder : 9999;
+            return loA - loB;
+        });
+
+        const ordered = [];
+        const seen = new Set();
+        for (const m of sorted) {
+            const key = ModPresetsManager.normalizeModKey(m?.originalName);
+            const lower = key.toLowerCase();
+            if (!key || !memberSet.has(lower) || seen.has(lower)) continue;
+            seen.add(lower);
+            ordered.push(key);
+        }
+        for (const raw of [...(p.loadOrder || []), ...(p.mods || [])]) {
+            const key = ModPresetsManager.normalizeModKey(raw);
+            const lower = key.toLowerCase();
+            if (!key || !memberSet.has(lower) || seen.has(lower)) continue;
+            seen.add(lower);
+            ordered.push(key);
+        }
+        p.loadOrder = ordered;
+    }
+
+    applyOptimisticStatusesToMods(allMods, presetName = this.activePreset) {
+        if (!Array.isArray(allMods)) return;
+        const p = this.presets[presetName];
+        if (!p) return;
+        const memberSet = this._memberKeySet(p.mods || []);
+        const enabledSet = this._memberKeySet(p.enabled || []);
+        const loadOrderMap = new Map();
+        (p.loadOrder || []).forEach((raw, idx) => {
+            const key = ModPresetsManager.normalizeModKey(raw).toLowerCase();
+            if (key && !loadOrderMap.has(key)) loadOrderMap.set(key, idx);
+        });
+        for (const m of allMods) {
+            const orig = String(m?.originalName || '');
+            if (!orig) continue;
+            const lower = orig.replace(/\\/g, '/').toLowerCase();
+            const base = lower.split('/').pop() || '';
+            if (/\.(strings|dlstrings|ilstrings|ini|json|txt|toml)$/i.test(base)) continue;
+            if (/^coreini\//i.test(lower)) continue;
+            const key = ModPresetsManager.normalizeModKey(orig).toLowerCase();
+            if (!key) continue;
+            const shouldEnable = memberSet.size > 0 && memberSet.has(key) && enabledSet.has(key);
+            m.status = shouldEnable ? 'enabled' : 'disabled';
+            if (loadOrderMap.has(key)) {
+                m.loadOrder = loadOrderMap.get(key);
+            }
+            if (!m.isBundle && !m.isLoose && !/^bundles\//i.test(lower) && !/^loose\//i.test(lower) && !/^strings\//i.test(lower)) {
+                const clean = orig.replace(/\\/g, '/').replace(/^Disabled\//i, '');
+                m.originalName = shouldEnable ? clean : `Disabled/${clean}`;
+            }
+        }
     }
 
     captureCurrentLoadout(allMods, { includeAllAsMembers = false } = {}) {
@@ -246,12 +311,14 @@ export class ModPresetsManager {
         }
     }
 
-    applyActive() {
+    applyActive(includePresets = true) {
         if (window.chrome?.webview) {
-            window.chrome.webview.postMessage({
+            const payload = {
                 type: 'APPLY_MOD_PRESET',
                 name: this.activePreset
-            });
+            };
+            if (includePresets) payload.presets = this.presets;
+            window.chrome.webview.postMessage(payload);
         }
     }
 
@@ -286,7 +353,7 @@ export class ModPresetsManager {
         const out = {};
         for (const [key, val] of Object.entries(raw)) {
             if (Array.isArray(val)) {
-                out[key] = { mods: [...val], enabled: [], receiveUpdates: false };
+                out[key] = { mods: [...val], enabled: [], loadOrder: [], receiveUpdates: false };
                 continue;
             }
             if (!val || typeof val !== 'object') continue;
@@ -294,14 +361,16 @@ export class ModPresetsManager {
                 : (Array.isArray(val.Mods) ? val.Mods : []);
             const enabled = Array.isArray(val.enabled) ? val.enabled
                 : (Array.isArray(val.Enabled) ? val.Enabled : []);
+            const loadOrder = Array.isArray(val.loadOrder) ? val.loadOrder
+                : (Array.isArray(val.LoadOrder) ? val.LoadOrder : []);
             const receiveUpdates = !!(val.receiveUpdates ?? val.ReceiveUpdates);
-            out[key] = { mods: [...mods], enabled: [...enabled], receiveUpdates };
+            out[key] = { mods: [...mods], enabled: [...enabled], loadOrder: [...loadOrder], receiveUpdates };
         }
 
         if (Object.keys(out).length === 0) {
-            out[ModPresetsManager.DEFAULT_NAME] = { mods: [], enabled: [], receiveUpdates: false };
-            out['Preset 1'] = { mods: [], enabled: [], receiveUpdates: false };
-            out['Preset 2'] = { mods: [], enabled: [], receiveUpdates: false };
+            out[ModPresetsManager.DEFAULT_NAME] = { mods: [], enabled: [], loadOrder: [], receiveUpdates: false };
+            out['Preset 1'] = { mods: [], enabled: [], loadOrder: [], receiveUpdates: false };
+            out['Preset 2'] = { mods: [], enabled: [], loadOrder: [], receiveUpdates: false };
         }
         return out;
     }

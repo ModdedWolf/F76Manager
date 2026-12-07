@@ -739,6 +739,9 @@ namespace F76ManagerApp.Managers
             return GetHash(dir.Replace('/', '\\').Trim('\\'));
         }
 
+        private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase)
+            { "xwm", "wav", "fuz", "lip" };
+
         private static byte[] TryZlibCompress(byte[] data, int offset, int count, bool enabled)
         {
             if (!enabled || count == 0) return null;
@@ -1285,7 +1288,12 @@ namespace F76ManagerApp.Managers
 
         public static int Pack(string sourceDir, string targetBa2Path, Action<string> logger = null, string type = "GNRL", string compression = "Default")
         {
-            if (IsArchive2Available)
+            bool hasAudio = type == "GNRL" &&
+                !string.Equals(compression, "None", StringComparison.OrdinalIgnoreCase) &&
+                Directory.GetFiles(sourceDir, "*.*", SearchOption.AllDirectories)
+                    .Any(f => AudioExtensions.Contains(Path.GetExtension(f).TrimStart('.').ToLowerInvariant()));
+
+            if (IsArchive2Available && !hasAudio)
             {
                 try
                 {
@@ -1411,7 +1419,9 @@ namespace F76ManagerApp.Managers
                         {
                             byte[] data = payload!;
                             rec.Offset = (ulong)fs.Position;
-                            byte[] packed = TryZlibCompress(data, 0, data.Length, compress);
+                            string recExt = Encoding.ASCII.GetString(rec.Ext).TrimEnd('\0');
+                            bool compressThis = compress && !AudioExtensions.Contains(recExt);
+                            byte[] packed = TryZlibCompress(data, 0, data.Length, compressThis);
                             if (packed != null)
                             {
                                 rec.PackedSize = (uint)packed.Length;

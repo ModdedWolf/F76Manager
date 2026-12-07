@@ -388,7 +388,7 @@ namespace F76ManagerApp.Managers
                             Version = "1.0",
                             IsBundle = true,
                             IsEnabled = false,
-                            Files = generatedFiles
+                            Files = generatedFiles.Select(f => "Bundles/" + f).ToList()
                         });
                     }
 

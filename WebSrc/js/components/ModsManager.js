@@ -38,24 +38,47 @@ function isBa2StudioCreationMod(name) {
     return !!(hit && hit.isBundle);
 }
 
+function isModInOtherPreset(name) {
+    const presetMgr = window.app?.modGroups;
+    if (!presetMgr || !presetMgr.presets || !name) return false;
+    const active = presetMgr.getActiveName?.() || 'Default';
+    for (const presetName of Object.keys(presetMgr.presets)) {
+        if (presetName.toLowerCase() === active.toLowerCase()) continue;
+        if (presetMgr.isModInPreset?.(presetName, name)) return true;
+    }
+    return false;
+}
+
 async function deleteModWithConfirmation(name) {
     if (!name || _deleteModInFlight) return;
     _deleteModInFlight = true;
     _pendingDeleteName = name;
     try {
         const confirmEnabled = !!(window.app?.realData?.managerSettings?.confirmBeforeDeleteMod);
+        const activeProfile = window.app?.realData?.activeProfile || 'Default Profile';
+        const isCustomProfile = activeProfile !== 'Default Profile';
+        const sharedPreset = !isCustomProfile && isModInOtherPreset(name);
+        const activePreset = window.app?.modGroups?.getActiveName?.() || window.app?.realData?.activeModPreset || 'Default';
         if (confirmEnabled) {
             const isCreation = isBa2StudioCreationMod(name);
             const ok = await window.appConfirm({
                 title: 'Confirmation',
-                message: isCreation
-                    ? window._t('return_creation_to_ba2_studio_confirm', name)
-                    : window._t('delete_mod_confirm', name),
-                okText: isCreation
-                    ? (window._t('remove_from_list') || window._t('delete'))
-                    : window._t('delete'),
+                message: isCustomProfile
+                    ? window._t('remove_mod_from_profile_confirm', name, activeProfile)
+                    : (sharedPreset
+                        ? window._t('remove_mod_from_preset_confirm', name, activePreset)
+                        : (isCreation
+                            ? window._t('return_creation_to_ba2_studio_confirm', name)
+                            : window._t('delete_mod_confirm', name))),
+                okText: isCustomProfile
+                    ? (window._t('remove_from_profile') || window._t('remove_from_list') || window._t('delete'))
+                    : (sharedPreset
+                        ? (window._t('remove_from_preset') || window._t('remove_from_list') || window._t('delete'))
+                        : (isCreation
+                            ? (window._t('remove_from_list') || window._t('delete'))
+                            : window._t('delete'))),
                 cancelText: window._t('cancel'),
-                danger: !isCreation
+                danger: !isCustomProfile && !sharedPreset && !isCreation
             });
             if (!ok) {
                 clearDeleteModInFlight();
@@ -987,8 +1010,19 @@ export class ModsManager {
                 promptLabel: window._t('new_preset_prompt') || 'Enter new preset name:',
                 okText: window._t('create') || 'Create'
             });
-            if (name && this.modGroupsManager.createPreset(name.trim())) {
-                this.currentPreset = name.trim();
+            if (name && this.modGroupsManager.createPreset(name.trim(), false)) {
+                const nextName = name.trim();
+                this.currentPreset = nextName;
+                const appRef = this.app || window.app;
+                const realData = appRef?.realData;
+                if (appRef) appRef._pendingPresetSwitch = { name: nextName, at: Date.now() };
+                if (realData) {
+                    realData.activeModPreset = nextName;
+                    realData.modPresets = this.modGroupsManager.presets;
+                    this.modGroupsManager.applyOptimisticStatusesToMods(realData.mods, nextName);
+                    this.data = realData;
+                }
+                this.modGroupsManager.applyActive(true);
                 this.refreshUI();
             }
         }, { signal });
@@ -1031,8 +1065,19 @@ export class ModsManager {
                 danger: true
             });
             if (ok) {
-                this.modGroupsManager.deletePreset(name);
-                this.currentPreset = this.modGroupsManager.getActiveName();
+                this.modGroupsManager.deletePreset(name, false);
+                const nextName = this.modGroupsManager.getActiveName();
+                this.currentPreset = nextName;
+                const appRef = this.app || window.app;
+                const realData = appRef?.realData;
+                if (appRef) appRef._pendingPresetSwitch = { name: nextName, at: Date.now() };
+                if (realData) {
+                    realData.activeModPreset = nextName;
+                    realData.modPresets = this.modGroupsManager.presets;
+                    this.modGroupsManager.applyOptimisticStatusesToMods(realData.mods, nextName);
+                    this.data = realData;
+                }
+                this.modGroupsManager.applyActive(true);
                 this.refreshUI();
             }
         }, { signal });
@@ -1055,12 +1100,16 @@ export class ModsManager {
                 e.stopPropagation();
                 this._closeModsActionsMenu();
                 const modCount = (this.data?.mods || window.app?.realData?.mods || []).length;
+                const activeProfile = this.data?.activeProfile || window.app?.realData?.activeProfile || 'Default Profile';
+                const isCustomProfile = activeProfile !== 'Default Profile';
                 const ok = await window.appConfirm({
-                    title: window._t('delete_all_mods'),
-                    message: window._t('delete_all_mods_confirm', modCount),
-                    okText: window._t('delete_all_mods'),
+                    title: isCustomProfile ? window._t('remove_all_mods_from_profile') : window._t('delete_all_mods'),
+                    message: isCustomProfile
+                        ? window._t('remove_all_mods_from_profile_confirm', modCount, activeProfile)
+                        : window._t('delete_all_mods_confirm', modCount),
+                    okText: isCustomProfile ? window._t('remove_all_mods_from_profile') : window._t('delete_all_mods'),
                     cancelText: window._t('cancel'),
-                    danger: true
+                    danger: !isCustomProfile
                 });
                 if (ok) {
                     window.chrome.webview.postMessage({ type: 'DELETE_ALL_MODS' });
@@ -2551,12 +2600,17 @@ export class ModsManager {
             if (!stillThere) clearDeleteModInFlight();
         }
 
+        if (data?.activeModPreset) {
+            this.currentPreset = data.activeModPreset;
+        }
+        const normModKey = (n) => String(n || '').replace(/\\/g, '/').replace(/^Disabled\//i, '').toLowerCase();
         const modSig = (mods) => (mods || [])
             .map(m => [
-                String(m?.originalName || ''),
+                normModKey(m?.originalName),
                 String(m?.type || ''),
                 m?.isLoose ? '1' : '0',
-                String(m?.status || ''),
+                m?.isBundle ? String(m?.status || '') : '',
+                typeof m?.loadOrder === 'number' ? String(m.loadOrder) : '',
                 Array.isArray(m?.files) ? m.files.join(',') : ''
             ].join('|'))
             .sort()
@@ -2880,17 +2934,30 @@ export class ModsManager {
 
             const applyPreset = (val) => {
                 if (!val) return;
+                const appRef = this.app || window.app;
+                const realData = appRef?.realData;
                 try {
                     const leaving = this.modGroupsManager.getActive();
                     if ((leaving?.mods || []).length > 0) {
-                        const allMods = this.app?.realData?.mods || window.app?.realData?.mods || [];
+                        const allMods = realData?.mods || [];
                         this.modGroupsManager.syncEnabledFromMods(allMods);
+                        this.modGroupsManager.syncLoadOrderFromMods(allMods);
                     }
                 } catch {  }
                 this.currentPreset = val;
                 this.modGroupsManager.activePreset = val;
-                this.modGroupsManager.save(true);
-                this.modGroupsManager.applyActive();
+                if (appRef) {
+                    appRef._pendingPresetSwitch = { name: val, at: Date.now() };
+                }
+                if (realData) {
+                    realData.activeModPreset = val;
+                    realData.modPresets = this.modGroupsManager.presets;
+                    this.modGroupsManager.applyOptimisticStatusesToMods(realData.mods, val);
+                    this.data = realData;
+                }
+                // Send presets + active switch + apply in ONE atomic host message so
+                // intermediate UPDATE_DATA replies cannot bounce back to the previous preset.
+                this.modGroupsManager.applyActive(true);
                 this.refreshUI();
             };
 
@@ -2925,9 +2992,19 @@ export class ModsManager {
                     promptLabel: window._t('new_preset_prompt') || 'Enter new preset name:',
                     okText: window._t('create') || 'Create'
                 });
-                if (name && this.modGroupsManager.createPreset(name.trim())) {
-                    this.currentPreset = name.trim();
-                    this.modGroupsManager.applyActive();
+                if (name && this.modGroupsManager.createPreset(name.trim(), false)) {
+                    const nextName = name.trim();
+                    this.currentPreset = nextName;
+                    const appRef = this.app || window.app;
+                    const realData = appRef?.realData;
+                    if (appRef) appRef._pendingPresetSwitch = { name: nextName, at: Date.now() };
+                    if (realData) {
+                        realData.activeModPreset = nextName;
+                        realData.modPresets = this.modGroupsManager.presets;
+                        this.modGroupsManager.applyOptimisticStatusesToMods(realData.mods, nextName);
+                        this.data = realData;
+                    }
+                    this.modGroupsManager.applyActive(true);
                     this.refreshUI();
                 }
             }, { signal: presetSignal });
@@ -2960,9 +3037,19 @@ export class ModsManager {
                     danger: true
                 });
                 if (ok) {
-                    this.modGroupsManager.deletePreset(name);
-                    this.currentPreset = this.modGroupsManager.getActiveName();
-                    this.modGroupsManager.applyActive();
+                    this.modGroupsManager.deletePreset(name, false);
+                    const nextName = this.modGroupsManager.getActiveName();
+                    this.currentPreset = nextName;
+                    const appRef = this.app || window.app;
+                    const realData = appRef?.realData;
+                    if (appRef) appRef._pendingPresetSwitch = { name: nextName, at: Date.now() };
+                    if (realData) {
+                        realData.activeModPreset = nextName;
+                        realData.modPresets = this.modGroupsManager.presets;
+                        this.modGroupsManager.applyOptimisticStatusesToMods(realData.mods, nextName);
+                        this.data = realData;
+                    }
+                    this.modGroupsManager.applyActive(true);
                     this.refreshUI();
                 }
             }, { signal: presetSignal });
@@ -3172,7 +3259,7 @@ export class ModsManager {
                     <div class="bundle-menu-divider" role="separator"></div>
                     <div class="bundle-menu-item danger" data-action="delete">
                         <i data-lucide="trash-2"></i>
-                        <span>${window._t('delete') || 'Delete'}</span>
+                        <span>${(this.data?.activeProfile || window.app?.realData?.activeProfile || 'Default Profile') !== 'Default Profile' ? (window._t('remove_from_profile') || 'Remove from Profile') : (isModInOtherPreset(name) ? (window._t('remove_from_preset') || 'Remove from Preset') : (window._t('delete') || 'Delete'))}</span>
                     </div>
                 `;
 

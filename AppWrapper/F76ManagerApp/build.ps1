@@ -167,7 +167,7 @@ if (Test-Path $bundledSrc) {
 
 Write-Host "Publishing Release build..." -ForegroundColor Yellow
 Push-Location $sourceDir
-dotnet publish -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true /p:DebugType=none /p:DebugSymbols=false /p:SkipWebBundle=true
+dotnet publish -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true /p:PublishReadyToRun=true /p:DebugType=none /p:DebugSymbols=false /p:SkipWebBundle=true
 if (!$?) { Pop-Location; exit 1 }
 Pop-Location
 

@@ -352,7 +352,8 @@ public partial class Form1
                 HandleWebViewStartupFailure($"BrowserProcessExited exit={_lastWebViewExitCode}");
         };
 
-        webView.CoreWebView2.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+        webView.CoreWebView2.AddWebResourceRequestedFilter("https://f76manager.app/*", CoreWebView2WebResourceContext.All);
+        webView.CoreWebView2.AddWebResourceRequestedFilter("file://*", CoreWebView2WebResourceContext.All);
         webView.CoreWebView2.WebResourceRequested += CoreWebView2_WebResourceRequested;
 
         webView.CoreWebView2.NavigationCompleted += CoreWebView2_NavigationCompleted;
@@ -569,14 +570,18 @@ public partial class Form1
         if (e.IsSuccess)
         {
             _webViewPageLoaded = true;
-            StartupTrace.Mark($"WebView2: NavigationCompleted (appReady={_applicationReady})");
-            LogActivity("[WEBVIEW] Navigation Completed. Sending initial data...");
+            StartupTrace.Mark($"WebView2: NavigationCompleted (appReady={_applicationReady}, initialDataSent={_initialGetDataHandled})");
+            LogActivity("[WEBVIEW] Navigation Completed.");
             if (_applicationReady)
             {
-                SendDataToWeb(deferHeavyWork: true, deferModScan: false);
+                if (!_initialGetDataHandled)
+                {
+                    _initialGetDataHandled = true;
+                    SendDataToWeb(deferHeavyWork: true, deferModScan: false);
+                }
                 TryRestoreLogsPopout();
             }
-            else
+            else if (!_initialGetDataHandled)
             {
                 _pendingGetDataRequest = true;
             }
@@ -605,6 +610,12 @@ public partial class Form1
 
     private void CoreWebView2_NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
+        if (e.Uri.StartsWith("https://f76manager.app/index.html", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(e.Uri, "https://f76manager.app/", StringComparison.OrdinalIgnoreCase))
+        {
+            _initialGetDataHandled = false;
+        }
+
         if (IsModFile(e.Uri)) 
         {
              e.Cancel = true;
@@ -693,37 +704,61 @@ public partial class Form1
             ServeAppResource(webView.CoreWebView2, e, kickoffStartup: true);
     }
 
+    private static readonly Dictionary<string, string> EmbeddedResourceMap = BuildEmbeddedResourceMap();
+
+    private static Dictionary<string, string> BuildEmbeddedResourceMap()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in typeof(Form1).Assembly.GetManifestResourceNames())
+            map[name] = name;
+        return map;
+    }
+
+    internal static bool TryReadEmbeddedLocaleJson(string lang, out string json, out string? resolvedName)
+    {
+        json = "";
+        resolvedName = null;
+        if (string.IsNullOrWhiteSpace(lang)) return false;
+
+        string primary = $"F76ManagerApp.www.locales.{lang}.json";
+        if (!EmbeddedResourceMap.TryGetValue(primary, out resolvedName) && lang.Contains('-'))
+        {
+            string alt = $"F76ManagerApp.www.locales.{lang.Replace('-', '_')}.json";
+            EmbeddedResourceMap.TryGetValue(alt, out resolvedName);
+        }
+
+        if (resolvedName == null) return false;
+        using var stream = typeof(Form1).Assembly.GetManifestResourceStream(resolvedName);
+        if (stream == null) return false;
+        using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
+        json = reader.ReadToEnd();
+        return !string.IsNullOrWhiteSpace(json);
+    }
+
     internal void ServeAppResource(CoreWebView2 core, CoreWebView2WebResourceRequestedEventArgs e, bool kickoffStartup)
     {
         string uri = e.Request.Uri;
         if (!uri.StartsWith("https://f76manager.app/", StringComparison.OrdinalIgnoreCase))
             return;
 
-        bool shouldLog = false;
-        try
-        {
-            var p = uri.Substring("https://f76manager.app/".Length);
-            var qi = p.IndexOf('?');
-            if (qi >= 0) p = p.Substring(0, qi);
-            p = string.IsNullOrWhiteSpace(p) ? "index.html" : p;
-            shouldLog =
-                p.Equals("index.html", StringComparison.OrdinalIgnoreCase) ||
-                p.Equals("logs-popout.html", StringComparison.OrdinalIgnoreCase) ||
-                p.Equals("bundle-preview-popout.html", StringComparison.OrdinalIgnoreCase) ||
-                p.Equals("theme-creator.html", StringComparison.OrdinalIgnoreCase) ||
-                p.Equals("js/app.bundle.js", StringComparison.OrdinalIgnoreCase) ||
-                p.Equals("js/logs-popout.bundle.js", StringComparison.OrdinalIgnoreCase) ||
-                p.Equals("js/bundle-preview-popout.bundle.js", StringComparison.OrdinalIgnoreCase) ||
-                p.Equals("js/theme-creator.bundle.js", StringComparison.OrdinalIgnoreCase) ||
-                p.Equals("css/style.css", StringComparison.OrdinalIgnoreCase);
-        }
-        catch { }
-
         string path = uri.Substring("https://f76manager.app/".Length);
         if (string.IsNullOrEmpty(path)) path = "index.html";
 
         int queryIndex = path.IndexOf('?');
         if (queryIndex >= 0) path = path.Substring(0, queryIndex);
+        if (string.IsNullOrEmpty(path)) path = "index.html";
+
+        bool shouldLog =
+            path.Equals("index.html", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("logs-popout.html", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("bundle-preview-popout.html", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("theme-creator.html", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("js/app.bundle.js", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("js/logs-popout.bundle.js", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("js/bundle-preview-popout.bundle.js", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("js/theme-creator.bundle.js", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("css/style.bundle.css", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("css/style.css", StringComparison.OrdinalIgnoreCase);
 
         if (path.Equals("js/user-themes-boot.js", StringComparison.OrdinalIgnoreCase))
         {
@@ -754,7 +789,7 @@ public partial class Form1
                 && TryOpenFileAsMemoryStream(logoPath, out var logoMs) && logoMs != null)
             {
                 e.Response = core.Environment.CreateWebResourceResponse(
-                    logoMs, 200, "OK", VirtualHostResponseHeaders(GetContentType(logoPath)));
+                    logoMs, 200, "OK", VirtualHostResponseHeaders(GetContentType(logoPath), immutable: false));
                 return;
             }
             e.Response = core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
@@ -768,47 +803,44 @@ public partial class Form1
                 && TryOpenFileAsMemoryStream(bannerPath, out var bannerMs) && bannerMs != null)
             {
                 e.Response = core.Environment.CreateWebResourceResponse(
-                    bannerMs, 200, "OK", VirtualHostResponseHeaders(GetContentType(bannerPath)));
+                    bannerMs, 200, "OK", VirtualHostResponseHeaders(GetContentType(bannerPath), immutable: false));
                 return;
             }
             e.Response = core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
             return;
         }
 
-        string resourceName = "F76ManagerApp.www." + path.Replace('/', '.').Replace('\\', '.');
+        string resourceName = path.Equals("favicon.ico", StringComparison.OrdinalIgnoreCase)
+            ? "F76ManagerApp.www.assets.Icon.png"
+            : "F76ManagerApp.www." + path.Replace('/', '.').Replace('\\', '.');
 
-        if (path.Equals("favicon.ico", StringComparison.OrdinalIgnoreCase))
-        {
-            resourceName = "F76ManagerApp.www.assets.Icon.png";
-        }
-
-        var assembly = System.Reflection.Assembly.GetExecutingAssembly();
-        var allResources = assembly.GetManifestResourceNames();
-        var match = allResources.FirstOrDefault(r => r.Equals(resourceName, StringComparison.OrdinalIgnoreCase));
-
-        string physicalPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "www", path.Replace('/', Path.DirectorySeparatorChar));
-        if (!File.Exists(physicalPath))
-            physicalPath = Path.Combine(AppPaths.SettingsFolder, "..", "www", path.Replace('/', Path.DirectorySeparatorChar));
+        EmbeddedResourceMap.TryGetValue(resourceName, out string? match);
 
         bool preferPhysicalEnv = string.Equals(
             Environment.GetEnvironmentVariable("F76MGR_USE_PHYSICAL_WWW"),
             "1",
             StringComparison.OrdinalIgnoreCase
         );
+
+        string? physicalPath = null;
+        bool physicalExists = false;
 #if DEBUG
-        bool preferPhysical = preferPhysicalEnv || File.Exists(physicalPath);
+        physicalPath = ResolvePhysicalWwwPath(path, out physicalExists);
+        bool preferPhysical = preferPhysicalEnv || physicalExists;
 #else
         bool preferPhysical = preferPhysicalEnv;
+        if (preferPhysical || match == null)
+            physicalPath = ResolvePhysicalWwwPath(path, out physicalExists);
 #endif
 
         if (shouldLog)
         {
-            LogActivity($"[WEBVIEW_RESOURCE] {path} preferPhysical={preferPhysical} embeddedMatch={(match != null)} physicalExists={File.Exists(physicalPath)}");
+            LogActivity($"[WEBVIEW_RESOURCE] {path} preferPhysical={preferPhysical} embeddedMatch={(match != null)}");
         }
 
         if (kickoffStartup && path.Equals("index.html", StringComparison.OrdinalIgnoreCase))
         {
-            StartupTrace.Mark("WebView2: index.html requested -> kicking off essentials");
+            StartupTrace.Mark("WebView2: index.html requested");
             KickoffPostShellStartup();
         }
         else if (shouldLog)
@@ -816,53 +848,120 @@ public partial class Form1
             StartupTrace.Mark($"WebView2: resource requested {path}");
         }
 
+        bool isHtml = path.EndsWith(".html", StringComparison.OrdinalIgnoreCase);
+        var assembly = typeof(Form1).Assembly;
+
         if (!preferPhysical && match != null)
         {
-            using (var stream = assembly.GetManifestResourceStream(match))
+            using var stream = assembly.GetManifestResourceStream(match);
+            if (stream != null)
             {
-                if (stream != null)
+                if (isHtml)
                 {
-                    var ms = new MemoryStream();
-                    stream.CopyTo(ms);
-                    ms.Position = 0;
-                    string contentType = resourceName.EndsWith(".png") ? "image/png" : GetContentType(path);
-                    e.Response = core.Environment.CreateWebResourceResponse(ms, 200, "OK", VirtualHostResponseHeaders(contentType));
+                    using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
+                    var htmlBytes = System.Text.Encoding.UTF8.GetBytes(ProcessHtmlForWebView(reader.ReadToEnd()));
+                    e.Response = core.Environment.CreateWebResourceResponse(
+                        new MemoryStream(htmlBytes), 200, "OK", VirtualHostResponseHeaders("text/html", immutable: false));
                     return;
                 }
+
+                var ms = new MemoryStream(stream.CanSeek ? (int)stream.Length : 0);
+                stream.CopyTo(ms);
+                ms.Position = 0;
+                string contentType = resourceName.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : GetContentType(path);
+                e.Response = core.Environment.CreateWebResourceResponse(ms, 200, "OK", VirtualHostResponseHeaders(contentType, immutable: true));
+                return;
             }
         }
 
-        bool canUsePhysical = (preferPhysical || match == null) && File.Exists(physicalPath);
-
-        if (canUsePhysical && TryOpenFileAsMemoryStream(physicalPath, out var physicalMs) && physicalMs != null)
+        if ((preferPhysical || match == null) && physicalExists && physicalPath != null)
         {
-            string contentType = GetContentType(physicalPath);
-            e.Response = core.Environment.CreateWebResourceResponse(physicalMs, 200, "OK", VirtualHostResponseHeaders(contentType));
-            if (shouldLog) LogActivity($"[WEBVIEW_RESOURCE] Served physical: {path}");
-        }
-        else if (match != null)
-        {
-            using (var stream = assembly.GetManifestResourceStream(match))
+            if (isHtml)
             {
-                if (stream != null)
+                try
                 {
-                    var ms = new MemoryStream();
-                    stream.CopyTo(ms);
-                    ms.Position = 0;
-                    string contentType = resourceName.EndsWith(".png") ? "image/png" : GetContentType(path);
-                    e.Response = core.Environment.CreateWebResourceResponse(ms, 200, "OK", VirtualHostResponseHeaders(contentType));
-                    if (shouldLog) LogActivity($"[WEBVIEW_RESOURCE] Served embedded: {path}");
+                    string rawHtml = File.ReadAllText(physicalPath, System.Text.Encoding.UTF8);
+                    var htmlBytes = System.Text.Encoding.UTF8.GetBytes(ProcessHtmlForWebView(rawHtml));
+                    e.Response = core.Environment.CreateWebResourceResponse(
+                        new MemoryStream(htmlBytes), 200, "OK", VirtualHostResponseHeaders("text/html", immutable: false));
+                    if (shouldLog) LogActivity($"[WEBVIEW_RESOURCE] Served physical: {path}");
+                    return;
                 }
+                catch { }
             }
-        }
-        else
-        {
-            if (!path.EndsWith("favicon.ico", StringComparison.OrdinalIgnoreCase))
+            else if (TryOpenFileAsMemoryStream(physicalPath, out var physicalMs) && physicalMs != null)
             {
-                LogActivity($"[RESOURCE_FAIL] 404 Not Found: {uri}");
+                string contentType = GetContentType(physicalPath);
+                e.Response = core.Environment.CreateWebResourceResponse(physicalMs, 200, "OK", VirtualHostResponseHeaders(contentType, immutable: false));
+                if (shouldLog) LogActivity($"[WEBVIEW_RESOURCE] Served physical: {path}");
+                return;
             }
-            e.Response = core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
         }
+
+        if (match != null)
+        {
+            using var stream = assembly.GetManifestResourceStream(match);
+            if (stream != null)
+            {
+                if (isHtml)
+                {
+                    using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
+                    var htmlBytes = System.Text.Encoding.UTF8.GetBytes(ProcessHtmlForWebView(reader.ReadToEnd()));
+                    e.Response = core.Environment.CreateWebResourceResponse(
+                        new MemoryStream(htmlBytes), 200, "OK", VirtualHostResponseHeaders("text/html", immutable: false));
+                    if (shouldLog) LogActivity($"[WEBVIEW_RESOURCE] Served embedded: {path}");
+                    return;
+                }
+
+                var ms = new MemoryStream(stream.CanSeek ? (int)stream.Length : 0);
+                stream.CopyTo(ms);
+                ms.Position = 0;
+                string contentType = resourceName.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : GetContentType(path);
+                e.Response = core.Environment.CreateWebResourceResponse(ms, 200, "OK", VirtualHostResponseHeaders(contentType, immutable: true));
+                if (shouldLog) LogActivity($"[WEBVIEW_RESOURCE] Served embedded: {path}");
+                return;
+            }
+        }
+
+        if (!path.EndsWith("favicon.ico", StringComparison.OrdinalIgnoreCase))
+        {
+            LogActivity($"[RESOURCE_FAIL] 404 Not Found: {uri}");
+        }
+        e.Response = core.Environment.CreateWebResourceResponse(null, 404, "Not Found", "");
+    }
+
+    private static string ResolvePhysicalWwwPath(string path, out bool exists)
+    {
+        string rel = path.Replace('/', Path.DirectorySeparatorChar);
+        string physicalPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "www", rel);
+        if (File.Exists(physicalPath))
+        {
+            exists = true;
+            return physicalPath;
+        }
+        string altPath = Path.Combine(AppPaths.SettingsFolder, "..", "www", rel);
+        exists = File.Exists(altPath);
+        return exists ? altPath : physicalPath;
+    }
+
+    private string ProcessHtmlForWebView(string html)
+    {
+        if (html.Contains("?v=X.X.X", StringComparison.Ordinal))
+            html = html.Replace("?v=X.X.X", $"?v={CurrentVersion}", StringComparison.Ordinal);
+
+        if (_themesReady)
+        {
+            const string bootTag = "<script src=\"js/user-themes-boot.js\"></script>";
+            if (html.Contains(bootTag, StringComparison.Ordinal))
+            {
+                if (!_settingsApplied)
+                    TryPeekUiThemeFromSettings();
+                string safeScript = BuildUserThemesBootScript().Replace("</script", "<\\/script", StringComparison.OrdinalIgnoreCase);
+                html = html.Replace(bootTag, $"<script>{safeScript}</script>", StringComparison.Ordinal);
+            }
+        }
+
+        return html;
     }
 
     private string GetContentType(string path)
@@ -888,8 +987,14 @@ public partial class Form1
         };
     }
 
-    private static string VirtualHostResponseHeaders(string contentType)
+    private static string VirtualHostResponseHeaders(string contentType, bool immutable = false)
     {
+        if (immutable && contentType is "text/css" or "application/javascript" or "font/woff2"
+            or "image/png" or "image/jpeg" or "image/webp" or "image/gif" or "image/svg+xml")
+        {
+            return $"Content-Type: {contentType}\r\nCache-Control: public, max-age=31536000, immutable";
+        }
+
         return contentType switch
         {
             "text/css" or "application/javascript" or "text/html" or "image/png" or "image/jpeg" or "image/webp" or "image/gif" =>

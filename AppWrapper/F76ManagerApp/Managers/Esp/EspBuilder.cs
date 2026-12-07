@@ -139,6 +139,7 @@ namespace F76ManagerApp.Managers.Esp
                     foreach (var item in request.Items)
                     {
                         if (!entryMap.TryGetValue(item.EntryId, out var entry)) continue;
+                        bool hasExplicitLook = item.Look != null;
                         var look = item.Look
                                    ?? (request.CategoryLooks != null && request.CategoryLooks.TryGetValue(entry.Category, out var catLook) ? catLook : null)
                                    ?? request.DefaultLook
@@ -154,11 +155,16 @@ namespace F76ManagerApp.Managers.Esp
                             string meshKey = EspMeshResolver.NormalizeMesh(part.Mesh);
                             if (!meshJobs.TryGetValue(meshKey, out var job))
                             {
-                                job = new MeshJob { MeshPath = meshKey, Look = look };
+                                job = new MeshJob { MeshPath = meshKey, Look = look, HasExplicitLook = hasExplicitLook };
                                 meshJobs[meshKey] = job;
                             }
-                            // Later selections override look for a shared mesh.
-                            job.Look = look;
+                            else if (hasExplicitLook || !job.HasExplicitLook)
+                            {
+                                // Explicit per-item look wins over an uncustomized entry sharing the same mesh;
+                                // between two explicit looks (or two defaults), the later selection wins.
+                                job.Look = look;
+                                job.HasExplicitLook = hasExplicitLook;
+                            }
                             job.EntryIds.Add(entry.Id);
                             if (!string.IsNullOrWhiteSpace(entry.SkeletonMesh))
                                 job.SkeletonMesh = entry.SkeletonMesh;
@@ -178,7 +184,7 @@ namespace F76ManagerApp.Managers.Esp
 
                     // Fill converts safe shaders in place. Outline keeps lighting
                     // and adds a rim copy (including skinned). Bright only tints.
-                    var tintLooks = new Dictionary<string, (EspLook Look, bool ThroughWalls)>(StringComparer.OrdinalIgnoreCase);
+                    var tintLooks = new Dictionary<string, (EspLook Look, bool ThroughWalls, bool Explicit)>(StringComparer.OrdinalIgnoreCase);
                     var writtenGlow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     bool anyGlow = false;
                     bool fallbackTextures = false;
@@ -224,7 +230,7 @@ namespace F76ManagerApp.Managers.Esp
                         if (outcome.BrightTintQueued)
                         {
                             foreach (var mat in outcome.BrightMaterialPaths)
-                                QueueTint(tintLooks, mat, job.Look, throughWalls: false);
+                                QueueTint(tintLooks, mat, job.Look, throughWalls: false, hasExplicitLook: job.HasExplicitLook);
                             continue;
                         }
 
@@ -482,23 +488,27 @@ namespace F76ManagerApp.Managers.Esp
         {
             public string MeshPath = "";
             public EspLook Look = new();
+            public bool HasExplicitLook;
             public HashSet<string> EntryIds { get; } = new(StringComparer.OrdinalIgnoreCase);
             public string? SkeletonMesh;
             public HashSet<string> SiblingMeshes { get; } = new(StringComparer.OrdinalIgnoreCase);
         }
 
         private static void QueueTint(
-            Dictionary<string, (EspLook Look, bool ThroughWalls)> tintLooks,
+            Dictionary<string, (EspLook Look, bool ThroughWalls, bool Explicit)> tintLooks,
             string materialPath,
             EspLook look,
-            bool throughWalls)
+            bool throughWalls,
+            bool hasExplicitLook)
         {
             string key = GameTextureIndex.Normalize(materialPath);
             if (string.IsNullOrWhiteSpace(key)) return;
             if (!key.EndsWith(".bgsm", StringComparison.OrdinalIgnoreCase) &&
                 !key.EndsWith(".bgem", StringComparison.OrdinalIgnoreCase))
                 return;
-            tintLooks[key] = (look, throughWalls);
+            if (tintLooks.TryGetValue(key, out var existing) && existing.Explicit && !hasExplicitLook)
+                return;
+            tintLooks[key] = (look, throughWalls, hasExplicitLook);
         }
 
         /// <summary>

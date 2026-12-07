@@ -53,7 +53,7 @@ public partial class Form1 : Form, IMessageFilter
     private int _webViewRendererReloadCount;
     private bool _ipcServerStarted;
     private bool _ipcHandleCreatedHooked;
-    public const string CurrentVersion = "1.1.4";
+    public const string CurrentVersion = "1.1.5";
 
     public static string GetRunningProductVersion()
     {
@@ -324,16 +324,37 @@ public partial class Form1 : Form, IMessageFilter
         if (_platformManager.CurrentPlatform != GamePlatform.Steam) return;
         if (_platformManager.IsPts)
         {
-            ptsGamePath = gamePath;
-            ptsStringsPath = stringsPath;
+            if (PlatformManager.TryDetectPlatformFromGamePath(gamePath) != GamePlatform.Xbox)
+                ptsGamePath = gamePath;
+            if (PlatformManager.TryDetectPlatformFromGamePath(stringsPath) != GamePlatform.Xbox)
+                ptsStringsPath = stringsPath;
         }
         else
         {
-            steamGamePath = gamePath;
+            if (PlatformManager.TryDetectPlatformFromGamePath(gamePath) != GamePlatform.Xbox &&
+                !PlatformManager.LooksLikePtsGamePath(gamePath))
+            {
+                steamGamePath = gamePath;
+            }
             steamDocsPath = documentsPath;
             steamLocalPath = localAppDataPath;
-            steamStringsPath = stringsPath;
+            if (PlatformManager.TryDetectPlatformFromGamePath(stringsPath) != GamePlatform.Xbox &&
+                !PlatformManager.LooksLikePtsGamePath(stringsPath))
+            {
+                steamStringsPath = stringsPath;
+            }
         }
+    }
+
+    private void PersistCurrentXboxPaths()
+    {
+        if (_platformManager.CurrentPlatform != GamePlatform.Xbox) return;
+        if (PlatformManager.TryDetectPlatformFromGamePath(gamePath) != GamePlatform.Steam)
+            xboxGamePath = gamePath;
+        xboxDocsPath = documentsPath;
+        xboxLocalPath = localAppDataPath;
+        if (PlatformManager.TryDetectPlatformFromGamePath(stringsPath) != GamePlatform.Steam)
+            xboxStringsPath = stringsPath;
     }
 
     private void ApplySteamBranchPaths(bool pts)
@@ -347,29 +368,31 @@ public partial class Form1 : Form, IMessageFilter
 
         if (pts)
         {
-            if (string.IsNullOrEmpty(ptsGamePath) || !Directory.Exists(ptsGamePath))
-                ptsGamePath = _platformManager.GetDefaultPtsGamePath();
+            ptsGamePath = _platformManager.ResolveGamePathForPlatform(GamePlatform.Steam, true, ptsGamePath);
             gamePath = ptsGamePath;
-            stringsPath = !string.IsNullOrEmpty(ptsStringsPath)
-                ? ptsStringsPath
-                : GetDefaultStringsPathFromGamePath(gamePath);
+            stringsPath = PlatformManager.ResolveStringsPathForPlatform(GamePlatform.Steam, true, ptsStringsPath, gamePath);
+            ptsStringsPath = stringsPath;
         }
         else
         {
-            if (!string.IsNullOrEmpty(steamGamePath) &&
-                (steamGamePath.Contains("XboxGames", StringComparison.OrdinalIgnoreCase) ||
-                 steamGamePath.Contains("WindowsApps", StringComparison.OrdinalIgnoreCase) ||
-                 steamGamePath.Contains("ModifiableWindowsApps", StringComparison.OrdinalIgnoreCase) ||
-                 PlatformManager.LooksLikePtsGamePath(steamGamePath)))
-            {
-                steamGamePath = "";
-            }
-
-            gamePath = !string.IsNullOrEmpty(steamGamePath) ? steamGamePath : _platformManager.GetDefaultGamePath();
-            stringsPath = !string.IsNullOrEmpty(steamStringsPath)
-                ? steamStringsPath
-                : GetDefaultStringsPathFromGamePath(gamePath);
+            steamGamePath = _platformManager.ResolveGamePathForPlatform(GamePlatform.Steam, false, steamGamePath);
+            gamePath = steamGamePath;
+            stringsPath = PlatformManager.ResolveStringsPathForPlatform(GamePlatform.Steam, false, steamStringsPath, gamePath);
+            steamStringsPath = stringsPath;
         }
+    }
+
+    private void ApplyXboxPaths()
+    {
+        _platformManager.SetPlatform(GamePlatform.Xbox);
+        _platformManager.SetPts(false);
+
+        xboxGamePath = _platformManager.ResolveGamePathForPlatform(GamePlatform.Xbox, false, xboxGamePath);
+        gamePath = xboxGamePath;
+        documentsPath = !string.IsNullOrEmpty(xboxDocsPath) ? xboxDocsPath : _platformManager.GetDefaultDocumentsPath();
+        localAppDataPath = !string.IsNullOrEmpty(xboxLocalPath) ? xboxLocalPath : _platformManager.GetDefaultLocalAppDataPath();
+        stringsPath = PlatformManager.ResolveStringsPathForPlatform(GamePlatform.Xbox, false, xboxStringsPath, gamePath);
+        xboxStringsPath = stringsPath;
     }
 
     private void ApplyDefaultPathsIfEmpty()
@@ -379,22 +402,66 @@ public partial class Form1 : Form, IMessageFilter
         if (string.IsNullOrWhiteSpace(localAppDataPath))
             localAppDataPath = _platformManager.GetDefaultLocalAppDataPath() ?? "";
 
-        if (string.IsNullOrWhiteSpace(gamePath))
-            gamePath = _platformManager.GetDefaultGamePath() ?? "";
+        steamGamePath = _platformManager.ResolveGamePathForPlatform(GamePlatform.Steam, false, steamGamePath);
+        xboxGamePath = _platformManager.ResolveGamePathForPlatform(GamePlatform.Xbox, false, xboxGamePath);
 
-        if (string.IsNullOrWhiteSpace(stringsPath) && !string.IsNullOrWhiteSpace(gamePath))
-            stringsPath = Path.Combine(gamePath, "Data", "Strings");
+        if (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts)
+        {
+            ptsGamePath = _platformManager.ResolveGamePathForPlatform(
+                GamePlatform.Steam,
+                true,
+                !string.IsNullOrWhiteSpace(ptsGamePath) ? ptsGamePath : gamePath);
+            gamePath = ptsGamePath;
+            stringsPath = PlatformManager.ResolveStringsPathForPlatform(
+                GamePlatform.Steam,
+                true,
+                !string.IsNullOrWhiteSpace(ptsStringsPath) ? ptsStringsPath : stringsPath,
+                gamePath);
+            ptsStringsPath = stringsPath;
+        }
+        else if (_platformManager.CurrentPlatform == GamePlatform.Steam)
+        {
+            if (!string.IsNullOrWhiteSpace(gamePath) &&
+                PlatformManager.TryDetectPlatformFromGamePath(gamePath) != GamePlatform.Xbox &&
+                !PlatformManager.LooksLikePtsGamePath(gamePath))
+            {
+                steamGamePath = _platformManager.ResolveGamePathForPlatform(GamePlatform.Steam, false, gamePath);
+            }
+            gamePath = steamGamePath;
+            stringsPath = PlatformManager.ResolveStringsPathForPlatform(
+                GamePlatform.Steam,
+                false,
+                !string.IsNullOrWhiteSpace(steamStringsPath) ? steamStringsPath : stringsPath,
+                gamePath);
+            steamStringsPath = stringsPath;
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(gamePath) &&
+                PlatformManager.TryDetectPlatformFromGamePath(gamePath) != GamePlatform.Steam)
+            {
+                xboxGamePath = _platformManager.ResolveGamePathForPlatform(GamePlatform.Xbox, false, gamePath);
+            }
+            gamePath = xboxGamePath;
+            stringsPath = PlatformManager.ResolveStringsPathForPlatform(
+                GamePlatform.Xbox,
+                false,
+                !string.IsNullOrWhiteSpace(xboxStringsPath) ? xboxStringsPath : stringsPath,
+                gamePath);
+            xboxStringsPath = stringsPath;
+        }
 
-        if (string.IsNullOrWhiteSpace(xboxGamePath))
-            xboxGamePath = @"C:\XboxGames\Fallout 76\Content";
+        if (string.IsNullOrWhiteSpace(steamDocsPath) && !string.IsNullOrWhiteSpace(documentsPath))
+            steamDocsPath = documentsPath;
+        if (string.IsNullOrWhiteSpace(steamLocalPath) && !string.IsNullOrWhiteSpace(localAppDataPath))
+            steamLocalPath = localAppDataPath;
         if (string.IsNullOrWhiteSpace(xboxDocsPath) && !string.IsNullOrWhiteSpace(documentsPath))
             xboxDocsPath = documentsPath;
         if (string.IsNullOrWhiteSpace(xboxLocalPath) && !string.IsNullOrWhiteSpace(localAppDataPath))
             xboxLocalPath = localAppDataPath;
-        if (string.IsNullOrWhiteSpace(steamStringsPath) && !string.IsNullOrWhiteSpace(stringsPath))
-            steamStringsPath = stringsPath;
-        if (string.IsNullOrWhiteSpace(xboxStringsPath))
-            xboxStringsPath = GetDefaultStringsPathFromGamePath(xboxGamePath);
+
+        steamStringsPath = PlatformManager.ResolveStringsPathForPlatform(GamePlatform.Steam, false, steamStringsPath, steamGamePath);
+        xboxStringsPath = PlatformManager.ResolveStringsPathForPlatform(GamePlatform.Xbox, false, xboxStringsPath, xboxGamePath);
     }
 
     private void EnsureAllPrefsIniWritable()

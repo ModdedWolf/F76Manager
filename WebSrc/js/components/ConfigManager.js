@@ -168,12 +168,16 @@ export class ConfigManager {
             e.stopPropagation();
             this._closeConfigActionsMenu();
             const configCount = this._getDeletableConfigCount();
+            const activeProfile = this.data?.activeProfile || window.app?.realData?.activeProfile || 'Default Profile';
+            const isCustomProfile = activeProfile !== 'Default Profile';
             const ok = await window.appConfirm({
-                title: window._t('delete_all_configs'),
-                message: window._t('delete_all_configs_confirm', configCount),
-                okText: window._t('delete_all_configs'),
+                title: isCustomProfile ? window._t('remove_all_configs_from_profile') : window._t('delete_all_configs'),
+                message: isCustomProfile
+                    ? window._t('remove_all_configs_from_profile_confirm', configCount, activeProfile)
+                    : window._t('delete_all_configs_confirm', configCount),
+                okText: isCustomProfile ? window._t('remove_all_configs_from_profile') : window._t('delete_all_configs'),
                 cancelText: window._t('cancel'),
-                danger: true
+                danger: !isCustomProfile
             });
             if (ok) {
                 window.chrome.webview.postMessage({ type: 'DELETE_ALL_CONFIGS' });

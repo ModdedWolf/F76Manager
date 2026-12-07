@@ -20,7 +20,7 @@ function assetVersion() {
     if (typeof window.__F76_ASSET_VERSION === 'string' && window.__F76_ASSET_VERSION) {
         return window.__F76_ASSET_VERSION;
     }
-    const link = document.querySelector('link[href*="css/style.css"]');
+    const link = document.querySelector('link[href*="css/style.bundle.css"], link[href*="css/style.css"]');
     const href = link?.getAttribute('href') || '';
     const m = href.match(/[?&]v=([^&]+)/);
     return m ? m[1] : String(Date.now());

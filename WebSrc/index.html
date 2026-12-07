@@ -44,9 +44,9 @@
     <link rel="icon" href="/favicon.ico">
     <link rel="preload" href="css/fonts/files/inter_v20_UcC73FwrK3iLTeHuS_nVMrMxCp50SjIa1ZL7.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="css/fonts/files/outfit_v15_QGYvz_MVcBeNP4NJtEtq.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="css/style.css?v=X.X.X">
+    <link rel="stylesheet" href="css/style.bundle.css?v=X.X.X">
     <link rel="stylesheet" href="css/fonts/fonts.css?v=X.X.X">
-    <script src="js/vendor/lucide.min.js?v=X.X.X" onerror="console.warn('[FALLBACK] Local Lucide failed to load. Icons will be missing.'); window.lucide = window.lucide || { createIcons: function(){} };"></script>
+    <script src="js/vendor/lucide.min.js?v=X.X.X" defer onerror="console.warn('[FALLBACK] Local Lucide failed to load. Icons will be missing.'); window.lucide = window.lucide || { createIcons: function(){} };"></script>
 </head>
 
 <body oncontextmenu="return false">
@@ -266,14 +266,9 @@
     </div>
 
     
-    <script src="js/components/webview2-drag-polyfill.js"></script>
+    <script src="js/components/webview2-drag-polyfill.js?v=X.X.X" defer></script>
 
-    <script src="js/app.bundle.js?v=X.X.X"></script>
-    <script>
-        if (window.lucide && typeof window.lucide.createIcons === 'function') {
-            try { window.lucide.createIcons(); } catch (_) { }
-        }
-    </script>
+    <script src="js/app.bundle.js?v=X.X.X" defer></script>
 </body>
 
 </html>

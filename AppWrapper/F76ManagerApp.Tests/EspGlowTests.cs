@@ -2136,6 +2136,100 @@ public class EspGlowTests
         Assert.Contains("VaultBoy_d", diffuse, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void Build_keeps_distinct_per_item_colors_and_explicit_look_over_default_on_shared_mesh()
+    {
+        var plantA = EspMarkerFactory.CreateLightingFixture(
+            @"materials\plants\plant_a.bgsm", "BSTriShape", skinRef: -1);
+        var plantB = EspMarkerFactory.CreateLightingFixture(
+            @"materials\plants\plant_b.bgsm", "BSTriShape", skinRef: -1);
+        Assert.True(EspMaterialWriter.TryCreateItemGlowBgem(null, new EspMaterialWriter.GlowOptions(), out var fakeMat, out _),
+            "embedded glow template required");
+
+        EspBuilder.MeshBytesForTests = path =>
+        {
+            if (path.Contains("plant_a", StringComparison.OrdinalIgnoreCase)) return plantA;
+            if (path.Contains("plant_b", StringComparison.OrdinalIgnoreCase)) return plantB;
+            return null;
+        };
+        EspBuilder.MaterialBytesForTests = _ => fakeMat;
+        try
+        {
+            const string meshA = "meshes/plants/plant_a.nif";
+            const string meshB = "meshes/plants/plant_b.nif";
+            var catalog = new EspCatalog
+            {
+                Entries =
+                {
+                    Entry("plant_a", "plants", meshA),
+                    Entry("plant_a_dup", "plants", meshA),
+                    Entry("plant_b", "plants", meshB)
+                }
+            };
+
+            var req = new EspBuildRequest
+            {
+                Name = "TestMultiColorPlants_" + Guid.NewGuid().ToString("N")[..8],
+                DefaultLook = new EspLook { Mode = "fill", R = 0f, G = 1f, B = 0f },
+                Items =
+                {
+                    new EspSelectionItem
+                    {
+                        EntryId = "plant_a",
+                        Look = new EspLook { Mode = "fill", R = 1f, G = 0f, B = 0f }
+                    },
+                    new EspSelectionItem
+                    {
+                        EntryId = "plant_a_dup",
+                        Look = null // uncustomized duplicate sharing meshA must not clobber plant_a's red look
+                    },
+                    new EspSelectionItem
+                    {
+                        EntryId = "plant_b",
+                        Look = new EspLook { Mode = "fill", R = 0f, G = 0f, B = 1f }
+                    }
+                }
+            };
+
+            var result = EspBuilder.Build(catalog, req);
+            Assert.True(result.Ok, result.Error);
+            try
+            {
+                var nifA = BA2Utility.ReadEntryBytes(result.Ba2Path!, meshA);
+                var nifB = BA2Utility.ReadEntryBytes(result.Ba2Path!, meshB);
+                Assert.NotNull(nifA);
+                Assert.NotNull(nifB);
+
+                var matA = EspNifWriter.ListShaderLinks(nifA!).Single().Material.Replace('\\', '/');
+                var matB = EspNifWriter.ListShaderLinks(nifB!).Single().Material.Replace('\\', '/');
+                Assert.NotEqual(matA, matB, StringComparer.OrdinalIgnoreCase);
+
+                var bgemA = BA2Utility.ReadEntryBytes(result.Ba2Path!, matA);
+                var bgemB = BA2Utility.ReadEntryBytes(result.Ba2Path!, matB);
+                Assert.NotNull(bgemA);
+                Assert.NotNull(bgemB);
+
+                Assert.True(EspMaterialWriter.TryReadGlowPaint(bgemA!, out float ra, out float ga, out float ba, out _, out _, out _, out var errA), errA);
+                Assert.True(EspMaterialWriter.TryReadGlowPaint(bgemB!, out float rb, out float gb, out float bb, out _, out _, out _, out var errB), errB);
+                Assert.Equal(1f, ra, 2);
+                Assert.Equal(0f, ga, 2);
+                Assert.Equal(0f, ba, 2);
+                Assert.Equal(0f, rb, 2);
+                Assert.Equal(0f, gb, 2);
+                Assert.Equal(1f, bb, 2);
+            }
+            finally
+            {
+                try { File.Delete(result.Ba2Path!); } catch { }
+            }
+        }
+        finally
+        {
+            EspBuilder.MeshBytesForTests = null;
+            EspBuilder.MaterialBytesForTests = null;
+        }
+    }
+
     private static EspEntry Entry(string id, string category, string mesh) => new()
     {
         Id = id,

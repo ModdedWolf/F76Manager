@@ -4,6 +4,118 @@ namespace F76ManagerApp.Managers;
 
 public partial class ModManager
 {
+    public bool ApplyPresetLoadOrder(IReadOnlyList<string>? orderedPresetKeys, bool syncIni = true)
+    {
+        if (orderedPresetKeys == null || orderedPresetKeys.Count == 0)
+        {
+            if (syncIni) SyncArchiveListToCustomIni();
+            return false;
+        }
+
+        var metadata = LoadMetadata();
+        bool changed = ApplyLoadOrderToMetadata(
+            metadata,
+            orderedPresetKeys,
+            raw => ResolveMetadataKey(metadata, raw));
+
+        if (changed)
+        {
+            SaveMetadata(metadata);
+            InvalidateModsListCache();
+            _logger($"[PRESETS] Applied preset load order ({orderedPresetKeys.Count} entries).");
+        }
+
+        if (syncIni)
+        {
+            SyncArchiveListToCustomIni();
+        }
+
+        return changed;
+    }
+
+    internal static bool ApplyLoadOrderToMetadata(
+        Dictionary<string, ModMetadata> metadata,
+        IReadOnlyList<string>? orderedPresetKeys,
+        Func<string, string>? keyResolver = null)
+    {
+        if (metadata == null || metadata.Count == 0 || orderedPresetKeys == null || orderedPresetKeys.Count == 0)
+            return false;
+
+        string ResolveKey(string raw)
+        {
+            string norm = NormalizeMetadataKey(raw);
+            if (string.IsNullOrWhiteSpace(norm)) return "";
+            if (keyResolver != null)
+            {
+                string resolved = keyResolver(norm);
+                if (!string.IsNullOrEmpty(resolved) && metadata.ContainsKey(resolved))
+                    return resolved;
+            }
+            if (metadata.ContainsKey(norm)) return norm;
+            string clean = norm.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase)
+                ? norm.Substring("Disabled/".Length)
+                : norm;
+            if (metadata.ContainsKey(clean)) return clean;
+            if (metadata.ContainsKey("Disabled/" + clean)) return "Disabled/" + clean;
+            if (metadata.ContainsKey("Bundles/" + clean)) return "Bundles/" + clean;
+            if (metadata.ContainsKey("Loose/" + clean)) return "Loose/" + clean;
+            return "";
+        }
+
+        var assignedKeys = new List<string>();
+        var assignedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string raw in orderedPresetKeys)
+        {
+            string resolved = ResolveKey(raw);
+            if (string.IsNullOrEmpty(resolved)) continue;
+            if (assignedSet.Add(resolved))
+                assignedKeys.Add(resolved);
+        }
+
+        if (assignedKeys.Count == 0)
+            return false;
+
+        var remainder = metadata.Keys
+            .Where(k => !assignedSet.Contains(k))
+            .OrderBy(k => metadata[k]?.LoadOrder ?? UnassignedLoadOrder)
+            .ThenBy(k => !string.IsNullOrWhiteSpace(metadata[k]?.Name) ? metadata[k]!.Name : Path.GetFileNameWithoutExtension(k), StringComparer.OrdinalIgnoreCase)
+            .ThenBy(k => k, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        bool changed = false;
+        int orderIndex = 0;
+        foreach (string k in assignedKeys)
+        {
+            if (metadata.TryGetValue(k, out var meta) && meta != null)
+            {
+                if (meta.LoadOrder != orderIndex)
+                {
+                    meta.LoadOrder = orderIndex;
+                    changed = true;
+                }
+                orderIndex++;
+            }
+        }
+
+        foreach (string k in remainder)
+        {
+            if (metadata.TryGetValue(k, out var meta) && meta != null)
+            {
+                if (meta.LoadOrder == UnassignedLoadOrder)
+                    continue;
+                if (meta.LoadOrder != orderIndex)
+                {
+                    meta.LoadOrder = orderIndex;
+                    changed = true;
+                }
+                orderIndex++;
+            }
+        }
+
+        return changed;
+    }
+
     public void UpdateModOrder(List<string> currentOrder, bool updateMetadataLoadOrder = true)
     {
         try {
@@ -880,10 +992,9 @@ public partial class ModManager
     private List<string> GetEnabledModNamesInLoadOrder()
     {
         return GetModsList()
-            .Select(m => (dynamic)m)
-            .Where(m => (string)m.status == "enabled")
-            .OrderBy(m => (int)(m.loadOrder ?? 9999))
-            .Select(m => (string)m.originalName)
+            .Where(m => m.status == "enabled")
+            .OrderBy(m => m.loadOrder)
+            .Select(m => m.originalName)
             .Where(n => !string.IsNullOrWhiteSpace(n))
             .ToList();
     }

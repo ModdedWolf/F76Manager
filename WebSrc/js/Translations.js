@@ -1,16 +1,39 @@
+import enUsLocale from '../locales/en-US.json';
+
 export class Translator {
     constructor() {
         this.currentLanguage = 'en-US';
-        this.loadedLanguages = {};
+        this.loadedLanguages = { 'en-US': enUsLocale };
         this.fallbackLanguage = 'en-US';
         this.pendingRequests = {};
     }
 
+    initSyncIfReady() {
+        const boot = typeof window.__F76_BOOT_LANGUAGE === 'string' ? window.__F76_BOOT_LANGUAGE : '';
+        const detected = boot && boot !== 'auto' ? boot : this.detectLanguage();
+        if (detected === this.fallbackLanguage) {
+            this.currentLanguage = this.fallbackLanguage;
+            this.applyDocumentLanguage();
+            return true;
+        }
+        if (window.__F76_BOOT_LOCALE_LANG === detected && window.__F76_BOOT_LOCALE && typeof window.__F76_BOOT_LOCALE === 'object') {
+            this.loadedLanguages[detected] = window.__F76_BOOT_LOCALE;
+            this.currentLanguage = detected;
+            this.applyDocumentLanguage();
+            return true;
+        }
+        return false;
+    }
+
     async init() {
-        try {
-            await this.loadLanguage(this.fallbackLanguage);
-        } catch (e) {
-            console.error("[Translator] Critical: Failed to load fallback language.", e);
+        if (this.initSyncIfReady()) return;
+
+        if (!this.loadedLanguages[this.fallbackLanguage]) {
+            try {
+                await this.loadLanguage(this.fallbackLanguage);
+            } catch (e) {
+                console.error("[Translator] Critical: Failed to load fallback language.", e);
+            }
         }
         
         const boot = typeof window.__F76_BOOT_LANGUAGE === 'string' ? window.__F76_BOOT_LANGUAGE : '';

@@ -1361,6 +1361,3 @@ body:not(.no-platform-glow) .platform-badge.xbox {
 #confirm-modal.confirm-modal--compact .endorsement-modal-footer .btn-popup.primary:hover {
     background: var(--primary-hover) !important;
 }
-    border: 1px solid rgba(var(--primary-rgb), 0.15);
-    word-break: break-all;
-}

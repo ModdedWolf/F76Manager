@@ -9,6 +9,12 @@ namespace F76ManagerApp;
 
 public partial class Form1
 {
+    private static readonly JsonSerializerOptions CamelCaseJsonOptions =
+        new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    private volatile string? _prewarmedInitialDataJson;
+    private int _prewarmedInitialDataModCount;
+
     private long? _cachedGameDataSizeBytes;
     private string? _cachedGameDataSizePath;
     private volatile bool _gameDataSizeScanRunning;
@@ -20,14 +26,32 @@ public partial class Form1
         ThemeIds.NormalizeUiTheme(id, uid => _themePackageLoader.IsUserTheme(uid));
 
     private volatile bool _settingsApplied;
+    private string? _preloadedSettingsJson;
 
     private void TryPeekUiThemeFromSettings()
     {
+        if (_preloadedSettingsJson != null) return;
         try
         {
             if (!File.Exists(settingsPath)) return;
-            using var doc = JsonDocument.Parse(File.ReadAllText(settingsPath));
+            string json = File.ReadAllText(settingsPath);
+            _preloadedSettingsJson = json;
+            ApplyBootPeekFromSettingsJson(json);
+        }
+        catch {  }
+    }
+
+    private void ApplyBootPeekFromSettingsJson(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+            if (root.TryGetProperty("windowWidth", out var ww)) windowWidth = ww.GetInt32();
+            if (root.TryGetProperty("windowHeight", out var wh)) windowHeight = wh.GetInt32();
+            if (root.TryGetProperty("windowTop", out var wt)) windowTop = wt.GetInt32();
+            if (root.TryGetProperty("windowLeft", out var wl)) windowLeft = wl.GetInt32();
+            if (root.TryGetProperty("windowMaximized", out var wm)) windowMaximized = wm.GetBoolean();
             if (root.TryGetProperty("uiAnimations", out var ua)
                 && (ua.ValueKind == JsonValueKind.True || ua.ValueKind == JsonValueKind.False))
             {
@@ -38,15 +62,19 @@ public partial class Form1
             {
                 applicationLanguage = bl.GetString()!;
             }
-            if (!root.TryGetProperty("uiTheme", out var ut)) return;
-            var raw = ut.GetString();
-            if (string.IsNullOrWhiteSpace(raw)) return;
-            if (_themesReady || ThemeIds.IsBuiltIn(raw))
-                uiTheme = NormalizeUiTheme(raw);
-            else if (Managers.ThemePackageValidator.IsValidThemeId(raw))
-                uiTheme = raw;
+            if (root.TryGetProperty("uiTheme", out var ut))
+            {
+                var raw = ut.GetString();
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    if (_themesReady || ThemeIds.IsBuiltIn(raw))
+                        uiTheme = NormalizeUiTheme(raw);
+                    else if (Managers.ThemePackageValidator.IsValidThemeId(raw))
+                        uiTheme = raw;
+                }
+            }
         }
-        catch {  }
+        catch { }
     }
 
     private string BuildUserThemesBootScript()
@@ -66,6 +94,16 @@ public partial class Form1
         var assetVerJson = JsonSerializer.Serialize(CurrentVersion);
         var animJson = uiAnimations ? "true" : "false";
         var langJson = JsonSerializer.Serialize(applicationLanguage);
+        string bootLocaleSnippet = "";
+        if (!string.IsNullOrWhiteSpace(applicationLanguage)
+            && !string.Equals(applicationLanguage, "en-US", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(applicationLanguage, "auto", StringComparison.OrdinalIgnoreCase)
+            && TryReadEmbeddedLocaleJson(applicationLanguage, out string localeRawJson, out _))
+        {
+            bootLocaleSnippet =
+                $"window.__F76_BOOT_LOCALE_LANG={langJson};" +
+                $"window.__F76_BOOT_LOCALE={localeRawJson};";
+        }
         return
             $"window.__F76_BOOT_UI_THEME={themeJson};" +
             $"window.__F76_BOOT_LOGO={logoJson};" +
@@ -75,7 +113,8 @@ public partial class Form1
             $"window.__F76_USER_THEME_CSS={cssJson};" +
             $"window.__F76_USER_THEME_BANNERS={bannersJson};" +
             $"window.__F76_BOOT_UI_ANIMATIONS={animJson};" +
-            $"window.__F76_BOOT_LANGUAGE={langJson};";
+            $"window.__F76_BOOT_LANGUAGE={langJson};" +
+            bootLocaleSnippet;
     }
 
     private string ResolveBootLogoPath(string themeId)
@@ -113,11 +152,119 @@ public partial class Form1
         if (dirty) SaveProfiles();
     }
 
-    private void SendDataToWeb(object? status = null, bool deferHeavyWork = false, bool deferModScan = false)
+    private string BuildUpdateDataJson(
+        object? status,
+        bool deferHeavyWork,
+        bool deferModScan,
+        out int modCount,
+        out long tIni,
+        out long tMods,
+        out long tStats,
+        out long tRest)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        if (!deferHeavyWork)
+            SyncTweakValuesFromIni();
+        tIni = sw.ElapsedMilliseconds;
+        if (!deferModScan)
+            TrySweepOrphanEspModsIntoActivePreset();
+        var modsPayload = deferModScan ? new List<ModManager.ModListItem>() : SafeGetRealMods();
+        modCount = modsPayload.Count;
+        tMods = sw.ElapsedMilliseconds - tIni;
+        var statsPayload = deferModScan ? BuildStatsQuick() : SafeGetRealStats(modsPayload);
+        tStats = sw.ElapsedMilliseconds - tIni - tMods;
+        var modPresetsObj = GetModPresetsObjectForWeb();
+        var data = new {
+            type = "UPDATE_DATA",
+            modsDeferred = deferModScan,
+            mods = modsPayload,
+            settings = SafeGetRealSettings(modPresetsObj),
+            stats = statsPayload,
+            managerSettings = new {
+                gamePath = gamePath,
+                documentsPath = documentsPath,
+                localAppDataPath = localAppDataPath,
+                stringsPath = AppPaths.StringsPath,
+                minimizeToTray = minimizeToTray,
+                uiAnimations = uiAnimations,
+                hideKofi = hideKofi,
+                logsPopoutReopenOnLaunch = logsPopoutReopenOnLaunch,
+                logsPopoutKeepOpen = logsPopoutKeepOpen,
+                platformBadgeGlow = platformBadgeGlow,
+                syncPlatforms = syncPlatforms,
+                autoForceDeploy = autoForceDeploy,
+                ignoreArchiveIniFiles = ignoreArchiveIniFiles,
+                virtualModMode = virtualModMode,
+                configEditorSpellCheck = configEditorSpellCheck,
+                configEditorKeepOpen = configEditorKeepOpen,
+                configEditorFontSize = configEditorFontSize,
+                configEditorFontFamily = configEditorFontFamily,
+                confirmBeforeDeleteMod = confirmBeforeDeleteMod,
+                confirmBeforeRemoveOldModOnUpdate = confirmBeforeRemoveOldModOnUpdate,
+                updateModsInAllPresets = updateModsInAllPresets,
+                language = applicationLanguage,
+                uiTheme = NormalizeUiTheme(uiTheme),
+                nexusLoggedIn = nexusLoggedIn,
+                archiveKeyName = archiveKeyName,
+                importModPlacement = ModManager.NormalizeImportModPlacement(importModPlacement),
+                keybinds = ParseKeybindsForWeb(),
+                sevenZipPath = sevenZipPath,
+                rarExtractorPath = rarExtractorPath
+            },
+            profiles = GetProfileList(),
+            activeProfile = activeProfile,
+            activeTweaksPreset = activeTweaksPreset,
+            activeModPreset = activeModPreset,
+            lastSection = lastSection,
+            status = status,
+            appVersion = CurrentVersion,
+            modPresets = modPresetsObj,
+            modGroups = modPresetsObj,
+            platform = _platformManager.GetPlatformLabel(),
+            steamBranch = (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts) ? "pts" : "live",
+            ptsAvailable = IsPtsPathAvailable(),
+            xboxAvailable = IsXboxPathAvailable(),
+            liveAvailable = IsLivePathAvailable(),
+            conflictsCount = _conflictManager != null ? _conflictManager.LastConflictCount : 0,
+            configHealth = deferHeavyWork ? BuildConfigHealthQuick() : BuildConfigHealth(),
+            importedCollection = BuildImportedCollectionPayload(),
+            logs = SafeGetRealLogs(),
+            userThemes = _themePackageLoader.Themes.Select(t => new
+            {
+                id = t.Id,
+                displayName = t.DisplayName,
+                logo = t.LogoVirtualPath,
+                banner = t.BannerVirtualPath,
+                bannerLayout = t.BannerLayout,
+                css = t.CssBlock,
+            }).ToArray(),
+        };
+
+        tRest = sw.ElapsedMilliseconds - tIni - tMods - tStats;
+        return JsonSerializer.Serialize(data, CamelCaseJsonOptions);
+    }
+
+    private void PrewarmInitialUpdateDataJson()
+    {
+        try
+        {
+            string json = BuildUpdateDataJson(null, deferHeavyWork: true, deferModScan: false,
+                out int modCount, out _, out _, out _, out _);
+            _prewarmedInitialDataModCount = modCount;
+            _prewarmedInitialDataJson = json;
+            StartupTrace.Mark($"Initial UPDATE_DATA JSON prewarmed ({json.Length / 1024}KB, {modCount} mods)");
+        }
+        catch (Exception ex)
+        {
+            LogError($"[INIT] Initial JSON prewarm failed: {ex.Message}");
+        }
+    }
+
+    private void SendDataToWeb(object? status = null, bool deferHeavyWork = false, bool deferModScan = false, bool allowPrewarmed = false)
     {
         if (this.InvokeRequired)
         {
-            BeginInvoke(() => SendDataToWeb(status, deferHeavyWork, deferModScan));
+            BeginInvoke(() => SendDataToWeb(status, deferHeavyWork, deferModScan, allowPrewarmed));
             return;
         }
 
@@ -127,90 +274,28 @@ public partial class Form1
         try 
         {
             var swTotal = System.Diagnostics.Stopwatch.StartNew();
-            if (!deferHeavyWork)
-                SyncTweakValuesFromIni();
-            long tIni = swTotal.ElapsedMilliseconds;
-            if (!deferModScan)
-                TrySweepOrphanEspModsIntoActivePreset();
-            var modsPayload = deferModScan ? new List<object>() : SafeGetRealMods();
-            long tMods = swTotal.ElapsedMilliseconds - tIni;
-            var statsPayload = deferModScan ? BuildStatsQuick() : SafeGetRealStats(modsPayload);
-            long tStats = swTotal.ElapsedMilliseconds - tIni - tMods;
-            var data = new {
-                type = "UPDATE_DATA",
-                modsDeferred = deferModScan,
-                mods = modsPayload,
-                settings = SafeGetRealSettings(),
-                stats = statsPayload,
-                managerSettings = new {
-                    gamePath = gamePath,
-                    documentsPath = documentsPath,
-                    localAppDataPath = localAppDataPath,
-                    stringsPath = AppPaths.StringsPath,
-                    minimizeToTray = minimizeToTray,
-                    uiAnimations = uiAnimations,
-                    hideKofi = hideKofi,
-                    logsPopoutReopenOnLaunch = logsPopoutReopenOnLaunch,
-                    logsPopoutKeepOpen = logsPopoutKeepOpen,
-                    platformBadgeGlow = platformBadgeGlow,
-                    syncPlatforms = syncPlatforms,
-                    autoForceDeploy = autoForceDeploy,
-                    ignoreArchiveIniFiles = ignoreArchiveIniFiles,
-                    virtualModMode = virtualModMode,
-                    configEditorSpellCheck = configEditorSpellCheck,
-                    configEditorKeepOpen = configEditorKeepOpen,
-                    configEditorFontSize = configEditorFontSize,
-                    configEditorFontFamily = configEditorFontFamily,
-                    confirmBeforeDeleteMod = confirmBeforeDeleteMod,
-                    confirmBeforeRemoveOldModOnUpdate = confirmBeforeRemoveOldModOnUpdate,
-                    updateModsInAllPresets = updateModsInAllPresets,
-                    language = applicationLanguage,
-                    uiTheme = NormalizeUiTheme(uiTheme),
-                    nexusLoggedIn = nexusLoggedIn,
-                    archiveKeyName = archiveKeyName,
-                    importModPlacement = ModManager.NormalizeImportModPlacement(importModPlacement),
-                    keybinds = ParseKeybindsForWeb(),
-                    sevenZipPath = sevenZipPath,
-                    rarExtractorPath = rarExtractorPath
-                },
-                profiles = GetProfileList(),
-                activeProfile = activeProfile,
-                activeTweaksPreset = activeTweaksPreset,
-                activeModPreset = activeModPreset,
-                lastSection = lastSection,
-                status = status,
-                appVersion = CurrentVersion,
-                modPresets = GetModPresetsObjectForWeb(),
-                modGroups = GetModPresetsObjectForWeb(),
-                platform = _platformManager.GetPlatformLabel(),
-                steamBranch = (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts) ? "pts" : "live",
-                ptsAvailable = IsPtsPathAvailable(),
-                xboxAvailable = IsXboxPathAvailable(),
-                liveAvailable = IsLivePathAvailable(),
-                conflictsCount = _conflictManager != null ? _conflictManager.LastConflictCount : 0,
-                configHealth = deferHeavyWork ? BuildConfigHealthQuick() : BuildConfigHealth(),
-                importedCollection = BuildImportedCollectionPayload(),
-                logs = SafeGetRealLogs(),
-                userThemes = _themePackageLoader.Themes.Select(t => new
+            if (allowPrewarmed && status == null && deferHeavyWork && !deferModScan)
+            {
+                string? prewarmed = Interlocked.Exchange(ref _prewarmedInitialDataJson, null);
+                if (prewarmed != null)
                 {
-                    id = t.Id,
-                    displayName = t.DisplayName,
-                    logo = t.LogoVirtualPath,
-                    banner = t.BannerVirtualPath,
-                    bannerLayout = t.BannerLayout,
-                    css = t.CssBlock,
-                }).ToArray(),
-            };
+                    webView.CoreWebView2.PostWebMessageAsJson(prewarmed);
+                    StartupTrace.Mark($"SendDataToWeb(prewarmed) total={swTotal.ElapsedMilliseconds}ms json={prewarmed.Length / 1024}KB modCount={_prewarmedInitialDataModCount}");
+                    EnsureAppUpdateCheck();
+                    return;
+                }
+            }
 
-            long tRest = swTotal.ElapsedMilliseconds - tIni - tMods - tStats;
-            string json = JsonSerializer.Serialize(data, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            _prewarmedInitialDataJson = null;
+            string json = BuildUpdateDataJson(status, deferHeavyWork, deferModScan,
+                out int modCount, out long tIni, out long tMods, out long tStats, out long tRest);
             webView.CoreWebView2.PostWebMessageAsJson(json);
-            StartupTrace.Mark($"SendDataToWeb(deferHeavy={deferHeavyWork}, deferMods={deferModScan}) total={swTotal.ElapsedMilliseconds}ms ini={tIni} mods={tMods} stats={tStats} rest={tRest} json={json.Length / 1024}KB modCount={modsPayload.Count}");
+            StartupTrace.Mark($"SendDataToWeb(deferHeavy={deferHeavyWork}, deferMods={deferModScan}) total={swTotal.ElapsedMilliseconds}ms ini={tIni} mods={tMods} stats={tStats} rest={tRest} json={json.Length / 1024}KB modCount={modCount}");
             EnsureAppUpdateCheck();
         } catch (Exception ex) { LogError($"Failed to send data to web: {ex.Message}"); }
     }
 
-    private object SafeGetRealStats(List<object>? modsAlreadyListed = null)
+    private object SafeGetRealStats(IReadOnlyList<ModManager.ModListItem>? modsAlreadyListed = null)
     {
         try {
             string dataPath = Path.Combine(gamePath, "Data");
@@ -231,7 +316,8 @@ public partial class Form1
                             long size = GetDirectorySize(dataPath);
                             _cachedGameDataSizeBytes = size;
                             _cachedGameDataSizePath = dataPath;
-                            RunOnUiThreadSafe(() => SendDataToWeb(deferHeavyWork: true));
+                            if (_initialGetDataHandled)
+                                RunOnUiThreadSafe(() => SendDataToWeb(deferHeavyWork: true));
                         }
                         catch (Exception ex)
                         {
@@ -246,18 +332,13 @@ public partial class Form1
             }
 
             var mods = modsAlreadyListed ?? _modManager.GetModsList();
-            var enabledNames = new List<string>();
+            var enabledNames = new List<string>(mods.Count);
             foreach (var m in mods)
             {
-                try
-                {
-                    dynamic d = m;
-                    if ((string)d.status != "enabled") continue;
-                    string original = (string)d.originalName;
-                    if (IsConfigListKey(original) || IsCoreIniHealthKey(original)) continue;
-                    enabledNames.Add(original);
-                }
-                catch { }
+                if (!string.Equals(m.status, "enabled", StringComparison.Ordinal)) continue;
+                string original = m.originalName;
+                if (IsConfigListKey(original) || IsCoreIniHealthKey(original)) continue;
+                enabledNames.Add(original);
             }
             int enabledCount = enabledNames.Count;
             enabledNames.Sort(StringComparer.OrdinalIgnoreCase);
@@ -297,7 +378,7 @@ public partial class Form1
                     {
                         _activeModsSizeScanRunning = false;
                     }
-                    if (updated)
+                    if (updated && _initialGetDataHandled)
                         RunOnUiThreadSafe(() => SendDataToWeb(deferHeavyWork: true));
                 });
             }
@@ -327,7 +408,7 @@ public partial class Form1
     private void SetLeafAnim(bool xbox, int v) { if (xbox) xboxLeafAnim = v; else steamLeafAnim = v; }
     private void SetGamma(bool xbox, double v) { if (xbox) xboxGamma = v; else steamGamma = v; }
 
-    private Dictionary<string, object> SafeGetRealSettings()
+    private Dictionary<string, object> SafeGetRealSettings(object? prebuiltModPresets = null)
     {
         var s = new Dictionary<string, object>();
         s["steamPipboyRed"] = steamPipboyRed; s["steamPipboyGreen"] = steamPipboyGreen; s["steamPipboyBlue"] = steamPipboyBlue;
@@ -444,7 +525,7 @@ public partial class Form1
 
         try
         {
-            s["modPresets"] = GetModPresetsObjectForWeb();
+            s["modPresets"] = prebuiltModPresets ?? GetModPresetsObjectForWeb();
             s["activeModPreset"] = activeModPreset;
         }
         catch { }
@@ -672,10 +753,12 @@ public partial class Form1
         return changed;
     }
 
-    private List<object> SafeGetRealMods()
+    private List<ModManager.ModListItem> SafeGetRealMods()
     {
         var allMods = _modManager.GetModsList();
-        var enriched = allMods.Select(EnrichModWithUpdateCache).ToList();
+        var enriched = _modUpdateCache.Count == 0
+            ? allMods
+            : allMods.Select(EnrichModWithUpdateCache).ToList();
         
         if (activeProfile != "Default Profile")
         {
@@ -685,7 +768,7 @@ public partial class Form1
                 var allowed = new HashSet<string>(p.ProfileMods, StringComparer.OrdinalIgnoreCase);
                 return enriched.Where(m =>
                 {
-                    string key = (string)((dynamic)m).originalName;
+                    string key = m.originalName;
                     if (string.IsNullOrEmpty(key)) return false;
                     return key.StartsWith("CoreIni/", StringComparison.OrdinalIgnoreCase) || ProfileAllowsMod(allowed, key);
                 }).ToList();
@@ -695,45 +778,38 @@ public partial class Form1
         return enriched;
     }
 
-    private object EnrichModWithUpdateCache(object mod)
+    private ModManager.ModListItem EnrichModWithUpdateCache(ModManager.ModListItem mod)
     {
-        try
-        {
-            dynamic d = mod;
-            string key = d.originalName;
-            if (string.IsNullOrEmpty(key) || !_modUpdateCache.TryGetValue(key, out var cache))
-                return mod;
-
-            return new
-            {
-                originalName = (string)d.originalName,
-                name = (string)d.name,
-                author = (string)d.author,
-                version = (string)d.version,
-                details = (string)d.details,
-                status = (string)d.status,
-                type = (string)d.type,
-                isBundle = (bool)d.isBundle,
-                loadOrder = (int)d.loadOrder,
-                url = (string)(d.url ?? ""),
-                nexusModId = d.nexusModId,
-                nexusFileId = d.nexusFileId,
-                nexusFileVersion = (string)(d.nexusFileVersion ?? ""),
-                nexusFileUploaded = d.nexusFileUploaded,
-                hasUpdate = cache.HasUpdate,
-                isUnverifiedLink = cache.IsUnverifiedLink,
-                latestFileId = cache.LatestFileId,
-                latestVersion = cache.LatestVersion,
-                latestFileName = cache.LatestFileName,
-                latestUploaded = cache.LatestUploaded,
-                files = d.files,
-                bundlePartners = mod.GetType().GetProperty("bundlePartners")?.GetValue(mod)
-            };
-        }
-        catch
-        {
+        string key = mod.originalName;
+        if (string.IsNullOrEmpty(key) || !_modUpdateCache.TryGetValue(key, out var cache))
             return mod;
-        }
+
+        return new ModManager.ModListItem
+        {
+            originalName = mod.originalName,
+            name = mod.name,
+            author = mod.author,
+            version = mod.version,
+            details = mod.details,
+            status = mod.status,
+            type = mod.type,
+            isBundle = mod.isBundle,
+            isLoose = mod.isLoose,
+            loadOrder = mod.loadOrder,
+            url = mod.url,
+            nexusModId = mod.nexusModId,
+            nexusFileId = mod.nexusFileId,
+            nexusFileVersion = mod.nexusFileVersion,
+            nexusFileUploaded = mod.nexusFileUploaded,
+            hasUpdate = cache.HasUpdate,
+            isUnverifiedLink = cache.IsUnverifiedLink,
+            latestFileId = cache.LatestFileId,
+            latestVersion = cache.LatestVersion,
+            latestFileName = cache.LatestFileName,
+            latestUploaded = cache.LatestUploaded,
+            files = mod.files,
+            bundlePartners = mod.bundlePartners
+        };
     }
 
     private object SafeGetRealLogs()
@@ -810,8 +886,13 @@ public partial class Form1
     {
         try
         {
-            if (!File.Exists(settingsPath)) return;
-            string json = await Task.Run(() => File.ReadAllText(settingsPath)).ConfigureAwait(true);
+            string? json = _preloadedSettingsJson;
+            _preloadedSettingsJson = null;
+            if (json == null)
+            {
+                if (!File.Exists(settingsPath)) return;
+                json = await Task.Run(() => File.ReadAllText(settingsPath)).ConfigureAwait(false);
+            }
             ApplySettingsFromJson(json);
         }
         catch (Exception ex) { LogError($"LoadSettings Error: {ex.Message}"); }
@@ -1143,24 +1224,27 @@ public partial class Form1
             else
                 LoadModPresetsForBranch(false);
             
-            if (string.IsNullOrEmpty(steamGamePath) && !string.IsNullOrEmpty(gamePath) && 
-                _platformManager.CurrentPlatform == GamePlatform.Steam && 
-                !_platformManager.IsPts &&
-                !gamePath.Contains("XboxGames", StringComparison.OrdinalIgnoreCase) &&
-                !PlatformManager.LooksLikePtsGamePath(gamePath)) 
+            var detectedGamePathPlatform = PlatformManager.TryDetectPlatformFromGamePath(gamePath);
+            if (string.IsNullOrEmpty(steamGamePath) && !string.IsNullOrEmpty(gamePath) &&
+                detectedGamePathPlatform != GamePlatform.Xbox &&
+                !PlatformManager.LooksLikePtsGamePath(gamePath) &&
+                ((_platformManager.CurrentPlatform == GamePlatform.Steam && !_platformManager.IsPts) ||
+                 detectedGamePathPlatform == GamePlatform.Steam))
             {
                 steamGamePath = gamePath;
             }
 
             if (string.IsNullOrEmpty(ptsGamePath) && !string.IsNullOrEmpty(gamePath) &&
-                _platformManager.CurrentPlatform == GamePlatform.Steam &&
-                (_platformManager.IsPts || PlatformManager.LooksLikePtsGamePath(gamePath)))
+                detectedGamePathPlatform != GamePlatform.Xbox &&
+                ((_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts) ||
+                 PlatformManager.LooksLikePtsGamePath(gamePath)))
             {
                 ptsGamePath = gamePath;
             }
-            
-            if (string.IsNullOrEmpty(xboxGamePath) && !string.IsNullOrEmpty(gamePath) && 
-                (_platformManager.CurrentPlatform == GamePlatform.Xbox || gamePath.Contains("XboxGames", StringComparison.OrdinalIgnoreCase) || gamePath.Contains("WindowsApps")))
+
+            if (string.IsNullOrEmpty(xboxGamePath) && !string.IsNullOrEmpty(gamePath) &&
+                detectedGamePathPlatform != GamePlatform.Steam &&
+                (_platformManager.CurrentPlatform == GamePlatform.Xbox || detectedGamePathPlatform == GamePlatform.Xbox))
             {
                 xboxGamePath = gamePath;
             }
@@ -1171,34 +1255,53 @@ public partial class Form1
             if (string.IsNullOrEmpty(steamLocalPath) && !string.IsNullOrEmpty(localAppDataPath)) steamLocalPath = localAppDataPath;
             if (string.IsNullOrEmpty(xboxLocalPath) && !string.IsNullOrEmpty(localAppDataPath)) xboxLocalPath = localAppDataPath;
 
-            if (string.IsNullOrEmpty(steamStringsPath) && !string.IsNullOrEmpty(stringsPath) && !_platformManager.IsPts)
+            var detectedStringsPlatform = PlatformManager.TryDetectPlatformFromGamePath(stringsPath);
+            if (string.IsNullOrEmpty(steamStringsPath) && !string.IsNullOrEmpty(stringsPath) &&
+                _platformManager.CurrentPlatform == GamePlatform.Steam && !_platformManager.IsPts &&
+                detectedStringsPlatform != GamePlatform.Xbox && !PlatformManager.LooksLikePtsGamePath(stringsPath))
+            {
                 steamStringsPath = stringsPath;
-            if (string.IsNullOrEmpty(ptsStringsPath) && !string.IsNullOrEmpty(stringsPath) && _platformManager.IsPts)
+            }
+            if (string.IsNullOrEmpty(ptsStringsPath) && !string.IsNullOrEmpty(stringsPath) &&
+                _platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts &&
+                detectedStringsPlatform != GamePlatform.Xbox)
+            {
                 ptsStringsPath = stringsPath;
-            if (string.IsNullOrEmpty(xboxStringsPath) && !string.IsNullOrEmpty(stringsPath)) xboxStringsPath = stringsPath;
+            }
+            if (string.IsNullOrEmpty(xboxStringsPath) && !string.IsNullOrEmpty(stringsPath) &&
+                _platformManager.CurrentPlatform == GamePlatform.Xbox &&
+                detectedStringsPlatform != GamePlatform.Steam)
+            {
+                xboxStringsPath = stringsPath;
+            }
 
             if (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts)
             {
-                if (!string.IsNullOrEmpty(ptsGamePath)) gamePath = ptsGamePath;
-                else if (string.IsNullOrEmpty(gamePath))
-                {
-                    ptsGamePath = _platformManager.GetDefaultPtsGamePath();
-                    gamePath = ptsGamePath;
-                }
-                if (!string.IsNullOrEmpty(ptsStringsPath))
-                    stringsPath = ptsStringsPath;
-                else if (!string.IsNullOrEmpty(gamePath))
-                    stringsPath = GetDefaultStringsPathFromGamePath(gamePath);
+                ptsGamePath = _platformManager.ResolveGamePathForPlatform(GamePlatform.Steam, true, ptsGamePath);
+                gamePath = ptsGamePath;
+                ptsStringsPath = PlatformManager.ResolveStringsPathForPlatform(GamePlatform.Steam, true, ptsStringsPath, gamePath);
+                stringsPath = ptsStringsPath;
             }
-            else if (_platformManager.CurrentPlatform == GamePlatform.Steam && !string.IsNullOrEmpty(steamStringsPath))
+            else if (_platformManager.CurrentPlatform == GamePlatform.Steam)
+            {
+                steamGamePath = _platformManager.ResolveGamePathForPlatform(
+                    GamePlatform.Steam,
+                    false,
+                    !string.IsNullOrEmpty(steamGamePath) ? steamGamePath : gamePath);
+                gamePath = steamGamePath;
+                steamStringsPath = PlatformManager.ResolveStringsPathForPlatform(GamePlatform.Steam, false, steamStringsPath, gamePath);
                 stringsPath = steamStringsPath;
-            else if (_platformManager.CurrentPlatform == GamePlatform.Xbox && !string.IsNullOrEmpty(xboxStringsPath))
+            }
+            else
+            {
+                xboxGamePath = _platformManager.ResolveGamePathForPlatform(
+                    GamePlatform.Xbox,
+                    false,
+                    !string.IsNullOrEmpty(xboxGamePath) ? xboxGamePath : gamePath);
+                gamePath = xboxGamePath;
+                xboxStringsPath = PlatformManager.ResolveStringsPathForPlatform(GamePlatform.Xbox, false, xboxStringsPath, gamePath);
                 stringsPath = xboxStringsPath;
-
-            if (_platformManager.CurrentPlatform == GamePlatform.Steam && !_platformManager.IsPts && string.IsNullOrEmpty(gamePath)) 
-                 gamePath = steamGamePath;
-            else if (_platformManager.CurrentPlatform == GamePlatform.Xbox && string.IsNullOrEmpty(gamePath))
-                 gamePath = xboxGamePath;
+            }
 
             _settingsApplied = true;
         } catch (Exception ex) { LogError($"ApplySettingsFromJson Error: {ex.Message}"); }
@@ -1406,8 +1509,8 @@ public partial class Form1
     private List<string> GetEnabledModKeysForProfile()
     {
         return _modManager.GetModsList()
-            .Where(m => string.Equals((string)((dynamic)m).status, "enabled", StringComparison.OrdinalIgnoreCase))
-            .Select(m => (string)((dynamic)m).originalName)
+            .Where(m => string.Equals(m.status, "enabled", StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.originalName)
             .Where(k => !string.IsNullOrWhiteSpace(k) && !IsCoreIniHealthKey(k))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -1523,7 +1626,7 @@ public partial class Form1
         }
         else if (activeProfile == "Default Profile")
         {
-             p.ProfileMods = allMods.Select(m => (string)((dynamic)m).originalName).ToList();
+             p.ProfileMods = allMods.Select(m => m.originalName).ToList();
         }
         else
         {
@@ -1531,8 +1634,8 @@ public partial class Form1
         }
         
         p.EnabledMods = allMods
-            .Where(m => (string)((dynamic)m).status == "enabled")
-            .Select(m => (string)((dynamic)m).originalName)
+            .Where(m => m.status == "enabled")
+            .Select(m => m.originalName)
             .ToList();
             
         return p;
@@ -1874,6 +1977,7 @@ public partial class Form1
     {
         public List<string> Mods { get; set; } = new();
         public List<string> Enabled { get; set; } = new();
+        public List<string> LoadOrder { get; set; } = new();
         public bool ReceiveUpdates { get; set; }
     }
 
@@ -1883,9 +1987,9 @@ public partial class Form1
     {
         return new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
         {
-            [DefaultModPresetName] = new { mods = Array.Empty<string>(), enabled = Array.Empty<string>(), receiveUpdates = false },
-            ["Preset 1"] = new { mods = Array.Empty<string>(), enabled = Array.Empty<string>(), receiveUpdates = false },
-            ["Preset 2"] = new { mods = Array.Empty<string>(), enabled = Array.Empty<string>(), receiveUpdates = false },
+            [DefaultModPresetName] = new { mods = Array.Empty<string>(), enabled = Array.Empty<string>(), loadOrder = Array.Empty<string>(), receiveUpdates = false },
+            ["Preset 1"] = new { mods = Array.Empty<string>(), enabled = Array.Empty<string>(), loadOrder = Array.Empty<string>(), receiveUpdates = false },
+            ["Preset 2"] = new { mods = Array.Empty<string>(), enabled = Array.Empty<string>(), loadOrder = Array.Empty<string>(), receiveUpdates = false },
         };
     }
 
@@ -2020,9 +2124,14 @@ public partial class Form1
                 string name = (string)m.originalName;
                 if (string.IsNullOrWhiteSpace(name)) continue;
                 if (AppPaths.IsProtectedCoreIniListKey(name)) continue;
-                preset.Mods.Add(name);
-                if ((string)m.status == "enabled")
-                    preset.Enabled.Add(name);
+                string normalized = NormalizePresetModKey(name);
+                if (string.IsNullOrWhiteSpace(normalized)) continue;
+                if (!preset.Mods.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+                    preset.Mods.Add(normalized);
+                if (!preset.LoadOrder.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+                    preset.LoadOrder.Add(normalized);
+                if ((string)m.status == "enabled" && !preset.Enabled.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+                    preset.Enabled.Add(normalized);
             }
         }
         catch (Exception ex)
@@ -2051,6 +2160,15 @@ public partial class Form1
                 {
                     string? n = item.GetString();
                     if (!string.IsNullOrWhiteSpace(n)) state.Enabled.Add(n);
+                }
+        }
+        if (el.TryGetProperty("loadOrder", out var lo) || el.TryGetProperty("LoadOrder", out lo))
+        {
+            if (lo.ValueKind == JsonValueKind.Array)
+                foreach (var item in lo.EnumerateArray())
+                {
+                    string? n = item.GetString();
+                    if (!string.IsNullOrWhiteSpace(n)) state.LoadOrder.Add(n);
                 }
         }
         if (el.TryGetProperty("receiveUpdates", out var ru) || el.TryGetProperty("ReceiveUpdates", out ru))

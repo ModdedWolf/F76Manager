@@ -4306,6 +4306,14 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     min-width: 0;
     text-align: left;
 }
+.esp-entry-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: var(--swatch, #26ff59);
+    flex-shrink: 0;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
 .esp-part {
     display: flex;
     flex-wrap: wrap;

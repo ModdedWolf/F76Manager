@@ -285,16 +285,23 @@ export class App {
             }
             this._pendingMessages = [];
 
-            translator.init().then(() => {
+            if (translator.initSyncIfReady()) {
                 this._translationsReady = true;
-                this.bootMark('translator ready');
+                this.bootMark('translator ready (sync)');
                 this.translateStaticElements();
                 this.finishInitialPaint();
-            }).catch(e => {
-                console.error("[Init] Translator failed:", e);
-                this._translationsReady = true;
-                this.finishInitialPaint();
-            });
+            } else {
+                translator.init().then(() => {
+                    this._translationsReady = true;
+                    this.bootMark('translator ready');
+                    this.translateStaticElements();
+                    this.finishInitialPaint();
+                }).catch(e => {
+                    console.error("[Init] Translator failed:", e);
+                    this._translationsReady = true;
+                    this.finishInitialPaint();
+                });
+            }
 
             setTimeout(() => {
                 if (!this.realData) {
@@ -728,6 +735,15 @@ export class App {
                     data = { ...data, mods: source.mods, stats: source.stats, modsDeferred: false };
                 }
             }
+            if (!this.hasRenderedInitially) {
+                if (this._updateDataFlushHandle) {
+                    clearTimeout(this._updateDataFlushHandle);
+                    this._updateDataFlushHandle = null;
+                }
+                this._pendingUpdateData = null;
+                this._applyUpdateData(data);
+                return;
+            }
             this._pendingUpdateData = data;
             if (this._updateDataFlushHandle) return;
 
@@ -755,6 +771,18 @@ export class App {
     }
 
     _applyUpdateData(data) {
+        if (this._pendingPresetSwitch) {
+            const pending = this._pendingPresetSwitch;
+            const age = Date.now() - (pending.at || 0);
+            const incomingPreset = String(data?.activeModPreset || '');
+            if (age > 10000) {
+                this._pendingPresetSwitch = null;
+            } else if (incomingPreset.toLowerCase() === String(pending.name || '').toLowerCase()) {
+                this._pendingPresetSwitch = null;
+            } else {
+                return;
+            }
+        }
         const firstData = !this.hasRenderedInitially;
         const tApply = performance.now();
         if (data.userThemes) registerUserThemesFromHost(data.userThemes, { authoritative: true });
@@ -1721,5 +1749,8 @@ window.modsManager = window.app.sections?.mods;
 
 document.addEventListener('DOMContentLoaded', () => {
     applyModTypeBadgeStylesheet();
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        try { window.lucide.createIcons(); } catch (_) { }
+    }
     window.app.init();
 });

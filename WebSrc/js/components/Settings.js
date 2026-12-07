@@ -370,6 +370,10 @@ export class Settings {
 
         const ms = data.managerSettings || {};
         const last = this._lastAppliedManagerSettings || {};
+        const platformChanged =
+            (this._lastAppliedPlatform !== undefined && data.platform !== this._lastAppliedPlatform) ||
+            (this._lastAppliedSteamBranch !== undefined && data.steamBranch !== this._lastAppliedSteamBranch);
+        const PLATFORM_PATH_KEYS = new Set(['gamePath', 'documentsPath', 'localAppDataPath', 'stringsPath']);
         const toggleDefaults = {
             minimizeToTray: false,
             uiAnimations: true,
@@ -414,7 +418,11 @@ export class Settings {
         Settings.PATHS.forEach(p => {
             const el = document.getElementById(p.id);
             const next = hostVal(p.key, '');
-            if (shouldApply(el, last[p.key], next)) el.value = next;
+            if (el && platformChanged && PLATFORM_PATH_KEYS.has(p.key)) {
+                el.value = String(next ?? '');
+            } else if (shouldApply(el, last[p.key], next)) {
+                el.value = next;
+            }
         });
 
         Settings.TOGGLES.forEach(p => {
@@ -456,6 +464,8 @@ export class Settings {
         }
 
         this._lastAppliedManagerSettings = { ...ms };
+        this._lastAppliedPlatform = data.platform;
+        this._lastAppliedSteamBranch = data.steamBranch;
     }
 
     static nexusControlsHtml(hasNexus) {
@@ -495,6 +505,10 @@ export class Settings {
     onMount(data) {
         if (data?.managerSettings) {
             this._lastAppliedManagerSettings = { ...data.managerSettings };
+        }
+        if (data) {
+            this._lastAppliedPlatform = data.platform;
+            this._lastAppliedSteamBranch = data.steamBranch;
         }
 
         document.querySelectorAll('[data-settings-tab]').forEach(btn => {

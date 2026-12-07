@@ -23,8 +23,42 @@ public partial class ModManager
     private static string ConfigMergeBackupRoot =>
         Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Backups", "ConfigMerges");
 
+    public sealed class ModListItem
+    {
+        public string originalName { get; set; } = "";
+        public string name { get; set; } = "";
+        public string author { get; set; } = "";
+        public string version { get; set; } = "";
+        public string details { get; set; } = "";
+        public string status { get; set; } = "";
+        public string type { get; set; } = "";
+        public bool isBundle { get; set; }
+        public bool isLoose { get; set; }
+        public int loadOrder { get; set; }
+        public string url { get; set; } = "";
+        public long? nexusModId { get; set; }
+        public long? nexusFileId { get; set; }
+        public string nexusFileVersion { get; set; } = "";
+        public long? nexusFileUploaded { get; set; }
+        public List<string> files { get; set; } = new();
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public List<string>? bundlePartners { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? hasUpdate { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? isUnverifiedLink { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public long? latestFileId { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? latestVersion { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? latestFileName { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public long? latestUploaded { get; set; }
+    }
+
     private readonly object _modsListCacheLock = new();
-    private List<object>? _modsListCache;
+    private List<ModListItem>? _modsListCache;
     private string? _modsListCacheKey;
 
     public bool LastImportReportedIssue { get; private set; }
@@ -1527,8 +1561,44 @@ public partial class ModManager
 
     public bool ToggleModEnabled(string fileName, bool enabled, out string? errorMessage)
     {
-        errorMessage = null;
+        return ToggleModEnabledInternal(fileName, enabled, out errorMessage, sharedMetadata: null, deferFlush: false);
+    }
+
+    public int ToggleModsBatch(IReadOnlyList<(string FileName, bool Enabled)> operations, Action<string, bool, string>? onError = null)
+    {
+        if (operations == null || operations.Count == 0) return 0;
+
         var metadata = LoadMetadata();
+        int changed = 0;
+        foreach (var (fileName, enabled) in operations)
+        {
+            if (ToggleModEnabledInternal(fileName, enabled, out string? err, sharedMetadata: metadata, deferFlush: true))
+            {
+                changed++;
+            }
+            else if (!string.IsNullOrWhiteSpace(err))
+            {
+                onError?.Invoke(fileName, enabled, err);
+            }
+        }
+
+        if (changed > 0)
+        {
+            SaveMetadata(metadata);
+            SyncArchiveListToCustomIni();
+        }
+        return changed;
+    }
+
+    private bool ToggleModEnabledInternal(
+        string fileName,
+        bool enabled,
+        out string? errorMessage,
+        Dictionary<string, ModMetadata>? sharedMetadata,
+        bool deferFlush)
+    {
+        errorMessage = null;
+        var metadata = sharedMetadata ?? LoadMetadata();
         
         string cleanFileName = fileName;
         if (cleanFileName.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase))
@@ -1694,8 +1764,11 @@ public partial class ModManager
                 }
             }
 
-            SaveMetadata(metadata);
-            SyncArchiveListToCustomIni();
+            if (!deferFlush)
+            {
+                SaveMetadata(metadata);
+                SyncArchiveListToCustomIni();
+            }
         } else {
             errorMessage = moveError;
             _logger($"[ERROR] Toggle mod failed: {moveError}");
@@ -1908,7 +1981,7 @@ public partial class ModManager
             .ToList();
     }
 
-    public List<object> GetModsList()
+    public List<ModListItem> GetModsList()
     {
         var cacheKey = GetModsListCacheKey();
         lock (_modsListCacheLock)
@@ -1917,7 +1990,7 @@ public partial class ModManager
                 return _modsListCache;
         }
 
-        var mods = new List<object>();
+        var mods = new List<ModListItem>();
         var metadata = LoadMetadata();
         bool metadataChanged = false;
 
@@ -2044,15 +2117,34 @@ public partial class ModManager
 
         if (Directory.Exists(AppPaths.DisabledModsPath))
         {
+            var activeFlatNames = new HashSet<string>(
+                files.Where(f => !f.Contains('/') &&
+                                 (f.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase) ||
+                                  f.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) ||
+                                  f.EndsWith(".esp", StringComparison.OrdinalIgnoreCase))),
+                StringComparer.OrdinalIgnoreCase);
+            var activeConfigKeys = new HashSet<string>(
+                files.Select(NormalizeMetadataKey),
+                StringComparer.OrdinalIgnoreCase);
+
             var dFiles = Directory.GetFiles(AppPaths.DisabledModsPath, "*.*")
-                .Where(f => f.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase) || 
-                            f.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) || 
+                .Where(f => f.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase) ||
+                            f.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) ||
                             f.EndsWith(".esp", StringComparison.OrdinalIgnoreCase))
+                .Where(f =>
+                {
+                    string fn = Path.GetFileName(f);
+                    return !activeFlatNames.Contains(fn) && !sharedBundleNames.Contains(fn);
+                })
                 .Select(f => $"Disabled/{Path.GetFileName(f)}")
                 .ToList();
             foreach (var configKey in EnumerateDisabledLooseConfigListKeys())
             {
-                if (!dFiles.Contains(configKey, StringComparer.OrdinalIgnoreCase))
+                string cleanCfg = configKey.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase)
+                    ? configKey.Substring("Disabled/".Length)
+                    : configKey;
+                if (activeConfigKeys.Contains(cleanCfg)) continue;
+                if (!dFiles.Any(x => string.Equals(x, configKey, StringComparison.OrdinalIgnoreCase)))
                     dFiles.Add(configKey);
             }
             files.AddRange(dFiles);
@@ -2243,11 +2335,11 @@ public partial class ModManager
                 ? meta.NexusFileVersion.Trim()
                 : (!string.IsNullOrWhiteSpace(meta.Version) && meta.Version != "1.0" ? meta.Version.Trim() : meta.Version);
 
-            mods.Add(new {
+            mods.Add(new ModListItem {
                 originalName = normalizedFile, 
                 name = resolvedDisplayName,
-                author = meta.Author,
-                version = displayVersion,
+                author = meta.Author ?? "",
+                version = displayVersion ?? "",
                 details = meta.Details ?? "",
                 status = isActuallyEnabled ? "enabled" : "disabled",
                 type = isLoose
@@ -2266,6 +2358,8 @@ public partial class ModManager
             });
         }
 
+        var existingOriginalNames = new HashSet<string>(mods.Select(m => m.originalName), StringComparer.OrdinalIgnoreCase);
+
         foreach (var kvp in metadata)
         {
             string looseKey = NormalizeMetadataKey(kvp.Key);
@@ -2273,7 +2367,7 @@ public partial class ModManager
             bool isLooseEntry = (kvp.Value?.IsLoose == true) ||
                                 looseKey.StartsWith("Loose/", StringComparison.OrdinalIgnoreCase);
             if (!isLooseEntry || kvp.Value == null) continue;
-            if (mods.Any(m => string.Equals((string)((dynamic)m).originalName, looseKey, StringComparison.OrdinalIgnoreCase)))
+            if (!existingOriginalNames.Add(looseKey))
                 continue;
 
             var meta = kvp.Value;
@@ -2286,11 +2380,11 @@ public partial class ModManager
                 : (!string.IsNullOrWhiteSpace(meta.Version) && meta.Version != "1.0" ? meta.Version.Trim() : meta.Version);
 
             bool showAsLoose = FilesHavePackableLooseAssets(meta.Files) || FilesAreOnlyStringMods(meta.Files);
-            mods.Add(new {
+            mods.Add(new ModListItem {
                 originalName = looseKey,
                 name = resolvedDisplayName,
-                author = meta.Author,
-                version = displayVersion,
+                author = meta.Author ?? "",
+                version = displayVersion ?? "",
                 details = meta.Details ?? "",
                 status = meta.IsEnabled ? "enabled" : "disabled",
                 type = ResolvePackedModListType(meta, looseKey),
@@ -2313,7 +2407,7 @@ public partial class ModManager
 
         SyncEnabledStealthShader();
 
-        mods = mods.OrderBy(m => ((dynamic)m).loadOrder).ThenBy(m => ((dynamic)m).name).ToList();
+        mods = mods.OrderBy(m => m.loadOrder).ThenBy(m => m.name, StringComparer.OrdinalIgnoreCase).ToList();
 
         lock (_modsListCacheLock)
         {
@@ -5149,7 +5243,7 @@ public partial class ModManager
     public int DeleteAllMods()
     {
         var names = GetModsList()
-            .Select(m => (string)((dynamic)m).originalName)
+            .Select(m => m.originalName)
             .Where(n => !string.IsNullOrWhiteSpace(n))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
