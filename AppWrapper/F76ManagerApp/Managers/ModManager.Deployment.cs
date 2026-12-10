@@ -343,8 +343,7 @@ public partial class ModManager
                         }
                     }
 
-                    if (normalizedPath.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase) &&
-                        IsGameRootInjectorName(Path.GetFileName(normalizedPath)))
+                    if (normalizedPath.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase))
                     {
                         string injFn = Path.GetFileName(normalizedPath);
                         try
@@ -354,7 +353,7 @@ public partial class ModManager
                                 if (!Directory.Exists(AppPaths.ManagedStagingGameRootPath))
                                     Directory.CreateDirectory(AppPaths.ManagedStagingGameRootPath);
                                 string stagedDest = Path.Combine(AppPaths.ManagedStagingGameRootPath, injFn);
-                                string srcDisabled = Path.Combine(AppPaths.DisabledModsPath, injFn);
+                                string srcDisabled = GetDisabledGameRootFilePath(injFn);
                                 string srcStaged = stagedDest;
                                 string? copyFrom = null;
                                 if (File.Exists(srcDisabled))
@@ -367,31 +366,31 @@ public partial class ModManager
                                      new FileInfo(copyFrom).Length != new FileInfo(stagedDest).Length))
                                 {
                                     File.Copy(copyFrom, stagedDest, true);
-                                    _logger($"[DEPLOY] Staged game-root injector: {injFn}");
+                                    _logger($"[DEPLOY] Staged game-root file: {injFn}");
                                 }
                             }
                             else if (!string.IsNullOrEmpty(AppPaths.GameInstallRoot))
                             {
                                 string liveDest = Path.Combine(AppPaths.GameInstallRoot, injFn);
-                                string dis = Path.Combine(AppPaths.DisabledModsPath, injFn);
+                                string dis = GetDisabledGameRootFilePath(injFn);
                                 string staged = Path.Combine(AppPaths.ManagedStagingGameRootPath, injFn);
                                 if (File.Exists(dis) &&
                                     (!File.Exists(liveDest) ||
                                      new FileInfo(dis).Length != new FileInfo(liveDest).Length))
                                 {
                                     File.Copy(dis, liveDest, true);
-                                    _logger($"[DEPLOY] Placed game-root injector from Disabled Mods: {injFn}");
+                                    _logger($"[DEPLOY] Placed game-root file from Disabled Mods: {injFn}");
                                 }
                                 else if (!File.Exists(liveDest) && File.Exists(staged))
                                 {
                                     File.Copy(staged, liveDest, true);
-                                    _logger($"[DEPLOY] Placed game-root injector from staging: {injFn}");
+                                    _logger($"[DEPLOY] Placed game-root file from staging: {injFn}");
                                 }
                             }
                         }
                         catch (Exception ex)
                         {
-                            _logger($"[ERROR] Failed to sync game-root injector {injFn}: {ex.Message}");
+                            _logger($"[ERROR] Failed to sync game-root file {injFn}: {ex.Message}");
                         }
 
                         processedFiles.Add(normalizedPath);
@@ -472,7 +471,7 @@ public partial class ModManager
                     EnsureModDirectories(AppPaths.DataPath, metadata[key].Directories);
                 }
 
-                if (IsGameRootInjectorListPath(modName.Replace("\\", "/")))
+                if (IsGameRootModListPath(modName.Replace("\\", "/")))
                 {
                     filesResult.Add($"GameRoot/{Path.GetFileName(modName.Replace("\\", "/"))}");
                 }
@@ -507,6 +506,7 @@ public partial class ModManager
                     if (!File.Exists(sourcePath))
                     {
                         if (ConfigFileMerger.IsLooseConfigExtension(Path.GetExtension(normalizedPath)) &&
+                            !IsGameRootListEntry(normalizedPath) &&
                             TryResolveMissingStagedConfig(normalizedPath, out string foundRel, out string foundAbs))
                         {
                             _logger($"[MANAGED] Resolved missing config '{normalizedPath}' -> '{foundRel}'");
@@ -823,6 +823,9 @@ public partial class ModManager
         if (string.IsNullOrEmpty(relativePath)) return false;
         if (relativePath.Replace("\\", "/").StartsWith("CoreIni/", StringComparison.OrdinalIgnoreCase))
             return false;
+        // Game-folder DLL mods (and their configs) tracked under GameRoot/ are always mod files.
+        if (IsGameRootListEntry(relativePath))
+            return false;
         string name = Path.GetFileName(relativePath);
 
         if (name.Equals("Fallout76Custom.ini", StringComparison.OrdinalIgnoreCase)) return false;
@@ -971,8 +974,7 @@ public partial class ModManager
                     continue;
                 }
 
-                if (normalizedPath.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase) &&
-                    IsGameRootInjectorName(Path.GetFileName(normalizedPath)))
+                if (normalizedPath.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase))
                 {
                     processedFiles.Add(normalizedPath);
                     continue;

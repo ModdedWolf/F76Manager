@@ -4978,7 +4978,14 @@ public partial class Form1
             string gameInstallSrc = Path.Combine(extractRoot, "GameInstall");
             if (Directory.Exists(gameInstallSrc))
             {
-                CopyDirectoryContentsRecursive(gameInstallSrc, AppPaths.DisabledModsPath);
+                // Game-folder files land in Disabled Mods; applying the preset enables the ones it wants.
+                foreach (string file in Directory.GetFiles(gameInstallSrc, "*", SearchOption.TopDirectoryOnly))
+                {
+                    string dest = ModManager.GetDisabledGameRootFilePath(Path.GetFileName(file));
+                    string? destParent = Path.GetDirectoryName(dest);
+                    if (!string.IsNullOrEmpty(destParent)) Directory.CreateDirectory(destParent);
+                    File.Copy(file, dest, true);
+                }
             }
 
             if (incomingMetadata != null && incomingMetadata.Count > 0)
@@ -5198,7 +5205,11 @@ public partial class Form1
             if (rel.Length == 0) continue;
             if (rel.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase))
             {
-                if (packFiles.ContainsKey("GameInstall/" + Path.GetFileName(rel))) shipped.Add(rel);
+                string fn = Path.GetFileName(rel);
+                if (packFiles.ContainsKey("GameInstall/" + fn) ||
+                    packFiles.ContainsKey("GameRoot/" + fn) ||
+                    (ModManager.IsGameRootInjectorName(fn) && packFiles.ContainsKey(fn)))
+                    shipped.Add(rel);
                 continue;
             }
             if (packFiles.TryGetValue(rel, out var actual)
@@ -8830,7 +8841,7 @@ public partial class Form1
                     string rel = key.Substring("GameRoot/".Length);
                     string srcFile = Path.Combine(src.gameRoot, rel.Replace('/', Path.DirectorySeparatorChar));
                     if (!File.Exists(srcFile))
-                        srcFile = Path.Combine(AppPaths.DisabledModsPath, "GameRoot", rel.Replace('/', Path.DirectorySeparatorChar));
+                        srcFile = ModManager.GetDisabledGameRootFilePath(rel);
                     if (File.Exists(srcFile) && !string.IsNullOrWhiteSpace(dst.gameRoot))
                     {
                         string dstFile = Path.Combine(dst.gameRoot, rel.Replace('/', Path.DirectorySeparatorChar));
@@ -10860,6 +10871,7 @@ public partial class Form1
   "deploy_failed": "Deployment failed: {0}",
   "delete_default_profile_error": "Cannot delete Default Profile.",
   "import_no_valid_files": "Import failed: No valid mod files found (or all were duplicates).",
+  "dll_conflicts_game_file": "'{0}' is already in your game folder and isn't managed by F76 Manager, so it was not replaced.",
   "config_health_header": "Configuration Health",
   "health_no_conflicts": "No conflicts detected in your current load order.",
   "health_status_ready": "Ready",

@@ -373,6 +373,7 @@
   "bundle_add_files_failed": "번들에 파일을 추가하지 못했습니다: {0}",
   "vanilla_file_backed_up": "{0}이(가) 게임 파일 {1}을(를) 대체합니다. 원본은 백업했습니다.",
   "vanilla_backup_stale": "'{0}'을(를) 백업한 뒤 게임이 업데이트되었습니다. 복원하려면 Steam에서 게임 파일을 검증하세요.",
+  "dll_conflicts_game_file": "'{0}'이(가) 이미 게임 폴더에 있으며 F76 Manager에서 관리하지 않으므로 대체하지 않았습니다.",
   "theme_preview_notice": "테마 미리보기 — 샘플 레이아웃만 표시됩니다(모드 목록과 연결되지 않음)",
   "theme_preview_notice_short": "테마 미리보기용 샘플 레이아웃입니다",
   "theme_preview_unavailable": "미리보기 자리 표시자를 사용할 수 없습니다."

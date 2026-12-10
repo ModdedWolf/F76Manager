@@ -1200,6 +1200,7 @@
     "bundle_add_files_failed": "Impossibile aggiungere file al bundle: {0}",
     "vanilla_file_backed_up": "{0} sostituisce il file di gioco {1}; l’originale è stato salvato in backup.",
     "vanilla_backup_stale": "Il gioco è stato aggiornato dopo il backup di '{0}'. Verifica i file di gioco in Steam per ripristinarlo.",
+    "dll_conflicts_game_file": "'{0}' è già nella cartella del gioco e non è gestito da F76 Manager, quindi non è stato sostituito.",
     "theme_preview_notice": "Anteprima del tema — solo un layout di esempio (non collegato all’elenco delle mod)",
     "theme_preview_notice_short": "Layout di esempio solo per l’anteprima del tema",
     "theme_preview_unavailable": "Segnaposto dell’anteprima non disponibile.",

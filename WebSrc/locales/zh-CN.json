@@ -1200,6 +1200,7 @@
     "bundle_add_files_failed": "向捆绑包添加文件失败：{0}",
     "vanilla_file_backed_up": "{0} 会替换游戏文件 {1}；原文件已备份。",
     "vanilla_backup_stale": "自备份“{0}”后游戏已更新。请在 Steam 中验证游戏文件以还原它。",
+    "dll_conflicts_game_file": "“{0}”已在游戏文件夹中，且不受 F76 Manager 管理，因此未替换。",
     "theme_preview_notice": "主题预览 — 仅为示例布局（未连接到你的模组列表）",
     "theme_preview_notice_short": "仅用于主题预览的示例布局",
     "theme_preview_unavailable": "预览占位内容不可用。",

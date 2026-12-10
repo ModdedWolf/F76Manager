@@ -330,7 +330,7 @@ public partial class ModManager
         string bareNorm = norm.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase)
             ? norm.Substring("Disabled/".Length)
             : norm;
-        if (IsGameRootInjectorListPath(norm) ||
+        if (IsGameRootListEntry(norm) ||
             bareNorm.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase) ||
             bareNorm.StartsWith("Strings/", StringComparison.OrdinalIgnoreCase) ||
             bareNorm.StartsWith("CoreIni/", StringComparison.OrdinalIgnoreCase) ||

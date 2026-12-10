@@ -378,6 +378,7 @@
   "bundle_add_files_failed": "No se pudieron añadir archivos al bundle: {0}",
   "vanilla_file_backed_up": "{0} reemplaza el archivo del juego {1}; el original se ha respaldado.",
   "vanilla_backup_stale": "El juego se actualizó desde que se respaldó '{0}'. Verifica los archivos del juego en Steam para restaurarlo.",
+  "dll_conflicts_game_file": "'{0}' ya está en la carpeta del juego y no lo gestiona F76 Manager, así que no se ha reemplazado.",
   "theme_preview_notice": "Vista previa del tema — solo un diseño de ejemplo (no está conectado a tu lista de mods)",
   "theme_preview_notice_short": "Diseño de ejemplo solo para la vista previa del tema",
   "theme_preview_unavailable": "El marcador de vista previa no está disponible."

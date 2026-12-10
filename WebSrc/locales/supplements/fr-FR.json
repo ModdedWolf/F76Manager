@@ -374,6 +374,7 @@
   "bundle_add_files_failed": "Impossible d’ajouter des fichiers au paquet : {0}",
   "vanilla_file_backed_up": "{0} remplace le fichier du jeu {1} ; l’original a été sauvegardé.",
   "vanilla_backup_stale": "Le jeu a été mis à jour depuis la sauvegarde de « {0} ». Vérifiez les fichiers du jeu dans Steam pour le restaurer.",
+  "dll_conflicts_game_file": "« {0} » se trouve déjà dans le dossier du jeu et n’est pas géré par F76 Manager ; il n’a donc pas été remplacé.",
   "theme_preview_notice": "Aperçu du thème — exemple de mise en page uniquement (non connecté à votre liste de mods)",
   "theme_preview_notice_short": "Exemple de mise en page pour l’aperçu du thème uniquement",
   "theme_preview_unavailable": "L’espace réservé d’aperçu n’est pas disponible."

@@ -1200,6 +1200,7 @@
     "bundle_add_files_failed": "Nie udało się dodać plików do pakietu: {0}",
     "vanilla_file_backed_up": "{0} zastępuje plik gry {1}; oryginał został zarchiwizowany.",
     "vanilla_backup_stale": "Gra została zaktualizowana od czasu kopii „{0}”. Zweryfikuj pliki gry w Steamie, aby je przywrócić.",
+    "dll_conflicts_game_file": "„{0}” znajduje się już w folderze gry i nie jest zarządzany przez F76 Manager, więc nie został zastąpiony.",
     "theme_preview_notice": "Podgląd motywu — tylko przykładowy układ (bez połączenia z listą modów)",
     "theme_preview_notice_short": "Przykładowy układ tylko do podglądu motywu",
     "theme_preview_unavailable": "Symbol zastępczy podglądu jest niedostępny.",

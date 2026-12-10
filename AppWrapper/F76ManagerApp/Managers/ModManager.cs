@@ -84,18 +84,126 @@ public partial class ModManager
         return GameRootInjectorBaseNames.Contains(Path.GetFileName(fileName), StringComparer.OrdinalIgnoreCase);
     }
 
-    private static bool IsGameRootInjectorListPath(string normalizedPath)
+    /// <summary>
+    /// True for a game-root DLL mod row key: <c>GameRoot/x.dll</c> or <c>Disabled/GameRoot/x.dll</c>
+    /// with any DLL name (dxgi.dll / d3d11.dll injectors included).
+    /// </summary>
+    internal static bool IsGameRootModListPath(string? path)
     {
-        if (string.IsNullOrEmpty(normalizedPath)) return false;
-        string n = normalizedPath.Replace("\\", "/").Trim();
-        if (n.StartsWith("Disabled/GameRoot/", StringComparison.OrdinalIgnoreCase))
-            return IsGameRootInjectorName(n.Substring("Disabled/GameRoot/".Length));
-        if (n.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase))
-            return IsGameRootInjectorName(n.Substring("GameRoot/".Length));
+        string n = (path ?? "").Replace("\\", "/").Trim().TrimStart('/');
+        if (n.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase))
+            n = n.Substring("Disabled/".Length);
+        if (!n.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase)) return false;
+        string rest = n.Substring("GameRoot/".Length);
+        return !string.IsNullOrWhiteSpace(rest) &&
+               !rest.Contains('/') &&
+               Path.GetExtension(rest).Equals(".dll", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>True for any file entry that lives beside Fallout76.exe (DLL or companion config).</summary>
+    internal static bool IsGameRootListEntry(string? path)
+    {
+        string n = (path ?? "").Replace("\\", "/").Trim().TrimStart('/');
+        return n.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase) ||
+               n.StartsWith("Disabled/GameRoot/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string GetGameRootEntryFileName(string? entry) =>
+        Path.GetFileName((entry ?? "").Replace("\\", "/"));
+
+    /// <summary>
+    /// Where a disabled game-root file is kept. dxgi.dll / d3d11.dll keep their original
+    /// flat Disabled Mods location; everything else goes under Disabled Mods\GameRoot so
+    /// names cannot clash with Data mods and companion configs are not listed as config mods.
+    /// </summary>
+    internal static string GetDisabledGameRootFilePath(string? fileName)
+    {
+        string fn = Path.GetFileName(fileName ?? "");
+        if (IsGameRootInjectorName(fn))
+            return Path.Combine(AppPaths.DisabledModsPath, fn);
+        return Path.Combine(AppPaths.DisabledModsPath, "GameRoot", fn);
+    }
+
+    private string GetEnabledGameRootDir() =>
+        VirtualModMode ? AppPaths.ManagedStagingGameRootPath : AppPaths.GameInstallRoot;
+
+    /// <summary>File names (primary first) that belong to a game-root DLL mod.</summary>
+    private static List<string> GetGameRootModFileNames(ModMetadata? meta, string? primaryName)
+    {
+        var names = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string primary = Path.GetFileName(primaryName ?? "");
+        if (!string.IsNullOrWhiteSpace(primary) && seen.Add(primary)) names.Add(primary);
+        if (meta?.Files != null)
+        {
+            foreach (var f in meta.Files)
+            {
+                if (!IsGameRootListEntry(f)) continue;
+                string fn = GetGameRootEntryFileName(f);
+                if (!string.IsNullOrWhiteSpace(fn) && seen.Add(fn)) names.Add(fn);
+            }
+        }
+        return names;
+    }
+
+    private static bool IsTrackedGameRootFile(Dictionary<string, ModMetadata> metadata, string fileName)
+    {
+        string fn = Path.GetFileName(fileName ?? "");
+        if (string.IsNullOrWhiteSpace(fn)) return false;
+        foreach (var kvp in metadata)
+        {
+            if (IsGameRootListEntry(kvp.Key) &&
+                string.Equals(GetGameRootEntryFileName(kvp.Key), fn, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (kvp.Value?.Files == null) continue;
+            foreach (var f in kvp.Value.Files)
+            {
+                if (IsGameRootListEntry(f) &&
+                    string.Equals(GetGameRootEntryFileName(f), fn, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
         return false;
     }
 
-    private IEnumerable<string> DiscoverGameRootInjectorListPaths()
+    /// <summary>
+    /// File names that metadata tracks as game-root files (DLLs and companions).
+    /// With <paramref name="enabledOnly"/>, only enabled mods (key <c>GameRoot/x.dll</c>) count.
+    /// </summary>
+    private static HashSet<string> CollectTrackedGameRootFileNames(
+        Dictionary<string, ModMetadata>? metadata,
+        bool enabledOnly = false)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (metadata == null) return names;
+
+        bool Matches(string? entry) => enabledOnly
+            ? (entry ?? "").Replace("\\", "/").TrimStart('/').StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase)
+            : IsGameRootListEntry(entry);
+
+        foreach (var kvp in metadata)
+        {
+            if (!Matches(kvp.Key))
+            {
+                if (enabledOnly) continue;
+            }
+            else
+            {
+                string fn = GetGameRootEntryFileName(kvp.Key);
+                if (!string.IsNullOrWhiteSpace(fn)) names.Add(fn);
+            }
+            if (kvp.Value?.Files == null) continue;
+            foreach (var f in kvp.Value.Files)
+            {
+                if (!Matches(f)) continue;
+                string fn = GetGameRootEntryFileName(f);
+                if (!string.IsNullOrWhiteSpace(fn)) names.Add(fn);
+            }
+        }
+        return names;
+    }
+
+    private IEnumerable<string> DiscoverGameRootInjectorListPaths(Dictionary<string, ModMetadata>? metadata = null)
     {
         string installRoot = AppPaths.GameInstallRoot;
         string stagingRoot = AppPaths.ManagedStagingGameRootPath;
@@ -127,60 +235,90 @@ public partial class ModManager
             if (onDisabled)
                 yield return $"Disabled/GameRoot/{name}";
         }
+
+        if (metadata == null) yield break;
+
+        // Any other game-root DLL mod is discovered through its metadata entry.
+        var seen = new HashSet<string>(GameRootInjectorBaseNames, StringComparer.OrdinalIgnoreCase);
+        foreach (string key in metadata.Keys.ToList())
+        {
+            if (!IsGameRootModListPath(key)) continue;
+            string name = GetGameRootEntryFileName(key);
+            if (string.IsNullOrWhiteSpace(name) || !seen.Add(name)) continue;
+
+            bool onInstall = !string.IsNullOrEmpty(installRoot) && File.Exists(Path.Combine(installRoot, name));
+            bool onStaging = VirtualModMode && File.Exists(Path.Combine(stagingRoot, name));
+            bool onDisabled = File.Exists(GetDisabledGameRootFilePath(name));
+
+            if (onInstall || onStaging)
+                yield return $"GameRoot/{name}";
+            else if (onDisabled)
+                yield return $"Disabled/GameRoot/{name}";
+        }
     }
 
-    private bool TryMoveGameRootInjector(string baseName, bool enable, out string error)
+    /// <summary>
+    /// Moves every file of a game-root DLL mod (the DLL plus companion files listed in
+    /// <paramref name="meta"/>) between the game folder (or managed staging GameRoot) and Disabled Mods.
+    /// </summary>
+    private bool TryMoveGameRootMod(ModMetadata? meta, string primaryName, bool enable, out string error)
     {
         error = string.Empty;
         try
         {
-            if (!IsGameRootInjectorName(baseName))
+            string primary = Path.GetFileName(primaryName ?? "");
+            if (!Path.GetExtension(primary).Equals(".dll", StringComparison.OrdinalIgnoreCase))
             {
-                error = "Not a managed game-root injector DLL.";
+                error = "Not a game-root DLL mod.";
                 return false;
             }
 
-            string enabledDir = VirtualModMode ? AppPaths.ManagedStagingGameRootPath : AppPaths.GameInstallRoot;
+            string enabledDir = GetEnabledGameRootDir();
             if (string.IsNullOrEmpty(enabledDir))
             {
                 error = "Game install path is not configured.";
                 return false;
             }
 
-            if (!Directory.Exists(AppPaths.DisabledModsPath))
-                Directory.CreateDirectory(AppPaths.DisabledModsPath);
             if (VirtualModMode && !Directory.Exists(enabledDir))
                 Directory.CreateDirectory(enabledDir);
 
-            string enabledPath = Path.Combine(enabledDir, baseName);
-            string disabledPath = Path.Combine(AppPaths.DisabledModsPath, baseName);
+            foreach (string fn in GetGameRootModFileNames(meta, primary))
+            {
+                string enabledPath = Path.Combine(enabledDir, fn);
+                string disabledPath = GetDisabledGameRootFilePath(fn);
+                string? disabledDir = Path.GetDirectoryName(disabledPath);
+                if (!string.IsNullOrEmpty(disabledDir) && !Directory.Exists(disabledDir))
+                    Directory.CreateDirectory(disabledDir);
 
-            if (enable)
-            {
-                if (File.Exists(disabledPath))
+                if (enable)
                 {
-                    File.Move(disabledPath, enabledPath, true);
-                    _logger($"[MODS] Enabled game-root injector: moved {baseName} to {(VirtualModMode ? "managed staging GameRoot" : "game folder")}");
-                }
-            }
-            else
-            {
-                if (File.Exists(enabledPath))
-                {
-                    File.Move(enabledPath, disabledPath, true);
-                    _logger($"[MODS] Disabled game-root injector: moved {baseName} to Disabled Mods");
-                }
-                if (!VirtualModMode && !string.IsNullOrEmpty(AppPaths.GameInstallRoot))
-                {
-                    string livePath = Path.Combine(AppPaths.GameInstallRoot, baseName);
-                    if (File.Exists(livePath))
+                    if (File.Exists(disabledPath))
                     {
-                        File.Move(livePath, disabledPath, true);
-                        _logger($"[MODS] Disabled game-root injector: moved {baseName} from game folder to Disabled Mods");
+                        File.Move(disabledPath, enabledPath, true);
+                        _logger($"[MODS] Enabled game-root file: moved {fn} to {(VirtualModMode ? "managed staging GameRoot" : "game folder")}");
+                    }
+                }
+                else
+                {
+                    if (File.Exists(enabledPath))
+                    {
+                        File.Move(enabledPath, disabledPath, true);
+                        _logger($"[MODS] Disabled game-root file: moved {fn} to Disabled Mods");
+                    }
+                    if (!VirtualModMode && !string.IsNullOrEmpty(AppPaths.GameInstallRoot))
+                    {
+                        string livePath = Path.Combine(AppPaths.GameInstallRoot, fn);
+                        if (File.Exists(livePath))
+                        {
+                            File.Move(livePath, disabledPath, true);
+                            _logger($"[MODS] Disabled game-root file: moved {fn} from game folder to Disabled Mods");
+                        }
                     }
                 }
             }
 
+            if (enable) TryDeleteEmptyDisabledGameRootFolder();
             return true;
         }
         catch (Exception ex)
@@ -190,83 +328,234 @@ public partial class ModManager
         }
     }
 
-    private string? InstallGameRootInjector(
-        string sourcePath,
-        string fileName,
+    /// <summary>
+    /// Deletes every on-disk copy of a game-root file entry (<c>GameRoot/x</c> or <c>Disabled/GameRoot/x</c>):
+    /// game folder, managed staging GameRoot and Disabled Mods. Returns true when a file was deleted.
+    /// </summary>
+    private bool TryDeleteGameRootModFile(string entry, string logTag)
+    {
+        string name = GetGameRootEntryFileName(entry);
+        if (string.IsNullOrWhiteSpace(name)) return false;
+
+        var candidates = new List<string>
+        {
+            GetFullPath(NormalizeMetadataKey(entry)),
+            GetDisabledGameRootFilePath(name),
+            Path.Combine(AppPaths.ManagedStagingGameRootPath, name)
+        };
+        if (!string.IsNullOrEmpty(AppPaths.GameInstallRoot))
+            candidates.Add(Path.Combine(AppPaths.GameInstallRoot, name));
+
+        bool deleted = false;
+        foreach (var path in candidates.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!File.Exists(path)) continue;
+            try
+            {
+                File.Delete(path);
+                deleted = true;
+                _logger($"{logTag} Physically deleted file: {path}");
+            }
+            catch (Exception ex)
+            {
+                _logger($"[ERROR] Failed to delete {path}: {ex.Message}");
+            }
+        }
+        return deleted;
+    }
+
+    private static void TryDeleteEmptyDisabledGameRootFolder()
+    {
+        try
+        {
+            string dir = Path.Combine(AppPaths.DisabledModsPath, "GameRoot");
+            if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
+                Directory.Delete(dir);
+        }
+        catch
+        {
+            // Best effort only.
+        }
+    }
+
+    /// <summary>
+    /// Installs a game-root DLL mod: the DLL plus any companion files (configs, extra DLLs)
+    /// go beside Fallout76.exe (or the managed staging GameRoot in Virtual Mod Mode).
+    /// Returns the mod's metadata key, or null when nothing was installed.
+    /// </summary>
+    private string? InstallGameRootMod(
+        string primarySourcePath,
+        string primaryName,
+        IReadOnlyList<(string AbsolutePath, string FileName)>? companions,
         Dictionary<string, ModMetadata> metadata,
         List<string> importedKeys,
         bool enable = true)
     {
-        if (!IsGameRootInjectorName(fileName)) return null;
-        fileName = Path.GetFileName(fileName);
+        string fileName = Path.GetFileName(primaryName ?? "");
+        if (!Path.GetExtension(fileName).Equals(".dll", StringComparison.OrdinalIgnoreCase)) return null;
 
-        string enabledDir = VirtualModMode ? AppPaths.ManagedStagingGameRootPath : AppPaths.GameInstallRoot;
+        var allFiles = new List<(string AbsolutePath, string FileName)> { (primarySourcePath, fileName) };
+        if (companions != null)
+        {
+            foreach (var (abs, name) in companions)
+            {
+                string fn = Path.GetFileName(name ?? "");
+                if (string.IsNullOrWhiteSpace(fn) ||
+                    allFiles.Any(x => string.Equals(x.FileName, fn, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                allFiles.Add((abs, fn));
+            }
+        }
+
+        // Never overwrite a DLL that is already in the game folder but not managed by us:
+        // it may be a game file or a manual install.
+        string installRoot = AppPaths.GameInstallRoot;
+        if (!string.IsNullOrEmpty(installRoot))
+        {
+            foreach (var (_, fn) in allFiles)
+            {
+                if (IsGameRootInjectorName(fn)) continue;
+                if (!Path.GetExtension(fn).Equals(".dll", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!File.Exists(Path.Combine(installRoot, fn))) continue;
+                if (IsTrackedGameRootFile(metadata, fn)) continue;
+
+                _logger($"[IMPORT] Skipped {fileName}: {fn} is already in the game folder and is not managed by F76 Manager.");
+                ReportStatus(
+                    "warning",
+                    $"'{fn}' is already in your game folder and isn't managed by F76 Manager, so it was not replaced.",
+                    "dll_conflicts_game_file",
+                    new object[] { fn });
+                LastImportReportedIssue = true;
+                return null;
+            }
+        }
+
+        string enabledDir = GetEnabledGameRootDir();
         if (enable && string.IsNullOrEmpty(enabledDir))
         {
             _logger($"[IMPORT] Game install path is not configured; {fileName} imported as disabled.");
             enable = false;
         }
 
-        string destDir = enable ? enabledDir : AppPaths.DisabledModsPath;
-        if (!Directory.Exists(destDir))
-            Directory.CreateDirectory(destDir);
-
-        string dest = Path.Combine(destDir, fileName);
-        if (!string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase))
-            File.Copy(sourcePath, dest, true);
-
-        string otherPath = enable
-            ? Path.Combine(AppPaths.DisabledModsPath, fileName)
-            : Path.Combine(enabledDir ?? "", fileName);
-        if (!string.IsNullOrEmpty(enabledDir) && File.Exists(otherPath) &&
-            !string.Equals(Path.GetFullPath(otherPath), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase))
+        foreach (var (abs, fn) in allFiles)
         {
-            try { File.Delete(otherPath); }
-            catch (Exception ex) { _logger($"[WARN] Could not remove old {fileName} copy '{otherPath}': {ex.Message}"); }
+            string dest = enable ? Path.Combine(enabledDir, fn) : GetDisabledGameRootFilePath(fn);
+            string other = enable
+                ? GetDisabledGameRootFilePath(fn)
+                : (string.IsNullOrEmpty(enabledDir) ? "" : Path.Combine(enabledDir, fn));
+
+            string? destDir = Path.GetDirectoryName(dest);
+            if (!string.IsNullOrEmpty(destDir) && !Directory.Exists(destDir))
+                Directory.CreateDirectory(destDir);
+
+            bool isConfig = ConfigFileMerger.IsLooseConfigExtension(Path.GetExtension(fn));
+            bool otherExists = !string.IsNullOrEmpty(other) && File.Exists(other) &&
+                               !string.Equals(Path.GetFullPath(other), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase);
+
+            // Keep the user's existing settings: bring a config from the other side over before merging.
+            if (isConfig && otherExists && !File.Exists(dest))
+            {
+                File.Move(other, dest);
+                otherExists = false;
+            }
+
+            if (!string.Equals(Path.GetFullPath(abs), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase))
+            {
+                if (isConfig && File.Exists(dest))
+                {
+                    if (ConfigFileMerger.MergeIntoFile(dest, abs, ConfigMergeBackupRoot, out var mergeSummary, out bool mergeChanged, out string? mergeBackup))
+                        _logger($"[IMPORT] Merged config {fn}: {mergeSummary}" + (mergeChanged && mergeBackup != null ? $" (backup: {mergeBackup})" : ""));
+                    else
+                        _logger($"[IMPORT] Config merge failed for {fn}; kept existing file.");
+                }
+                else
+                {
+                    File.Copy(abs, dest, true);
+                }
+            }
+
+            if (otherExists)
+            {
+                try { File.Delete(other); }
+                catch (Exception ex) { _logger($"[WARN] Could not remove old {fn} copy '{other}': {ex.Message}"); }
+            }
         }
+        if (enable) TryDeleteEmptyDisabledGameRootFolder();
 
         MigrateInjectorMetadataKey(metadata, fileName, enable);
-        string key = enable ? $"GameRoot/{fileName}" : $"Disabled/GameRoot/{fileName}";
-        if (!metadata.TryGetValue(key, out var meta) || meta == null)
+        string prefix = enable ? "GameRoot/" : "Disabled/GameRoot/";
+        string key = prefix + fileName;
+
+        var files = new List<string> { key };
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { fileName };
+        if (metadata.TryGetValue(key, out var existingMeta) && existingMeta?.Files != null)
+        {
+            foreach (var f in existingMeta.Files)
+            {
+                if (!IsGameRootListEntry(f)) continue;
+                string fn = GetGameRootEntryFileName(f);
+                if (!string.IsNullOrWhiteSpace(fn) && seenNames.Add(fn)) files.Add(prefix + fn);
+            }
+        }
+        foreach (var (_, fn) in allFiles)
+        {
+            if (seenNames.Add(fn)) files.Add(prefix + fn);
+        }
+
+        if (existingMeta == null)
         {
             metadata[key] = new ModMetadata
             {
                 Name = Path.GetFileNameWithoutExtension(fileName),
-                Files = new List<string> { key },
+                Files = files,
                 IsEnabled = enable
             };
         }
         else
         {
-            meta.IsEnabled = enable;
+            existingMeta.IsEnabled = enable;
+            existingMeta.Files = files;
         }
 
         importedKeys.Add(key);
-        _logger($"[IMPORT] Injector {fileName} installed to {(enable ? (VirtualModMode ? "managed staging GameRoot" : "game folder") : "Disabled Mods")}.");
+        string where = enable ? (VirtualModMode ? "managed staging GameRoot" : "game folder") : "Disabled Mods";
+        _logger(allFiles.Count > 1
+            ? $"[IMPORT] Game-root mod {fileName} (+{allFiles.Count - 1} file(s)) installed to {where}."
+            : $"[IMPORT] Game-root mod {fileName} installed to {where}.");
         return key;
     }
 
+    /// <summary>
+    /// Re-keys a game-root DLL mod between <c>GameRoot/x</c> and <c>Disabled/GameRoot/x</c>,
+    /// re-prefixing every game-root entry in its file list.
+    /// </summary>
     private void MigrateInjectorMetadataKey(Dictionary<string, ModMetadata> metadata, string baseName, bool nowEnabled)
     {
         string enabledKey = $"GameRoot/{baseName}";
         string disabledKey = $"Disabled/GameRoot/{baseName}";
         string oldKey = nowEnabled ? disabledKey : enabledKey;
         string newKey = nowEnabled ? enabledKey : disabledKey;
+        string newPrefix = nowEnabled ? "GameRoot/" : "Disabled/GameRoot/";
+
+        List<string> Reprefix(List<string>? files)
+        {
+            if (files == null || files.Count == 0) return new List<string> { newKey };
+            return files.Select(f => IsGameRootListEntry(f) ? newPrefix + GetGameRootEntryFileName(f) : f)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
 
         if (metadata.TryGetValue(oldKey, out var meta) && meta != null)
         {
             metadata.Remove(oldKey);
             meta.IsEnabled = nowEnabled;
-            if (meta.Files == null || meta.Files.Count == 0)
-                meta.Files = new List<string> { newKey };
-            else
-                meta.Files = meta.Files.Select(f =>
-                    string.Equals(f, oldKey, StringComparison.OrdinalIgnoreCase) ? newKey : f).ToList();
+            meta.Files = Reprefix(meta.Files);
             metadata[newKey] = meta;
         }
         else if (metadata.TryGetValue(newKey, out var existing) && existing != null)
         {
             existing.IsEnabled = nowEnabled;
+            existing.Files = Reprefix(existing.Files);
         }
     }
 
@@ -346,7 +635,7 @@ public partial class ModManager
             $"Bundles/{fileNameOnly}",
             $"Strings/{fileNameOnly}"
         };
-        if (IsGameRootInjectorName(fileNameOnly))
+        if (Path.GetExtension(fileNameOnly).Equals(".dll", StringComparison.OrdinalIgnoreCase))
         {
             siblingKeys.Add($"GameRoot/{fileNameOnly}");
             siblingKeys.Add($"Disabled/GameRoot/{fileNameOnly}");
@@ -394,7 +683,7 @@ public partial class ModManager
         string stagingGameRoot = AppPaths.ManagedStagingGameRootPath;
         bool hasGameRootInjectors = Directory.Exists(stagingGameRoot) &&
             Directory.GetFiles(stagingGameRoot, "*.*", SearchOption.TopDirectoryOnly)
-                .Any(f => IsGameRootInjectorName(Path.GetFileName(f)));
+                .Any();
 
         return !hasMainMods && !hasStrings && !hasGameRootInjectors;
     }
@@ -507,7 +796,9 @@ public partial class ModManager
             {
                 if (!Directory.Exists(AppPaths.ManagedStagingGameRootPath))
                     Directory.CreateDirectory(AppPaths.ManagedStagingGameRootPath);
-                foreach (string name in GameRootInjectorBaseNames)
+                var gameRootNames = CollectTrackedGameRootFileNames(LoadMetadata(), enabledOnly: true);
+                gameRootNames.UnionWith(GameRootInjectorBaseNames);
+                foreach (string name in gameRootNames)
                 {
                     string src = Path.Combine(liveInstallRoot, name);
                     string destination = Path.Combine(AppPaths.ManagedStagingGameRootPath, name);
@@ -846,7 +1137,9 @@ public partial class ModManager
                 !string.IsNullOrWhiteSpace(sourceGameRootDir) && Directory.Exists(sourceGameRootDir) &&
                 !string.IsNullOrWhiteSpace(destGameRootDir))
             {
-                foreach (string name in GameRootInjectorBaseNames)
+                var gameRootNames = CollectTrackedGameRootFileNames(LoadMetadata(), enabledOnly: true);
+                gameRootNames.UnionWith(GameRootInjectorBaseNames);
+                foreach (string name in gameRootNames)
                 {
                     string src = Path.Combine(sourceGameRootDir, name);
                     if (!File.Exists(src)) continue;
@@ -1339,7 +1632,7 @@ public partial class ModManager
             normalizedName.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase);
 
         var candidates = new List<string> { normalizedName };
-        if (IsGameRootInjectorName(fileName))
+        if (IsGameRootInjectorName(fileName) || IsGameRootModListPath(normalizedName))
         {
             candidates.Add($"GameRoot/{fileName}");
             candidates.Add($"Disabled/GameRoot/{fileName}");
@@ -1459,7 +1752,7 @@ public partial class ModManager
                 targetKey = bundlePath;
                 _logger($"[DEBUG] Using bundle path: '{bundlePath}'");
             }
-            else if (IsGameRootInjectorName(fileName))
+            else if (Path.GetExtension(fileName).Equals(".dll", StringComparison.OrdinalIgnoreCase))
             {
                 string gk = $"GameRoot/{fileName}";
                 string dk = $"Disabled/GameRoot/{fileName}";
@@ -1473,8 +1766,9 @@ public partial class ModManager
         bool isLoose = IsLooseModKey(allMeta, originalName) || IsLooseModKey(allMeta, targetKey);
         bool isBundle = !isLoose && (IsBundleModKey(allMeta, originalName) || IsBundleModKey(allMeta, targetKey));
         bool isStrings = originalName.StartsWith("Strings/", StringComparison.OrdinalIgnoreCase);
-        bool isGameRootInjector = IsGameRootInjectorListPath(NormalizeMetadataKey(originalName)) ||
-                                  IsGameRootInjectorListPath(NormalizeMetadataKey(targetKey));
+        bool isGameRootInjector = IsGameRootModListPath(NormalizeMetadataKey(originalName)) ||
+                                  IsGameRootModListPath(NormalizeMetadataKey(targetKey));
+        bool gameRootKeyMigrated = false;
         
         if (isLoose && wasEnabled != meta.IsEnabled)
         {
@@ -1486,14 +1780,16 @@ public partial class ModManager
         else if (!isBundle && !isStrings && isGameRootInjector && wasEnabled != meta.IsEnabled)
         {
             string injBase = Path.GetFileName(targetKey);
-            if (!IsGameRootInjectorName(injBase))
+            if (!IsGameRootModListPath(targetKey))
                 injBase = Path.GetFileName(originalName);
-            if (!TryMoveGameRootInjector(injBase, meta.IsEnabled, out var injMoveError))
-                _logger($"[ERROR] Failed to move game-root injector during metadata update: {injMoveError}");
+            allMeta.TryGetValue(targetKey, out var gameRootMeta);
+            if (!TryMoveGameRootMod(gameRootMeta, injBase, meta.IsEnabled, out var injMoveError))
+                _logger($"[ERROR] Failed to move game-root mod during metadata update: {injMoveError}");
             else
             {
                 MigrateInjectorMetadataKey(allMeta, injBase, meta.IsEnabled);
                 targetKey = meta.IsEnabled ? $"GameRoot/{injBase}" : $"Disabled/GameRoot/{injBase}";
+                gameRootKeyMigrated = true;
             }
         }
         else if (!isBundle && !isLoose && !isStrings && !isGameRootInjector && wasEnabled != meta.IsEnabled)
@@ -1534,9 +1830,13 @@ public partial class ModManager
             if (meta.IsBundle) existing.IsBundle = true;
             if (meta.IsLoose) existing.IsLoose = true;
             if (meta.LoadOrder != UnassignedLoadOrder) existing.LoadOrder = meta.LoadOrder;
-            if (meta.Files != null && meta.Files.Count > 0) existing.Files = meta.Files;
+            if (meta.Files != null && meta.Files.Count > 0 && !gameRootKeyMigrated) existing.Files = meta.Files;
             
-            if (targetKey != originalName)
+            if (gameRootKeyMigrated)
+            {
+                allMeta[targetKey] = existing;
+            }
+            else if (targetKey != originalName)
             {
                 allMeta.Remove(targetKey);
                 allMeta[originalName] = existing;
@@ -1606,7 +1906,7 @@ public partial class ModManager
             cleanFileName = cleanFileName.Substring("Disabled/".Length);
         }
         
-        bool isGameRootInj = IsGameRootInjectorListPath(cleanFileName);
+        bool isGameRootInj = IsGameRootModListPath(cleanFileName);
         bool isLoose = !isGameRootInj && IsLooseModKey(metadata, cleanFileName);
         bool isBundle = !isGameRootInj && !isLoose && IsBundleModKey(metadata, cleanFileName);
         bool isStrings = cleanFileName.StartsWith("Strings/", StringComparison.OrdinalIgnoreCase);
@@ -1618,10 +1918,13 @@ public partial class ModManager
 
         if (isGameRootInj)
         {
-            if (!TryMoveGameRootInjector(injBase, enabled, out moveError))
+            ModMetadata? gameRootMeta = null;
+            if (!metadata.TryGetValue($"GameRoot/{injBase}", out gameRootMeta) || gameRootMeta == null)
+                metadata.TryGetValue($"Disabled/GameRoot/{injBase}", out gameRootMeta);
+            if (!TryMoveGameRootMod(gameRootMeta, injBase, enabled, out moveError))
             {
                 moveSuccess = false;
-                _logger($"[ERROR] Toggle game-root injector failed: {moveError}");
+                _logger($"[ERROR] Toggle game-root mod failed: {moveError}");
             }
         }
         else if (isLoose)
@@ -1839,6 +2142,7 @@ public partial class ModManager
             string top = Path.GetFileName(dir);
             if (string.IsNullOrWhiteSpace(top) ||
                 string.Equals(top, "Loose", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(top, "GameRoot", StringComparison.OrdinalIgnoreCase) ||
                 ConfigFileMerger.KnownDataAssetFolders.Contains(top))
                 continue;
 
@@ -2153,7 +2457,7 @@ public partial class ModManager
 #endif
         }
 
-        files.AddRange(DiscoverGameRootInjectorListPaths());
+        files.AddRange(DiscoverGameRootInjectorListPaths(metadata));
 
         Dictionary<string, ModMetadata>? otherPlatformMetadata = AppPaths.IsXbox ? null : otherBranchMetadata;
 
@@ -2169,7 +2473,7 @@ public partial class ModManager
             string normalizedFile = NormalizeMetadataKey(file);
             string fileNameOnly = Path.GetFileName(normalizedFile);
             
-            if (IsVanillaFile(fileNameOnly)) continue;
+            if (!IsGameRootListEntry(normalizedFile) && IsVanillaFile(fileNameOnly)) continue;
             bool ownedByLoosePack =
                 looseOwnedPaths.Contains(normalizedFile) || looseOwnedPaths.Contains(fileNameOnly);
             if (ownedByLoosePack && !ConfigFileMerger.IsRootLooseConfigPath(normalizedFile))
@@ -2994,10 +3298,10 @@ public partial class ModManager
         return SanitizeLoosePackName(key);
     }
 
-    private List<(string AbsolutePath, string RelativePath)> CollectNormalizedExtractedFiles(string rootDir) =>
+    internal static List<(string AbsolutePath, string RelativePath)> CollectNormalizedExtractedFiles(string rootDir) =>
         CollectNormalizedExtractedFiles(rootDir, out _);
 
-    private List<(string AbsolutePath, string RelativePath)> CollectNormalizedExtractedFiles(
+    internal static List<(string AbsolutePath, string RelativePath)> CollectNormalizedExtractedFiles(
         string rootDir,
         out List<string> emptyDirectories)
     {
@@ -3041,7 +3345,12 @@ public partial class ModManager
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        // A lone top-level *file* (e.g. an archive holding only XSFE.dll) is not a wrapper folder.
+        bool topSegmentIsFile = topSegments.Count == 1 &&
+            rels.Any(t => string.Equals(t.RelativePath, topSegments[0], StringComparison.OrdinalIgnoreCase));
+
         if (topSegments.Count == 1 &&
+            !topSegmentIsFile &&
             !KnownDataFolderNames.Contains(topSegments[0]) &&
             !IsManagedFlatExtension(Path.GetExtension(topSegments[0])))
         {
@@ -3132,6 +3441,121 @@ public partial class ModManager
     private bool TreeHasLooseAssets(IEnumerable<(string AbsolutePath, string RelativePath)> files) =>
         files.Any(t => IsLooseAssetRelativePath(t.RelativePath) && !IsNestedLooseConfig(t.RelativePath));
 
+    private static readonly HashSet<string> GameRootCompanionConfigExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".ini", ".toml", ".json"
+    };
+
+    /// <summary>
+    /// Result of splitting an extracted mod tree into a game-folder DLL mod and everything else.
+    /// </summary>
+    internal sealed class GameRootSplit
+    {
+        public string? PrimaryAbsolutePath { get; set; }
+        public string? PrimaryName { get; set; }
+        /// <summary>Files installed beside the primary DLL (configs, extra non-injector DLLs).</summary>
+        public List<(string AbsolutePath, string FileName)> Companions { get; } = new();
+        /// <summary>Extra dxgi.dll / d3d11.dll in the same archive; each gets its own row.</summary>
+        public List<(string AbsolutePath, string FileName)> ExtraInjectors { get; } = new();
+        /// <summary>Files that keep going through the normal Data import.</summary>
+        public List<(string AbsolutePath, string RelativePath)> Rest { get; } = new();
+        /// <summary>Files ignored because they are not mod files (readme-style text, images, ...).</summary>
+        public List<string> Skipped { get; } = new();
+        public bool HasGameRootMod => !string.IsNullOrEmpty(PrimaryName);
+    }
+
+    /// <summary>
+    /// Root-level DLLs in a mod archive belong beside Fallout76.exe. When the archive holds nothing
+    /// else that installs into Data, every root-level config goes with the DLL; otherwise only configs
+    /// named after one of the DLLs do (e.g. XSFE.ini next to XSFE.dll).
+    /// </summary>
+    internal static GameRootSplit SplitGameRootFiles(IEnumerable<(string AbsolutePath, string RelativePath)> normalized)
+    {
+        var split = new GameRootSplit();
+        var all = normalized.ToList();
+
+        static bool IsRoot(string rel) => !NormalizeStaticRel(rel).Contains('/');
+        static bool IsDll(string rel) => Path.GetExtension(rel).Equals(".dll", StringComparison.OrdinalIgnoreCase);
+
+        var rootDlls = all
+            .Where(t => IsRoot(t.RelativePath) && IsDll(t.RelativePath))
+            .OrderBy(t => NormalizeStaticRel(t.RelativePath), StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (rootDlls.Count == 0)
+        {
+            split.Rest.AddRange(all);
+            return split;
+        }
+
+        int primaryIndex = rootDlls.FindIndex(t => !IsGameRootInjectorName(Path.GetFileName(NormalizeStaticRel(t.RelativePath))));
+        if (primaryIndex < 0) primaryIndex = 0;
+        split.PrimaryAbsolutePath = rootDlls[primaryIndex].AbsolutePath;
+        split.PrimaryName = Path.GetFileName(NormalizeStaticRel(rootDlls[primaryIndex].RelativePath));
+
+        var dllBaseNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < rootDlls.Count; i++)
+        {
+            string name = Path.GetFileName(NormalizeStaticRel(rootDlls[i].RelativePath));
+            dllBaseNames.Add(Path.GetFileNameWithoutExtension(name));
+            if (i == primaryIndex) continue;
+            if (IsGameRootInjectorName(name))
+                split.ExtraInjectors.Add((rootDlls[i].AbsolutePath, name));
+            else
+                split.Companions.Add((rootDlls[i].AbsolutePath, name));
+        }
+
+        var others = all.Where(t => !(IsRoot(t.RelativePath) && IsDll(t.RelativePath))).ToList();
+
+        static bool IsDataContent(string rel)
+        {
+            string norm = NormalizeStaticRel(rel);
+            string ext = Path.GetExtension(norm);
+            if (!norm.Contains('/'))
+                return IsManagedFlatExtension(ext) && !ConfigFileMerger.IsLooseConfigExtension(ext);
+            return IsLooseAssetRelativePath(norm) || IsNestedLooseConfig(norm) || IsManagedFlatExtension(ext);
+        }
+
+        bool pureGameRootMod = !others.Any(t => IsDataContent(t.RelativePath));
+
+        foreach (var t in others)
+        {
+            string norm = NormalizeStaticRel(t.RelativePath);
+            string name = Path.GetFileName(norm);
+            bool rootConfig = IsRoot(norm) && GameRootCompanionConfigExtensions.Contains(Path.GetExtension(norm));
+
+            if (rootConfig && (pureGameRootMod || dllBaseNames.Contains(Path.GetFileNameWithoutExtension(name))))
+                split.Companions.Add((t.AbsolutePath, name));
+            else if (pureGameRootMod)
+                split.Skipped.Add(norm);
+            else
+                split.Rest.Add(t);
+        }
+
+        return split;
+    }
+
+    /// <summary>Installs the game-folder part of <paramref name="split"/>. Returns true when anything was installed.</summary>
+    private bool InstallGameRootSplit(
+        string displayName,
+        GameRootSplit split,
+        Dictionary<string, ModMetadata> metadata,
+        List<string> importedKeys)
+    {
+        if (!split.HasGameRootMod) return false;
+
+        foreach (var skipped in split.Skipped)
+            _logger($"[IMPORT] Skipped non-mod file in {displayName}: {skipped}");
+
+        bool installed = InstallGameRootMod(
+            split.PrimaryAbsolutePath!, split.PrimaryName!, split.Companions, metadata, importedKeys) != null;
+        foreach (var (abs, name) in split.ExtraInjectors)
+        {
+            if (InstallGameRootMod(abs, name, null, metadata, importedKeys) != null)
+                installed = true;
+        }
+        return installed;
+    }
+
     private void InstallLoosePackage(
         string displayName,
         List<(string AbsolutePath, string RelativePath)> files,
@@ -3160,7 +3584,7 @@ public partial class ModManager
                 {
                     if (IsGameRootInjectorName(fileNameOnly))
                     {
-                        InstallGameRootInjector(abs, fileNameOnly, metadata, importedKeys);
+                        InstallGameRootMod(abs, fileNameOnly, null, metadata, importedKeys);
                         progress.CompleteOne("processing", fileNameOnly);
                         continue;
                     }
@@ -3706,6 +4130,15 @@ public partial class ModManager
     {
         var normalized = CollectNormalizedExtractedFiles(tempDir, out var emptyDirectories);
 
+        // DLLs at the archive root (plus their configs) install beside Fallout76.exe.
+        var gameRootSplit = SplitGameRootFiles(normalized);
+        if (gameRootSplit.HasGameRootMod)
+        {
+            InstallGameRootSplit(displayArchiveName, gameRootSplit, metadata, importedKeys);
+            normalized = gameRootSplit.Rest;
+            if (normalized.Count == 0) return;
+        }
+
         int skippedConfigCount = 0;
         if (IgnoreArchiveIniFiles)
         {
@@ -3730,6 +4163,13 @@ public partial class ModManager
 
         if (normalized.Count == 0)
         {
+            if (gameRootSplit.HasGameRootMod)
+            {
+                if (skippedConfigCount > 0)
+                    _logger($"[IMPORT] Skipped {skippedConfigCount} Data config file(s) in {displayArchiveName} (ignoreArchiveIniFiles).");
+                return;
+            }
+
             if (skippedConfigCount > 0)
             {
                 _logger($"[IMPORT] Archive {displayArchiveName} contained only config files, all skipped by the ignoreArchiveIniFiles setting.");
@@ -3738,7 +4178,7 @@ public partial class ModManager
             else
             {
                 _logger($"[IMPORT] No valid mod files found in {displayArchiveName} after extraction.");
-                _statusReporter("warning", $"'{displayArchiveName}' extracted but contained no mod files (BA2/ESM/ESP/strings/INI/loose). It may be a FOMOD/installer archive that needs manual placement.");
+                _statusReporter("warning", $"'{displayArchiveName}' extracted but contained no mod files (BA2/ESM/ESP/strings/INI/DLL/loose). It may be a FOMOD/installer archive that needs manual placement.");
             }
             LastImportReportedIssue = true;
             return;
@@ -3892,6 +4332,21 @@ public partial class ModManager
         if (displayName.Equals("XSCAL", StringComparison.OrdinalIgnoreCase))
             PrefixRelativePaths(ref normalized, ref emptyDirectories, "XSCAL");
 
+        var gameRootSplit = SplitGameRootFiles(normalized);
+        if (gameRootSplit.HasGameRootMod)
+        {
+            InstallGameRootSplit(displayName, gameRootSplit, metadata, importedKeys);
+            var rest = gameRootSplit.Rest;
+            if (rest.Count > 0)
+            {
+                if (TreeHasLooseAssets(rest) || rest.Any(t => IsXscalPluginDll(t.RelativePath)))
+                    InstallLoosePackage(displayName, rest, metadata, importedKeys, progress, emptyDirectories);
+                else
+                    ImportFlatTree(displayName, rest, emptyDirectories, metadata, importedKeys, progress);
+            }
+            return true;
+        }
+
         if (TreeHasLooseAssets(normalized) || normalized.Any(t => IsXscalPluginDll(t.RelativePath)))
         {
             InstallLoosePackage(displayName, normalized, metadata, importedKeys, progress, emptyDirectories);
@@ -3970,7 +4425,7 @@ public partial class ModManager
             if (!isLoosePack && kvp.Value.Files.Count <= 1) continue;
 
             string primaryBare = StripDisabledPrefix(primary);
-            bool primaryIsInjector = IsGameRootInjectorListPath(primary);
+            bool primaryIsInjector = IsGameRootModListPath(primary);
 
             foreach (var f in kvp.Value.Files)
             {
@@ -4348,14 +4803,7 @@ public partial class ModManager
 
                 if (ext == ".dll")
                 {
-                    if (!IsGameRootInjectorName(fileName))
-                    {
-                        _statusReporter("error", "Only dxgi.dll and d3d11.dll can be imported as DLL mods.");
-                        progress.CompleteOne("processing", fileName);
-                        continue;
-                    }
-
-                    InstallGameRootInjector(file, fileName, metadata, importedKeys);
+                    InstallGameRootMod(file, fileName, null, metadata, importedKeys);
                     progress.CompleteOne("processing", fileName);
                     continue;
                 }
@@ -4574,12 +5022,12 @@ public partial class ModManager
                 .Where(k => ShouldListCreation(metadata, otherBranchMetadata, k)));
         }
 
-        files.AddRange(DiscoverGameRootInjectorListPaths());
+        files.AddRange(DiscoverGameRootInjectorListPaths(metadata));
 
         foreach (var file in files)
         {
             string normalized = file.Replace("\\", "/");
-            if (IsVanillaFile(Path.GetFileName(normalized))) continue;
+            if (!IsGameRootListEntry(normalized) && IsVanillaFile(Path.GetFileName(normalized))) continue;
             
             if (!metadata.ContainsKey(normalized)) {
                 metadata[normalized] = new ModMetadata { Name = Path.GetFileNameWithoutExtension(normalized), Files = new List<string> { normalized } };
@@ -4601,9 +5049,9 @@ public partial class ModManager
         try 
         {
             string normCurrent = NormalizeMetadataKey(currentName);
-            if (IsGameRootInjectorListPath(normCurrent))
+            if (IsGameRootModListPath(normCurrent))
             {
-                _statusReporter("error", "Cannot rename game injector DLLs (dxgi.dll / d3d11.dll).");
+                _statusReporter("error", "Cannot rename DLL mods in the game folder; the game loads them by file name.");
                 return;
             }
 
@@ -4931,7 +5379,7 @@ public partial class ModManager
                 $"Bundles/{finalFileName}",
                 $"Strings/{finalFileName}"
             };
-            if (IsGameRootInjectorName(finalFileName))
+            if (Path.GetExtension(finalFileName).Equals(".dll", StringComparison.OrdinalIgnoreCase))
             {
                 siblingKeys.Add($"GameRoot/{finalFileName}");
                 siblingKeys.Add($"Disabled/GameRoot/{finalFileName}");
@@ -5032,6 +5480,15 @@ public partial class ModManager
 
         foreach (var f in filesToDelete)
         {
+            // Game-folder DLL mod files only ever live beside Fallout76.exe, in managed staging
+            // GameRoot or in Disabled Mods; never touch same-named files in Data.
+            if (IsGameRootListEntry(f))
+            {
+                if (TryDeleteGameRootModFile(f, "[DELETE]"))
+                    deletedAny = true;
+                continue;
+            }
+
             bool keepSharedCreation = MetadataReferencesCreationFile(otherBranchMetadata, f);
             string cleanF = f.Replace("Disabled/", "").Replace("Bundles/", "").Replace("Strings/", "")
                 .Replace("GameRoot/", "").Replace("CoreIni/", "").Replace("Loose/", "");
@@ -5108,6 +5565,8 @@ public partial class ModManager
             if (wasInActiveData)
                 RestoreVanillaIfBackedUp(activeDataCandidate, f);
         }
+
+        TryDeleteEmptyDisabledGameRootFolder();
 
         if (isLooseDelete && !string.IsNullOrWhiteSpace(looseSafeKey))
         {
@@ -5547,7 +6006,7 @@ public partial class ModManager
         if (normalized.StartsWith("Disabled/GameRoot/", StringComparison.OrdinalIgnoreCase))
         {
             string fn = Path.GetFileName(normalized.Substring("Disabled/GameRoot/".Length));
-            return Path.Combine(AppPaths.DisabledModsPath, fn);
+            return GetDisabledGameRootFilePath(fn);
         }
         if (normalized.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase))
         {
@@ -5765,7 +6224,10 @@ public partial class ModManager
             }
         }
 
-        oldTracked.RemoveWhere(IsConfigListKey);
+        // Keep config files (Data configs and configs beside game-folder DLLs): the new import merges into them.
+        oldTracked.RemoveWhere(k =>
+            IsConfigListKey(k) ||
+            (IsGameRootListEntry(k) && ConfigFileMerger.IsLooseConfigExtension(Path.GetExtension(k))));
 
         var newFileSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var nk in newKeys)
@@ -5914,6 +6376,13 @@ public partial class ModManager
     private void TryDeletePhysicalModFile(string listKey)
     {
         if (string.IsNullOrWhiteSpace(listKey)) return;
+
+        if (IsGameRootListEntry(listKey))
+        {
+            TryDeleteGameRootModFile(listKey, "[NEXUS] Superseded:");
+            TryDeleteEmptyDisabledGameRootFolder();
+            return;
+        }
 
         string cleanF = listKey.Replace("Disabled/", "").Replace("Bundles/", "").Replace("Strings/", "");
         var possiblePaths = new List<string>

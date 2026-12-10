@@ -144,10 +144,16 @@ public partial class ModManager
     private int SyncRuntimeConfigEditsToStaging()
     {
         string dataRoot = AppPaths.DataPath;
-        if (string.IsNullOrWhiteSpace(dataRoot) || !Directory.Exists(dataRoot))
+        string installRoot = AppPaths.GameInstallRoot;
+        bool hasData = !string.IsNullOrWhiteSpace(dataRoot) && Directory.Exists(dataRoot);
+        bool hasInstall = !string.IsNullOrWhiteSpace(installRoot) && Directory.Exists(installRoot);
+        if (!hasData && !hasInstall)
             return 0;
 
-        string dataRootFull = Path.GetFullPath(dataRoot);
+        string dataRootFull = hasData ? Path.GetFullPath(dataRoot) : "";
+        string installRootFull = hasInstall
+            ? Path.GetFullPath(installRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            : "";
         var manifest = LoadManagedArtifacts();
         int synced = 0;
 
@@ -159,14 +165,29 @@ public partial class ModManager
                     continue;
 
                 string liveFull = Path.GetFullPath(file.Path);
-                if (!liveFull.StartsWith(dataRootFull, StringComparison.OrdinalIgnoreCase))
-                    continue;
                 if (!ConfigFileMerger.IsLooseConfigExtension(Path.GetExtension(liveFull)))
                     continue;
 
-                string relative = Path.GetRelativePath(dataRootFull, liveFull).Replace("\\", "/");
-                if (string.IsNullOrWhiteSpace(relative) || relative.StartsWith("..", StringComparison.Ordinal))
+                string relative;
+                if (hasData && liveFull.StartsWith(dataRootFull, StringComparison.OrdinalIgnoreCase))
+                {
+                    relative = Path.GetRelativePath(dataRootFull, liveFull).Replace("\\", "/");
+                    if (string.IsNullOrWhiteSpace(relative) || relative.StartsWith("..", StringComparison.Ordinal))
+                        continue;
+                }
+                else if (hasInstall &&
+                         string.Equals(
+                             Path.GetDirectoryName(liveFull)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                             installRootFull,
+                             StringComparison.OrdinalIgnoreCase))
+                {
+                    // Config beside a game-folder DLL mod (e.g. XSFE.ini next to Fallout76.exe).
+                    relative = $"GameRoot/{Path.GetFileName(liveFull)}";
+                }
+                else
+                {
                     continue;
+                }
 
                 string stagingPath = GetManagedRuntimeSourcePath(relative);
                 if (string.IsNullOrWhiteSpace(stagingPath))
@@ -355,7 +376,11 @@ public partial class ModManager
 
             if (!string.IsNullOrWhiteSpace(gameRoot) && Directory.Exists(gameRoot))
             {
-                foreach (string name in GameRootInjectorBaseNames)
+                // Injectors plus every file of an enabled game-folder DLL mod.
+                var gameRootNames = CollectTrackedGameRootFileNames(metadata, enabledOnly: true);
+                gameRootNames.UnionWith(GameRootInjectorBaseNames);
+
+                foreach (string name in gameRootNames)
                 {
                     string path = Path.Combine(gameRoot, name);
                     if (File.Exists(path))

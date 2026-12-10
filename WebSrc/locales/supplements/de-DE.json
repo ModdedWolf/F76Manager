@@ -380,6 +380,7 @@
   "bundle_add_files_failed": "Dateien konnten nicht zum Bundle hinzugefügt werden: {0}",
   "vanilla_file_backed_up": "{0} ersetzt die Spieldatei {1}; das Original wurde gesichert.",
   "vanilla_backup_stale": "Das Spiel wurde aktualisiert, seit „{0}“ gesichert wurde. Überprüfen Sie die Spieldateien in Steam, um sie wiederherzustellen.",
+  "dll_conflicts_game_file": "„{0}“ befindet sich bereits in Ihrem Spielordner und wird nicht von F76 Manager verwaltet, daher wurde die Datei nicht ersetzt.",
   "theme_preview_notice": "Themenvorschau — nur ein Beispiellayout (nicht mit Ihrer Mod-Liste verbunden)",
   "theme_preview_notice_short": "Nur ein Beispiellayout für die Themenvorschau",
   "theme_preview_unavailable": "Platzhalter für die Vorschau ist nicht verfügbar."

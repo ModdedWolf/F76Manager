@@ -373,6 +373,7 @@
   "bundle_add_files_failed": "Não foi possível adicionar arquivos ao pacote: {0}",
   "vanilla_file_backed_up": "{0} substitui o arquivo do jogo {1}; o original foi copiado para backup.",
   "vanilla_backup_stale": "O jogo foi atualizado desde o backup de '{0}'. Verifique os arquivos do jogo na Steam para restaurá-lo.",
+  "dll_conflicts_game_file": "'{0}' já está na pasta do jogo e não é gerenciado pelo F76 Manager, por isso não foi substituído.",
   "theme_preview_notice": "Prévia do tema — apenas um layout de exemplo (não conectado à sua lista de mods)",
   "theme_preview_notice_short": "Layout de exemplo apenas para a prévia do tema",
   "theme_preview_unavailable": "O espaço reservado da prévia não está disponível."

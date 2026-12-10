@@ -50,6 +50,9 @@ public static class ConfigFileMerger
             rel = rel.Substring("Disabled/".Length);
         if (rel.StartsWith("CoreIni/", StringComparison.OrdinalIgnoreCase))
             return IsLooseConfigExtension(Path.GetExtension(rel));
+        // Configs beside a game-folder DLL mod live next to Fallout76.exe, not in Data.
+        if (rel.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase))
+            return false;
 
         if (!IsLooseConfigExtension(Path.GetExtension(rel)))
             return false;

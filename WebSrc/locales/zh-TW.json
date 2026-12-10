@@ -1200,6 +1200,7 @@
     "bundle_add_files_failed": "向捆綁包新增檔案失敗：{0}",
     "vanilla_file_backed_up": "{0} 會取代遊戲檔案 {1}；原始檔已備份。",
     "vanilla_backup_stale": "自備份「{0}」後遊戲已更新。請在 Steam 中驗證遊戲檔案以還原它。",
+    "dll_conflicts_game_file": "「{0}」已在遊戲資料夾中，且不受 F76 Manager 管理，因此未取代。",
     "theme_preview_notice": "主題預覽 — 僅為示例版面（未連接到你的模組清單）",
     "theme_preview_notice_short": "僅用於主題預覽的示例版面",
     "theme_preview_unavailable": "預覽佔位內容無法使用。",

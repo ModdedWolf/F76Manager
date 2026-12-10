@@ -1200,6 +1200,7 @@
     "bundle_add_files_failed": "バンドルへのファイル追加に失敗しました: {0}",
     "vanilla_file_backed_up": "{0} がゲームファイル {1} を置き換えます。元のファイルはバックアップしました。",
     "vanilla_backup_stale": "「{0}」をバックアップした後にゲームが更新されました。復元するには Steam でゲームファイルを検証してください。",
+    "dll_conflicts_game_file": "「{0}」は既にゲームフォルダーにあり、F76 Manager で管理されていないため、置き換えませんでした。",
     "theme_preview_notice": "テーマのプレビュー — サンプルレイアウトのみ（MOD リストには接続されていません）",
     "theme_preview_notice_short": "テーマプレビュー用のサンプルレイアウトです",
     "theme_preview_unavailable": "プレビューのプレースホルダーは利用できません。",

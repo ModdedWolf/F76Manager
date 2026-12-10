@@ -382,7 +382,9 @@ public partial class ModManager
         if (normalizedKey.StartsWith("Disabled/GameRoot/", StringComparison.OrdinalIgnoreCase))
         {
             string fn = Path.GetFileName(normalizedKey.Substring("Disabled/GameRoot/".Length));
-            return string.IsNullOrEmpty(fn) ? null : $"Disabled Mods/{fn}";
+            if (string.IsNullOrEmpty(fn)) return null;
+            // Mirror the real Disabled Mods layout (see GetDisabledGameRootFilePath).
+            return IsGameRootInjectorName(fn) ? $"Disabled Mods/{fn}" : $"Disabled Mods/GameRoot/{fn}";
         }
 
         if (normalizedKey.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase))

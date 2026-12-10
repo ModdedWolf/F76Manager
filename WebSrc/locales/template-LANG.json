@@ -32,6 +32,7 @@
     "backup_restore_not_found": "Backup not found.",
     "vanilla_file_backed_up": "{0} replaces game file {1}; the original was backed up.",
     "vanilla_backup_stale": "Game updated since '{0}' was backed up. Verify game files in Steam to restore it.",
+    "dll_conflicts_game_file": "'{0}' is already in your game folder and isn't managed by F76 Manager, so it was not replaced.",
     "ini_load_error": "Failed to load INI: {0}",
     "nexus_download_failed": "Could not start the Nexus download. Try the link again.",
     "nexus_session_save_failed": "Logged in, but the session could not be saved. Downloads may not work after restart.",
