@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace F76ManagerApp.Managers
 {
@@ -19,6 +20,16 @@ namespace F76ManagerApp.Managers
             public ushort[] Joints { get; init; }
             public float[] Weights { get; init; }
             public List<string> SkinBones { get; init; } = new List<string>();
+            // Per skin bone: shape space -> bone space (BSSkin::BoneData), 3x4 row-major. Null when unread.
+            public List<float[]> SkinToBone { get; init; }
+            // NiAVObject hidden flag: the game only shows this shape on demand (gore, attack FX, variants).
+            public bool Hidden { get; init; }
+            // Drawn with BSEffectShaderProperty (glows, blur planes, glass) rather than a lit surface.
+            public bool IsEffect { get; init; }
+            // NiAlphaProperty: alpha-tested cutouts (fur, hair, feathers) and blended surfaces.
+            public bool AlphaTest { get; init; }
+            public float AlphaThreshold { get; init; }
+            public bool AlphaBlend { get; init; }
             public int Texture { get; set; } = -1;
             public string TextureStatus { get; set; } = "ok";
             public string TexturePath { get; set; } = "";
@@ -97,11 +108,11 @@ namespace F76ManagerApp.Managers
             }
         }
 
-        public static Result ReadSkinned(byte[] file, string contextArchiveOrFolder, Action<string> logger = null)
+        public static Result ReadSkinned(byte[] file, string contextArchiveOrFolder, Action<string> logger = null, bool vanillaOnly = false)
         {
             try
             {
-                return ReadCore(file, contextArchiveOrFolder, logger, skinnedBindPose: true);
+                return ReadCore(file, contextArchiveOrFolder, logger, skinnedBindPose: true, vanillaOnly: vanillaOnly);
             }
             catch (Exception ex)
             {
@@ -304,7 +315,7 @@ namespace F76ManagerApp.Managers
             return new float[] { x / mag, y / mag, z / mag, w / mag };
         }
 
-        private static Result ReadCore(byte[] file, string contextArchiveOrFolder, Action<string> logger, bool skinnedBindPose)
+        private static Result ReadCore(byte[] file, string contextArchiveOrFolder, Action<string> logger, bool skinnedBindPose, bool vanillaOnly = false)
         {
             if (!TryParseBlocks(file, out uint bsVersion, out int blockCount, out string[] types,
                 out int[] blockTypeIndex, out int[] blockSizes, out int[] blockOffset, out string[] strings))
@@ -334,6 +345,8 @@ namespace F76ManagerApp.Managers
                             TryReadSkinBones(file, blockOffset[shape.SkinRef],
                                 blockOffset[shape.SkinRef] + blockSizes[shape.SkinRef],
                                 blockOffset, blockSizes, blockCount, strings, out shape.SkinBones);
+                            shape.SkinToBone = TryReadSkinBindData(file, blockOffset[shape.SkinRef],
+                                blockOffset, blockSizes, blockCount, shape.SkinBones.Count);
                         }
                         shapes.Add(shape);
                         xforms[i] = new Xform { Tx = shape.Tx, Ty = shape.Ty, Tz = shape.Tz, Scale = shape.Scale, Rot = shape.Rot };
@@ -393,9 +406,10 @@ namespace F76ManagerApp.Managers
                     }
                 }
 
+                var alpha = ReadAlphaProperty(file, shape.AlphaRef, blockOffset, blockSizes, blockTypeIndex, types, blockCount);
                 TexHit texture = ResolveShapeTexture(
                     file, shape, blockOffset, blockSizes, blockTypeIndex, types, blockCount, strings,
-                    contextArchiveOrFolder, textureIndex, pngs, logger);
+                    contextArchiveOrFolder, textureIndex, pngs, logger, vanillaOnly);
                 if (texture.Index < 0)
                     logger?.Invoke($"[BUNDLE] {shape.Name}: {texture.Status} {texture.Path} {texture.Format}".Trim());
 
@@ -410,6 +424,13 @@ namespace F76ManagerApp.Managers
                     Joints = shapeSkinned ? shape.Joints : null,
                     Weights = shapeSkinned ? shape.Weights : null,
                     SkinBones = shapeSkinned ? shape.SkinBones : new List<string>(),
+                    SkinToBone = shapeSkinned ? shape.SkinToBone : null,
+                    Hidden = (shape.Flags & 1u) != 0,
+                    IsEffect = shape.ShaderRef >= 0 && shape.ShaderRef < blockCount &&
+                        blockTypeIndex[shape.ShaderRef] < types.Length && types[blockTypeIndex[shape.ShaderRef]] == "BSEffectShaderProperty",
+                    AlphaTest = alpha.Test,
+                    AlphaThreshold = alpha.Threshold,
+                    AlphaBlend = alpha.Blend,
                     Texture = texture.Index,
                     TextureStatus = texture.Index >= 0 ? "ok" : texture.Status,
                     TexturePath = texture.Path ?? "",
@@ -524,6 +545,9 @@ namespace F76ManagerApp.Managers
             public ushort[] Joints;
             public float[] Weights;
             public List<string> SkinBones = new List<string>();
+            public List<float[]> SkinToBone;
+            public uint Flags;
+            public int AlphaRef = -1;
             public float Tx, Ty, Tz, Scale = 1f;
             public float[] Rot = Identity();
         }
@@ -554,7 +578,7 @@ namespace F76ManagerApp.Managers
         private static bool TryReadShape(BinaryCursor block, int blockEnd, uint bsVersion, string[] strings, string type, out ShapeBuilder shape)
         {
             shape = null;
-            if (!TryReadAvObject(block, blockEnd, bsVersion, out float tx, out float ty, out float tz, out float scale, out float[] rot, out int nameIndex))
+            if (!TryReadAvObject(block, blockEnd, bsVersion, out float tx, out float ty, out float tz, out float scale, out float[] rot, out int nameIndex, out uint avFlags))
                 return false;
             if (block.Position + 16 > blockEnd) return false;
             block.ReadSingle(); block.ReadSingle(); block.ReadSingle(); block.ReadSingle();
@@ -566,7 +590,7 @@ namespace F76ManagerApp.Managers
             if (block.Position + 20 > blockEnd) return false;
             int skinRef = block.ReadInt32();
             int shader = block.ReadInt32();
-            block.ReadInt32();
+            int alphaRef = block.ReadInt32();
             ulong desc = block.ReadUInt64();
             uint triangles = block.ReadUInt32();
             int vertices = block.ReadUInt16();
@@ -663,6 +687,8 @@ namespace F76ManagerApp.Managers
                 Name = NameAt(strings, nameIndex),
                 ShaderRef = shader,
                 SkinRef = skinRef,
+                Flags = avFlags,
+                AlphaRef = alphaRef,
                 VertexCount = vertices,
                 Positions = positions,
                 Normals = normals,
@@ -697,6 +723,69 @@ namespace F76ManagerApp.Managers
             return bones.Count > 0;
         }
 
+        private static (bool Test, float Threshold, bool Blend) ReadAlphaProperty(byte[] file, int alphaRef,
+            int[] blockOffset, int[] blockSizes, int[] blockTypeIndex, string[] types, int blockCount)
+        {
+            if (alphaRef < 0 || alphaRef >= blockCount) return (false, 0f, false);
+            if (blockTypeIndex[alphaRef] >= types.Length || types[blockTypeIndex[alphaRef]] != "NiAlphaProperty") return (false, 0f, false);
+            try
+            {
+                int start = blockOffset[alphaRef], end = start + blockSizes[alphaRef];
+                var block = new BinaryCursor(file) { Position = start };
+                block.ReadInt32(); // name
+                uint extra = block.ReadUInt32();
+                if (extra > 1000 || block.Position + extra * 4 + 4 + 3 > end) return (false, 0f, false);
+                for (uint i = 0; i < extra; i++) block.ReadInt32();
+                block.ReadInt32(); // controller
+                ushort flags = block.ReadUInt16();
+                byte threshold = file[block.Position];
+                return ((flags & 0x200) != 0, threshold / 255f, (flags & 1) != 0);
+            }
+            catch
+            {
+                return (false, 0f, false);
+            }
+        }
+
+        // BSSkin::BoneData: uint count, then per bone NiBound(16) + Matrix33(36) + Vector3(12) + scale(4).
+        private static List<float[]> TryReadSkinBindData(byte[] file, int skinStart,
+            int[] blockOffset, int[] blockSizes, int blockCount, int expected)
+        {
+            try
+            {
+                var inst = new BinaryCursor(file) { Position = skinStart };
+                inst.ReadInt32();
+                int dataRef = inst.ReadInt32();
+                if (dataRef < 0 || dataRef >= blockCount) return null;
+                int start = blockOffset[dataRef];
+                int end = start + blockSizes[dataRef];
+                var block = new BinaryCursor(file) { Position = start };
+                uint count = block.ReadUInt32();
+                if (count != expected || count > 4096 || start + 4 + (long)count * 68 > end) return null;
+                var list = new List<float[]>((int)count);
+                for (int i = 0; i < count; i++)
+                {
+                    for (int k = 0; k < 4; k++) block.ReadSingle();
+                    var r = new float[9];
+                    for (int k = 0; k < 9; k++) r[k] = block.ReadSingle();
+                    float tx = block.ReadSingle(), ty = block.ReadSingle(), tz = block.ReadSingle();
+                    float sc = block.ReadSingle();
+                    if (!float.IsFinite(sc) || MathF.Abs(sc) < 1e-6f) sc = 1f;
+                    list.Add(new[]
+                    {
+                        r[0] * sc, r[1] * sc, r[2] * sc, tx,
+                        r[3] * sc, r[4] * sc, r[5] * sc, ty,
+                        r[6] * sc, r[7] * sc, r[8] * sc, tz
+                    });
+                }
+                return list;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private static bool TryReadAvObject(BinaryCursor block, int blockEnd, uint bsVersion,
             out float tx, out float ty, out float tz, out float scale, out float[] rot)
         {
@@ -705,8 +794,12 @@ namespace F76ManagerApp.Managers
 
         private static bool TryReadAvObject(BinaryCursor block, int blockEnd, uint bsVersion,
             out float tx, out float ty, out float tz, out float scale, out float[] rot, out int nameIndex)
+            => TryReadAvObject(block, blockEnd, bsVersion, out tx, out ty, out tz, out scale, out rot, out nameIndex, out _);
+
+        private static bool TryReadAvObject(BinaryCursor block, int blockEnd, uint bsVersion,
+            out float tx, out float ty, out float tz, out float scale, out float[] rot, out int nameIndex, out uint flags)
         {
-            tx = ty = tz = 0; scale = 1; rot = Identity(); nameIndex = -1;
+            tx = ty = tz = 0; scale = 1; rot = Identity(); nameIndex = -1; flags = 0;
             if (block.Position + 8 > blockEnd) return false;
             nameIndex = block.ReadInt32();
             uint extra = block.ReadUInt32();
@@ -714,7 +807,7 @@ namespace F76ManagerApp.Managers
             for (uint i = 0; i < extra; i++) block.ReadInt32();
             block.ReadInt32();
             if (block.Position + 4 + 12 + 36 + 4 + 4 > blockEnd) return false;
-            block.ReadUInt32();
+            flags = block.ReadUInt32();
             tx = block.ReadSingle();
             ty = block.ReadSingle();
             tz = block.ReadSingle();
@@ -757,7 +850,7 @@ namespace F76ManagerApp.Managers
 
         private static TexHit ResolveShapeTexture(
             byte[] file, ShapeBuilder shape, int[] blockOffset, int[] blockSizes, int[] blockTypeIndex, string[] types,
-            int blockCount, string[] strings, string context, Dictionary<string, int> index, List<byte[]> pngs, Action<string> logger)
+            int blockCount, string[] strings, string context, Dictionary<string, int> index, List<byte[]> pngs, Action<string> logger, bool vanillaOnly = false)
         {
             var hit = new TexHit();
             int shader = shape.ShaderRef;
@@ -773,14 +866,14 @@ namespace F76ManagerApp.Managers
 
             if (IsMaterialPath(materialPath))
             {
-                TexHit fromMaterial = ResolveMaterialDiffuse(materialPath, context, index, pngs, logger, 0);
+                TexHit fromMaterial = ResolveMaterialDiffuse(materialPath, context, index, pngs, logger, 0, vanillaOnly);
                 fromMaterial.Material = materialPath;
                 if (fromMaterial.Index >= 0) return fromMaterial;
                 hit = fromMaterial;
             }
             else if (EndsWith(materialPath, ".dds"))
             {
-                TexHit direct = ResolveTexture(materialPath, context, index, pngs, logger);
+                TexHit direct = ResolveTexture(materialPath, context, index, pngs, logger, vanillaOnly);
                 direct.Material = materialPath;
                 if (direct.Index >= 0) return direct;
                 hit = direct;
@@ -792,14 +885,14 @@ namespace F76ManagerApp.Managers
                 string embedded = PreferDiffuse(MaterialPreview.ScanStrings(file, blockOffset[shader], shaderEnd));
                 if (!string.IsNullOrWhiteSpace(embedded))
                 {
-                    TexHit fromShader = ResolveTexture(embedded, context, index, pngs, logger);
+                    TexHit fromShader = ResolveTexture(embedded, context, index, pngs, logger, vanillaOnly);
                     fromShader.Material = hit.Material;
                     if (fromShader.Index >= 0) return fromShader;
                     if (hit.Status == "no_material") hit = fromShader;
                 }
 
                 int setRef = FindTextureSetRef(file, blockOffset[shader], shaderEnd, blockTypeIndex, types, blockCount);
-                TexHit fromSet = TextureFromSet(file, setRef, blockOffset, blockSizes, context, index, pngs, logger, hit.Material);
+                TexHit fromSet = TextureFromSet(file, setRef, blockOffset, blockSizes, context, index, pngs, logger, hit.Material, vanillaOnly);
                 if (fromSet != null)
                 {
                     if (fromSet.Index >= 0) return fromSet;
@@ -813,7 +906,7 @@ namespace F76ManagerApp.Managers
                 string nextType = blockTypeIndex[next] < types.Length ? types[blockTypeIndex[next]] : "";
                 if (nextType == "BSShaderTextureSet")
                 {
-                    TexHit fromNext = TextureFromSet(file, next, blockOffset, blockSizes, context, index, pngs, logger, hit.Material);
+                    TexHit fromNext = TextureFromSet(file, next, blockOffset, blockSizes, context, index, pngs, logger, hit.Material, vanillaOnly);
                     if (fromNext != null) return fromNext;
                 }
             }
@@ -821,10 +914,10 @@ namespace F76ManagerApp.Managers
             return hit;
         }
 
-        private static TexHit ResolveMaterialDiffuse(string materialPath, string context, Dictionary<string, int> index, List<byte[]> pngs, Action<string> logger, int depth)
+        private static TexHit ResolveMaterialDiffuse(string materialPath, string context, Dictionary<string, int> index, List<byte[]> pngs, Action<string> logger, int depth, bool vanillaOnly = false)
         {
             var hit = new TexHit { Status = "material_not_found", Path = materialPath, Material = materialPath };
-            if (!GameTextureIndex.TryResolve(materialPath, context, out GameTextureIndex.TextureSource material))
+            if (!GameTextureIndex.TryResolve(materialPath, context, out GameTextureIndex.TextureSource material, vanillaOnly))
                 return hit;
             byte[] bytes;
             try { bytes = GameTextureIndex.ReadBytes(material, 1024, logger); }
@@ -839,7 +932,7 @@ namespace F76ManagerApp.Managers
             }
             if (string.IsNullOrWhiteSpace(diffuse) && depth < 3 && IsMaterialPath(info.Template))
             {
-                TexHit followed = ResolveMaterialDiffuse(info.Template, context, index, pngs, logger, depth + 1);
+                TexHit followed = ResolveMaterialDiffuse(info.Template, context, index, pngs, logger, depth + 1, vanillaOnly);
                 if (followed.Index >= 0)
                 {
                     followed.Material = materialPath;
@@ -851,19 +944,19 @@ namespace F76ManagerApp.Managers
             if (string.IsNullOrWhiteSpace(diffuse))
                 return new TexHit { Status = "no_diffuse", Path = materialPath, Material = materialPath };
 
-            TexHit texture = ResolveTexture(diffuse, context, index, pngs, logger);
+            TexHit texture = ResolveTexture(diffuse, context, index, pngs, logger, vanillaOnly);
             texture.Material = materialPath;
             return texture;
         }
 
         private static TexHit TextureFromSet(
             byte[] file, int setRef, int[] blockOffset, int[] blockSizes, string context,
-            Dictionary<string, int> index, List<byte[]> pngs, Action<string> logger, string material)
+            Dictionary<string, int> index, List<byte[]> pngs, Action<string> logger, string material, bool vanillaOnly = false)
         {
             if (setRef < 0 || setRef >= blockOffset.Length) return null;
             if (!TryFirstTexture(file, blockOffset[setRef], blockOffset[setRef] + blockSizes[setRef], out string texPath))
                 return null;
-            TexHit hit = ResolveTexture(texPath, context, index, pngs, logger);
+            TexHit hit = ResolveTexture(texPath, context, index, pngs, logger, vanillaOnly);
             hit.Material = material ?? "";
             return hit;
         }
@@ -937,7 +1030,7 @@ namespace F76ManagerApp.Managers
             return bones;
         }
 
-        private static TexHit ResolveTexture(string texturePath, string context, Dictionary<string, int> index, List<byte[]> pngs, Action<string> logger)
+        private static TexHit ResolveTexture(string texturePath, string context, Dictionary<string, int> index, List<byte[]> pngs, Action<string> logger, bool vanillaOnly = false)
         {
             var hit = new TexHit { Status = "texture_not_found", Path = texturePath ?? "" };
             string key = GameTextureIndex.Normalize(texturePath);
@@ -947,8 +1040,14 @@ namespace F76ManagerApp.Managers
                 hit.Status = "ok";
                 return hit;
             }
-            if (!GameTextureIndex.TryResolve(texturePath, context, out GameTextureIndex.TextureSource source))
-                return hit;
+            if (!GameTextureIndex.TryResolve(texturePath, context, out GameTextureIndex.TextureSource source, vanillaOnly))
+            {
+                // Character-creator materials point at Actors/Customization/...; the shipped textures drop that folder.
+                string fallback = Regex.Replace(texturePath ?? "", @"(^|[\\/])customization[\\/]", "$1", RegexOptions.IgnoreCase);
+                if (fallback == (texturePath ?? "") ||
+                    !GameTextureIndex.TryResolve(fallback, context, out source, vanillaOnly))
+                    return hit;
+            }
             try
             {
                 byte[] bytes = GameTextureIndex.ReadBytes(source, 1024, logger);

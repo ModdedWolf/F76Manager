@@ -27,6 +27,7 @@ namespace F76ManagerApp.Managers
         private static string _indexedDataPath = "";
         private static string _fingerprint = "";
         private static Dictionary<string, IndexedFile> _files = new Dictionary<string, IndexedFile>(StringComparer.OrdinalIgnoreCase);
+        private static Dictionary<string, IndexedFile> _vanillaFiles = new Dictionary<string, IndexedFile>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, Dictionary<string, string>> ArchiveListings = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
 
         public static int UpdateArchiveNumber(string fileName, string kind)
@@ -59,30 +60,33 @@ namespace F76ManagerApp.Managers
             return normalized;
         }
 
-        public static bool TryResolve(string textureOrMaterialPath, string contextArchiveOrFolder, out TextureSource source)
+        public static bool TryResolve(string textureOrMaterialPath, string contextArchiveOrFolder, out TextureSource source, bool vanillaOnly = false)
         {
             source = null;
             string key = Normalize(textureOrMaterialPath);
             if (key.Length == 0) return false;
 
-            if (Directory.Exists(contextArchiveOrFolder))
+            if (!vanillaOnly)
             {
-                string looseInFolder = Path.Combine(contextArchiveOrFolder, key.Replace('/', Path.DirectorySeparatorChar));
-                if (File.Exists(looseInFolder))
+                if (Directory.Exists(contextArchiveOrFolder))
                 {
-                    source = new TextureSource { LoosePath = looseInFolder, InternalPath = key, DisplayName = "folder" };
-                    return true;
+                    string looseInFolder = Path.Combine(contextArchiveOrFolder, key.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(looseInFolder))
+                    {
+                        source = new TextureSource { LoosePath = looseInFolder, InternalPath = key, DisplayName = "folder" };
+                        return true;
+                    }
+                }
+
+                if (File.Exists(contextArchiveOrFolder))
+                {
+                    string sibling = SiblingTexturesArchive(contextArchiveOrFolder);
+                    if (TryReadKnown(sibling, key, out source)) return true;
                 }
             }
 
-            if (File.Exists(contextArchiveOrFolder))
-            {
-                string sibling = SiblingTexturesArchive(contextArchiveOrFolder);
-                if (TryReadKnown(sibling, key, out source)) return true;
-            }
-
             string dataPath = AppPaths.DataPath;
-            if (!string.IsNullOrWhiteSpace(dataPath))
+            if (!vanillaOnly && !string.IsNullOrWhiteSpace(dataPath))
             {
                 string loose = Path.Combine(dataPath, key.Replace('/', Path.DirectorySeparatorChar));
                 if (File.Exists(loose))
@@ -95,7 +99,8 @@ namespace F76ManagerApp.Managers
             lock (Gate)
             {
                 EnsureIndex(dataPath);
-                if (_files.TryGetValue(key, out IndexedFile indexed) && File.Exists(indexed.ArchivePath))
+                var table = vanillaOnly ? _vanillaFiles : _files;
+                if (table.TryGetValue(key, out IndexedFile indexed) && File.Exists(indexed.ArchivePath))
                 {
                     source = new TextureSource
                     {
@@ -169,6 +174,7 @@ namespace F76ManagerApp.Managers
             if (string.IsNullOrWhiteSpace(dataPath) || !Directory.Exists(dataPath))
             {
                 _files = new Dictionary<string, IndexedFile>(StringComparer.OrdinalIgnoreCase);
+                _vanillaFiles = new Dictionary<string, IndexedFile>(StringComparer.OrdinalIgnoreCase);
                 _indexedDataPath = dataPath ?? "";
                 _fingerprint = "";
                 return;
@@ -187,10 +193,16 @@ namespace F76ManagerApp.Managers
             }
 
             var map = new Dictionary<string, IndexedFile>(StringComparer.OrdinalIgnoreCase);
+            var vanillaMap = new Dictionary<string, IndexedFile>(StringComparer.OrdinalIgnoreCase);
             foreach (string archive in OrderArchives(archives))
+            {
                 IndexArchive(archive, map);
+                if (Path.GetFileName(archive).StartsWith("SeventySix - ", StringComparison.OrdinalIgnoreCase))
+                    IndexArchive(archive, vanillaMap);
+            }
 
             _files = map;
+            _vanillaFiles = vanillaMap;
             _indexedDataPath = dataPath;
             _fingerprint = fingerprint;
         }

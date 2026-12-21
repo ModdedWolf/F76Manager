@@ -9,10 +9,10 @@
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ApplicationIcon>Icon.ico</ApplicationIcon>
-    <Version>1.1.5</Version>
-    <FileVersion>1.1.5</FileVersion>
-    <AssemblyVersion>1.1.5</AssemblyVersion>
-    <InformationalVersion>1.1.5</InformationalVersion>
+    <Version>1.1.6</Version>
+    <FileVersion>1.1.6</FileVersion>
+    <AssemblyVersion>1.1.6</AssemblyVersion>
+    <InformationalVersion>1.1.6</InformationalVersion>
     <Product>F76 Manager</Product>
     <AssemblyTitle>F76 Manager</AssemblyTitle>
     <Description>Fallout 76 mod manager and config tool</Description>
@@ -26,6 +26,7 @@
     <PackageReference Include="NvAPIWrapper.Net" Version="0.8.1.101" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
     <PackageReference Include="System.Management" Version="8.0.0" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\WmaDecoder\WmaDecoder.csproj" />
@@ -42,10 +43,11 @@
       <Link>www\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Tools\xWMAEncode\**" Condition="'$(Configuration)' == 'Debug'">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <EmbeddedResource Include="Icon.ico" LogicalName="F76ManagerApp.Icon.ico" />
     <EmbeddedResource Include="Managers\Esp\Templates\weaponsrack_glass_white.bgem" />
-    <EmbeddedResource Include="Managers\Esp\StealthShaderSource.hlsl" LogicalName="F76ManagerApp.StealthShaderSource.hlsl" />
-    <EmbeddedResource Include="Managers\Esp\StealthMarkerSource.hlsl" LogicalName="F76ManagerApp.StealthMarkerSource.hlsl" />
     <EmbeddedResource Include="..\..\WebSrc\*.html" Condition="'$(Configuration)' == 'Release'">
       <Link>www\%(Filename)%(Extension)</Link>
     </EmbeddedResource>

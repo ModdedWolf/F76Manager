@@ -258,7 +258,7 @@ public partial class ModManager
 
                 foreach (string relativePath in filesResult)
                 {
-                    string normalizedPath = relativePath.Replace("\\", "/");
+                    string normalizedPath = NormalizeBundleRelativePath(key, relativePath);
                     if (processedFiles.Contains(normalizedPath)) continue;
 
                     if (normalizedPath.StartsWith("CoreIni/", StringComparison.OrdinalIgnoreCase))
@@ -314,7 +314,7 @@ public partial class ModManager
                                 string destDir = Path.GetDirectoryName(destPath);
                                 if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
                                 
-                                if (!File.Exists(destPath) || new FileInfo(sourcePath).Length != new FileInfo(destPath).Length)
+                                if (NeedsRuntimeCopy(sourcePath, destPath))
                                 {
                                     if (!File.Exists(destPath))
                                     {
@@ -362,8 +362,7 @@ public partial class ModManager
                                     copyFrom = srcStaged;
 
                                 if (copyFrom != null &&
-                                    (!File.Exists(stagedDest) ||
-                                     new FileInfo(copyFrom).Length != new FileInfo(stagedDest).Length))
+                                    NeedsRuntimeCopy(copyFrom, stagedDest))
                                 {
                                     File.Copy(copyFrom, stagedDest, true);
                                     _logger($"[DEPLOY] Staged game-root file: {injFn}");
@@ -375,8 +374,7 @@ public partial class ModManager
                                 string dis = GetDisabledGameRootFilePath(injFn);
                                 string staged = Path.Combine(AppPaths.ManagedStagingGameRootPath, injFn);
                                 if (File.Exists(dis) &&
-                                    (!File.Exists(liveDest) ||
-                                     new FileInfo(dis).Length != new FileInfo(liveDest).Length))
+                                    NeedsRuntimeCopy(dis, liveDest))
                                 {
                                     File.Copy(dis, liveDest, true);
                                     _logger($"[DEPLOY] Placed game-root file from Disabled Mods: {injFn}");
@@ -489,7 +487,7 @@ public partial class ModManager
 
                 for (int i = 0; i < filesResult.Count; i++)
                 {
-                    string normalizedPath = filesResult[i].Replace("\\", "/");
+                    string normalizedPath = NormalizeBundleRelativePath(key, filesResult[i]);
                     string injectorName = Path.GetFileName(normalizedPath);
                     if (IsGameRootInjectorName(injectorName))
                         normalizedPath = $"GameRoot/{injectorName}";
@@ -688,7 +686,7 @@ public partial class ModManager
     {
         if (normalizedPath.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
         {
-            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, normalizedPath.Replace("/", "\\"));
+            return GetFullPath(normalizedPath);
         }
 
         if (normalizedPath.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase))
@@ -736,18 +734,38 @@ public partial class ModManager
         if (string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(destinationPath), StringComparison.OrdinalIgnoreCase))
             return false;
 
-        var src = new FileInfo(sourcePath);
-        var dst = new FileInfo(destinationPath);
-        if (src.Length != dst.Length) return true;
-        if (!ConfigFileMerger.IsLooseConfigExtension(src.Extension)) return false;
+        return !HasSameContent(sourcePath, destinationPath);
+    }
 
+    /// <summary>
+    /// Size alone is not enough: an uncompressed mod keeps its size when it is rebuilt with other settings.
+    /// </summary>
+    private static bool HasSameContent(string a, string b)
+    {
         try
         {
-            return !File.ReadAllBytes(sourcePath).AsSpan().SequenceEqual(File.ReadAllBytes(destinationPath));
+            var fa = new FileInfo(a);
+            var fb = new FileInfo(b);
+            if (!fa.Exists || !fb.Exists || fa.Length != fb.Length) return false;
+            // A copy keeps the original's date, so archives only have to be read when the dates differ.
+            if (fa.LastWriteTimeUtc == fb.LastWriteTimeUtc && !ConfigFileMerger.IsLooseConfigExtension(fa.Extension))
+                return true;
+
+            using var sa = fa.OpenRead();
+            using var sb = fb.OpenRead();
+            var bufferA = new byte[1 << 20];
+            var bufferB = new byte[1 << 20];
+            while (true)
+            {
+                int read = sa.ReadAtLeast(bufferA, bufferA.Length, throwOnEndOfStream: false);
+                if (sb.ReadAtLeast(bufferB, bufferB.Length, throwOnEndOfStream: false) != read) return false;
+                if (read == 0) return true;
+                if (!bufferA.AsSpan(0, read).SequenceEqual(bufferB.AsSpan(0, read))) return false;
+            }
         }
         catch
         {
-            return true;
+            return false;
         }
     }
 
@@ -1008,12 +1026,154 @@ public partial class ModManager
         return CollectDeployArchivesForModOrder(modOrder, metadata);
     }
 
+    private static string NormalizeBundleRelativePath(string modKey, string? relativePath)
+    {
+        string normalized = (relativePath ?? "").Replace("\\", "/").Trim();
+        if (string.IsNullOrWhiteSpace(normalized)) return normalized;
+        string normalizedKey = (modKey ?? "").Replace("\\", "/").Trim();
+        if (normalizedKey.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase) &&
+            !normalized.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase) &&
+            !normalized.StartsWith("CoreIni/", StringComparison.OrdinalIgnoreCase) &&
+            !normalized.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase) &&
+            !normalized.StartsWith("Strings/", StringComparison.OrdinalIgnoreCase) &&
+            !normalized.StartsWith("Loose/", StringComparison.OrdinalIgnoreCase) &&
+            normalized.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Bundles/{Path.GetFileName(normalized)}";
+        }
+        return normalized;
+    }
+
+    private void CleanupStaleDataCopyAfterBundleRename(
+        string oldBundlePath,
+        string newBundlePath,
+        Dictionary<string, ModMetadata> metadata)
+    {
+        if (VirtualModMode || string.IsNullOrWhiteSpace(AppPaths.DataPath)) return;
+        string oldFileName = Path.GetFileName(oldBundlePath);
+        string newFileName = Path.GetFileName(newBundlePath);
+        if (string.IsNullOrWhiteSpace(oldFileName) ||
+            string.Equals(oldFileName, newFileName, StringComparison.OrdinalIgnoreCase) ||
+            IsVanillaFile(oldFileName))
+            return;
+
+        if (metadata.ContainsKey(oldFileName)) return;
+
+        string oldDataCopy = Path.Combine(AppPaths.DataPath, oldFileName);
+        if (!File.Exists(oldDataCopy)) return;
+
+        try
+        {
+            if (string.Equals(Path.GetFullPath(oldDataCopy), Path.GetFullPath(newBundlePath), StringComparison.OrdinalIgnoreCase))
+                return;
+            File.Delete(oldDataCopy);
+            _logger($"[MODS] Removed old staged creation from Data: {oldFileName}");
+        }
+        catch (Exception ex)
+        {
+            _logger($"[MODS] Could not remove old staged creation '{oldFileName}' from Data: {ex.Message}");
+        }
+    }
+
+    private void StageEnabledCreationBundlesToData()
+    {
+        if (VirtualModMode || string.IsNullOrWhiteSpace(AppPaths.DataPath) || !Directory.Exists(AppPaths.DataPath))
+            return;
+
+        var metadata = LoadMetadata();
+        foreach (var (key, meta) in metadata)
+        {
+            if (meta is not { IsEnabled: true }) continue;
+            string normalizedKey = NormalizeMetadataKey(key);
+            if (!normalizedKey.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase)) continue;
+
+            var files = (meta.Files != null && meta.Files.Count > 0)
+                ? meta.Files
+                : new List<string> { normalizedKey };
+
+            foreach (var raw in files)
+            {
+                string bundleRel = NormalizeBundleRelativePath(normalizedKey, raw);
+                if (!bundleRel.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase) ||
+                    !bundleRel.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string fileName = Path.GetFileName(bundleRel);
+                if (string.IsNullOrWhiteSpace(fileName)) continue;
+
+                string sourcePath = GetFullPath(bundleRel);
+                if (!File.Exists(sourcePath)) continue;
+
+                string destPath = Path.Combine(AppPaths.DataPath, fileName);
+                try
+                {
+                    if (NeedsRuntimeCopy(sourcePath, destPath))
+                    {
+                        if (!File.Exists(destPath))
+                            TrackManagedFileArtifact(destPath);
+                        File.Copy(sourcePath, destPath, true);
+                        _logger($"[ARCHIVE-SYNC] Staged creation: {bundleRel} -> {fileName}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger($"[ARCHIVE-SYNC] Failed to stage creation {bundleRel}: {ex.Message}");
+                }
+            }
+        }
+    }
+
+    private bool AreEnabledCreationBundlesStagedInData()
+    {
+        if (VirtualModMode || string.IsNullOrWhiteSpace(AppPaths.DataPath) || !Directory.Exists(AppPaths.DataPath))
+            return true;
+
+        var metadata = LoadMetadata();
+        foreach (var (key, meta) in metadata)
+        {
+            if (meta is not { IsEnabled: true }) continue;
+            string normalizedKey = NormalizeMetadataKey(key);
+            if (!normalizedKey.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase)) continue;
+
+            var files = (meta.Files != null && meta.Files.Count > 0)
+                ? meta.Files
+                : new List<string> { normalizedKey };
+
+            foreach (var raw in files)
+            {
+                string bundleRel = NormalizeBundleRelativePath(normalizedKey, raw);
+                if (!bundleRel.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase) ||
+                    !bundleRel.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string sourcePath = GetFullPath(bundleRel);
+                if (!File.Exists(sourcePath)) continue;
+
+                string destPath = Path.Combine(AppPaths.DataPath, Path.GetFileName(bundleRel));
+                if (NeedsRuntimeCopy(sourcePath, destPath))
+                    return false;
+            }
+        }
+        return true;
+    }
+
     public void SyncArchiveListToCustomIni(IEnumerable<string>? archiveMods = null, bool skipVirtualModeGuard = false)
     {
         if (VirtualModMode && !skipVirtualModeGuard)
         {
             _logger("[ARCHIVE-SYNC] Virtual Mod Mode: skipping live Custom.ini write (applied at launch).");
             return;
+        }
+
+        RestoreReplacedShaders();
+
+        try
+        {
+            StageEnabledCreationBundlesToData();
+        }
+        catch (Exception ex)
+        {
+            _logger($"[ARCHIVE-SYNC] Bundle staging failed: {ex.Message}");
         }
 
         try
@@ -1091,6 +1251,9 @@ public partial class ModManager
                 if (!string.Equals(current[i], expected[i], StringComparison.OrdinalIgnoreCase))
                     return (false, "stale", "Load order in INI differs from manager");
             }
+
+            if (!AreEnabledCreationBundlesStagedInData())
+                return (false, "stale", "Creation archive is missing or outdated in Data");
 
             return (true, "fresh", null);
         }

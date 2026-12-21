@@ -697,25 +697,46 @@ namespace F76ManagerApp.Managers
             string animType = animObj.Type.Name;
             if (animType == "hkaInterleavedUncompressedAnimation")
             {
-                return false;
+                int numTracks = GetInt(anim, "numberOfTransformTracks");
+                float dur = GetFloat(anim, "duration");
+                if (numTracks <= 0 || !anim.TryGetValue("transforms", out TagObject trObj) || trObj.Value is not List<TagObject> trList || trList.Count == 0)
+                    return false;
+                int numFrames = trList.Count / numTracks;
+                if (numFrames <= 0) return false;
+                var transforms = new List<Qs>(trList.Count);
+                foreach (TagObject t in trList)
+                    transforms.Add(ReadQs(Resolve(t)));
+                clip = new ClipData
+                {
+                    Duration = dur,
+                    NumTracks = numTracks,
+                    NumFrames = numFrames,
+                    NumBlocks = 1,
+                    MaxFramesPerBlock = numFrames,
+                    FrameDuration = numFrames > 1 ? dur / (numFrames - 1) : dur,
+                    Interleaved = true,
+                    InterleavedTransforms = transforms
+                };
             }
-
-            clip = new ClipData
+            else
             {
-                Duration = GetFloat(anim, "duration"),
-                NumTracks = GetInt(anim, "numberOfTransformTracks"),
-                NumFrames = GetInt(anim, "numFrames"),
-                NumBlocks = GetInt(anim, "numBlocks"),
-                MaxFramesPerBlock = GetInt(anim, "maxFramesPerBlock"),
-                MaskAndQuantSize = GetInt(anim, "maskAndQuantizationSize"),
-                FrameDuration = GetFloat(anim, "frameDuration"),
-                BlockOffsets = GetU32List(anim, "blockOffsets"),
-                Data = GetU8Array(anim, "data")
-            };
-            if (clip.MaxFramesPerBlock <= 0) clip.MaxFramesPerBlock = 256;
-            if (clip.NumTracks <= 0 || clip.NumFrames <= 0 || clip.NumBlocks <= 0) return false;
-            if (clip.BlockOffsets.Count == 0 || clip.Data.Length == 0) return false;
-            if (clip.MaskAndQuantSize <= 0) clip.MaskAndQuantSize = Align(4 * clip.NumTracks, 4);
+                clip = new ClipData
+                {
+                    Duration = GetFloat(anim, "duration"),
+                    NumTracks = GetInt(anim, "numberOfTransformTracks"),
+                    NumFrames = GetInt(anim, "numFrames"),
+                    NumBlocks = GetInt(anim, "numBlocks"),
+                    MaxFramesPerBlock = GetInt(anim, "maxFramesPerBlock"),
+                    MaskAndQuantSize = GetInt(anim, "maskAndQuantizationSize"),
+                    FrameDuration = GetFloat(anim, "frameDuration"),
+                    BlockOffsets = GetU32List(anim, "blockOffsets"),
+                    Data = GetU8Array(anim, "data")
+                };
+                if (clip.MaxFramesPerBlock <= 0) clip.MaxFramesPerBlock = 256;
+                if (clip.NumTracks <= 0 || clip.NumFrames <= 0 || clip.NumBlocks <= 0) return false;
+                if (clip.BlockOffsets.Count == 0 || clip.Data.Length == 0) return false;
+                if (clip.MaskAndQuantSize <= 0) clip.MaskAndQuantSize = Align(4 * clip.NumTracks, 4);
+            }
 
             if (cdict.TryGetValue("bindings", out TagObject bindsObj) && bindsObj.Value is List<TagObject> binds && binds.Count > 0)
             {

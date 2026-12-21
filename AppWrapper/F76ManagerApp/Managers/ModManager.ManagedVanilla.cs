@@ -1,4 +1,5 @@
 using System.Text.Json;
+using F76ManagerApp.Managers.Esp;
 
 namespace F76ManagerApp.Managers;
 
@@ -396,19 +397,6 @@ public partial class ModManager
         return keys;
     }
 
-    private static bool FilesMatchBySize(string a, string b)
-    {
-        try
-        {
-            return File.Exists(a) && File.Exists(b) &&
-                   new FileInfo(a).Length == new FileInfo(b).Length;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     public int MoveLiveModsIntoStaging()
     {
         if (!VirtualModMode) return 0;
@@ -429,10 +417,10 @@ public partial class ModManager
                 if (!string.IsNullOrEmpty(stagingDir) && !Directory.Exists(stagingDir))
                     Directory.CreateDirectory(stagingDir);
 
-                if (!FilesMatchBySize(livePath, stagingPath))
+                if (!HasSameContent(livePath, stagingPath))
                     File.Copy(livePath, stagingPath, true);
 
-                if (FilesMatchBySize(livePath, stagingPath))
+                if (HasSameContent(livePath, stagingPath))
                 {
                     File.Delete(livePath);
                     moved++;
@@ -555,6 +543,8 @@ public partial class ModManager
 
     public void ClearLiveLoadState()
     {
+        RestoreReplacedShaders();
+
         try
         {
             string archiveKey = DetectArchiveKey();

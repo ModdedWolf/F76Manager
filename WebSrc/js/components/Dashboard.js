@@ -17,13 +17,19 @@ export class Dashboard {
         this.userLinks = new DashboardLinks();
     }
 
+    getHeroGreetingName(data) {
+        const ms = data && data.managerSettings ? data.managerSettings : {};
+        const name = ms.nexusLoggedIn && typeof ms.nexusUsername === 'string' ? ms.nexusUsername.trim() : '';
+        return name || 'Overseer';
+    }
+
     render(data) {
         return `
             <div class="dashboard-page">
                 <div class="hero-banner">
                     <img src="${escapeAttr(getHeroBannerUrl())}" alt="Hero Banner" class="hero-img" style="${escapeAttr(heroBannerStyle(getHeroBannerLayout()))}">
                     <div class="hero-overlay">
-                        <h1>${window._t('welcome_back_hero', 'Overseer')}</h1>
+                        <h1>${escapeHtml(window._t('welcome_back_hero', this.getHeroGreetingName(data)))}</h1>
                         <p>${window._t('hero_desc')}</p>
                     </div>
                 </div>
@@ -171,6 +177,10 @@ export class Dashboard {
 
     updateValues(data) {
         this.syncNexusBanner(data);
+        const heroTitle = document.querySelector('.dashboard-page .hero-overlay h1');
+        if (heroTitle) {
+            heroTitle.textContent = window._t('welcome_back_hero', this.getHeroGreetingName(data));
+        }
         const hero = document.querySelector('.dashboard-page .hero-overlay p');
         if (hero) {
             hero.textContent = window._t('hero_desc');

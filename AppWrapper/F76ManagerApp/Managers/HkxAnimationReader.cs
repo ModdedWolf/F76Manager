@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace F76ManagerApp.Managers
@@ -147,6 +148,8 @@ namespace F76ManagerApp.Managers
                 SkeletonData skeleton = FindSkeletonInPack(pack);
                 if (skeleton == null || skeleton.Names.Count == 0)
                     skeleton = ResolveExternalSkeleton(entryPath, contextArchiveOrFolder, logger);
+                if ((skeleton == null || skeleton.Names.Count == 0) && !string.IsNullOrWhiteSpace(contextArchiveOrFolder) && Directory.Exists(contextArchiveOrFolder))
+                    skeleton = TryFindNearbySkeleton(contextArchiveOrFolder, logger);
 
                 return BuildPreview(clip, skeleton, withMatrices);
             }
@@ -363,12 +366,17 @@ namespace F76ManagerApp.Managers
         private static bool TryParsePackfile(byte[] data, out Packfile pack)
         {
             pack = null;
-            if (data.Length < 0x110) return false;
+            if (data.Length < 0x100) return false;
+            int secStart = ReadAscii(data, 0x50, 16) == "__classnames__"
+                ? 0x50
+                : (ReadAscii(data, 0x40, 16) == "__classnames__" ? 0x40 : 0x50);
+            int secStride = secStart == 0x50 ? 0x40 : 0x30;
+            int numSecs = Math.Clamp((int)U32(data, 0x14), 1, 8);
             var sections = new Dictionary<string, Section>(StringComparer.Ordinal);
-            int secStart = 0x50;
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < numSecs; i++)
             {
-                int baseOff = secStart + i * 0x40;
+                int baseOff = secStart + i * secStride;
+                if (baseOff + 0x30 > data.Length) break;
                 string name = ReadAscii(data, baseOff, 16);
                 int abs = (int)U32(data, baseOff + 0x14);
                 sections[name] = new Section
@@ -607,38 +615,140 @@ namespace F76ManagerApp.Managers
         private static SkeletonData ResolveExternalSkeleton(string entryPath, string context, Action<string> logger)
         {
             string normalized = (entryPath ?? "").Replace('\\', '/').Trim().TrimStart('/');
-            string actorRoot = ActorRoot(normalized);
-            if (string.IsNullOrEmpty(actorRoot)) return null;
+            List<string> roots = ActorRoots(normalized);
+            if (roots.Count == 0) return null;
 
-            string[] candidates =
-            {
-                actorRoot + "characterassets/skeleton.hkx",
-                actorRoot + "characterassets/skeleton_female.hkx",
-                actorRoot + "characterassets/skeleton.nif",
-                actorRoot + "character assets/skeleton.hkx",
-                actorRoot + "character assets/skeleton_female.hkx",
-                actorRoot + "character assets/skeleton.nif"
-            };
+            // A rig named after the clip's subfolder wins: animations/robobrain/ -> skeletonrobobrain.hkx,
+            // turret/animations/military/ -> skeletonturretmilitary.hkx, .../mounted/ -> turretmountedskeleton.hkx.
+            string subRig = ClipSubRig(normalized);
 
-            foreach (string candidate in candidates)
+            // Havok skeletons first: clips address bones by their index in the .hkx.
+            foreach (string actorRoot in roots)
             {
-                SkeletonData skel = TryLoadSkeletonPath(candidate, context, logger);
-                if (skel != null) return skel;
+                if (subRig.Length > 0)
+                {
+                    string creature = actorRoot.TrimEnd('/');
+                    creature = creature.Substring(creature.LastIndexOf('/') + 1).ToLowerInvariant();
+                    foreach (string rigName in new[] { "skeleton" + subRig, "skeleton" + creature + subRig, creature + subRig + "skeleton", subRig + "/" + subRig + "skeleton", subRig + "/skeleton" })
+                    {
+                        SkeletonData rig = TryLoadSkeletonPath(actorRoot + "characterassets/" + rigName + ".hkx", context, logger);
+                        if (rig != null) return rig;
+                    }
+                }
+                foreach (string candidate in new[]
+                {
+                    actorRoot + "characterassets/skeleton.hkx",
+                    actorRoot + "characterassets/skeleton_female.hkx",
+                    actorRoot + "character assets/skeleton.hkx",
+                    actorRoot + "character assets/skeleton_female.hkx"
+                })
+                {
+                    SkeletonData skel = TryLoadSkeletonPath(candidate, context, logger);
+                    if (skel != null) return skel;
+                }
+            }
+
+            foreach (string actorRoot in roots)
+            {
+                foreach (string candidate in new[] { actorRoot + "characterassets/skeleton.nif", actorRoot + "character assets/skeleton.nif" })
+                {
+                    SkeletonData skel = TryLoadSkeletonPath(candidate, context, logger);
+                    if (skel == null) continue;
+                    // Scorched and other human variants ship only a .nif skeleton and animate on the human rig.
+                    SkeletonData human = TryLoadSkeletonPath("meshes/actors/character/characterassets/skeleton.hkx", context, logger);
+                    if (human != null && human.Names.Count > 0)
+                    {
+                        var nifNames = new HashSet<string>(skel.Names, StringComparer.OrdinalIgnoreCase);
+                        // Weapon helper bones only exist on the player rig.
+                        var body = human.Names.Where(n => !n.StartsWith("Weapon", StringComparison.OrdinalIgnoreCase)).ToList();
+                        int shared = body.Count(n => nifNames.Contains(n));
+                        if (body.Count > 0 && shared >= body.Count * 0.9f) return human;
+                    }
+                    return skel;
+                }
             }
             return null;
         }
 
-        private static string ActorRoot(string path)
+        private static bool IsActorGroupFolder(string segment) =>
+            segment == "atx" || (segment.Length > 3 && segment.StartsWith("dlc", StringComparison.Ordinal) && segment.Substring(3).All(char.IsDigit));
+
+        /// <summary>
+        /// Folders that may hold an animation's skeleton and body, most specific first:
+        /// DLC/ATX creatures (actors/dlc03/angler/), first-person rigs (actors/character/_1stperson/),
+        /// then the base creature (actors/deathclaw/) and finally a parent creature
+        /// for variants without a rig of their own (supermutant_rustking -> supermutant).
+        /// </summary>
+        internal static List<string> ActorRoots(string path)
         {
-            string lower = path.ToLowerInvariant();
+            var roots = new List<string>();
+            string norm = (path ?? "").Replace('\\', '/');
+            string lower = norm.ToLowerInvariant();
             const string marker = "meshes/actors/";
             int at = lower.IndexOf(marker, StringComparison.Ordinal);
-            if (at < 0) return "";
-            int start = at + marker.Length;
-            int slash = lower.IndexOf('/', start);
-            if (slash < 0) return "";
-            return path.Substring(0, slash + 1).Replace('\\', '/');
+            if (at < 0) return roots;
+            string prefix = norm.Substring(0, at + marker.Length);
+            string[] seg = lower.Substring(at + marker.Length).Split('/');
+            if (seg.Length < 2 || seg[0].Length == 0) return roots;
+
+            // Folders above the clip's "animations" folder, e.g. [dlc01, character, _1stperson] or [turret, rigbqturret].
+            int animIndex = Array.IndexOf(seg, "animations");
+            int depth = animIndex > 0 ? animIndex : 1;
+            bool group = IsActorGroupFolder(seg[0]) && depth > 1;
+
+            void Add(int from, int to)
+            {
+                if (to <= from) return;
+                string root = prefix + string.Join("/", seg, from, to - from) + "/";
+                if (!roots.Contains(root, StringComparer.OrdinalIgnoreCase)) roots.Add(root);
+            }
+            for (int end = depth; end >= (group ? 2 : 1); end--) Add(0, end);
+            if (group)
+                for (int end = depth; end >= 2; end--) Add(1, end);
+
+            // Variants such as supermutant_rustking or supermutantshield borrow the base creature's rig.
+            string parent = ParentCreature(group ? seg[1] : seg[0]);
+            if (!string.IsNullOrEmpty(parent))
+            {
+                string root = prefix + parent + "/";
+                if (!roots.Contains(root, StringComparer.OrdinalIgnoreCase)) roots.Add(root);
+            }
+            return roots;
         }
+
+        /// <summary>The folder right under "animations" when the clip sits in one (robobrain, military, mounted).</summary>
+        internal static string ClipSubRig(string path)
+        {
+            string lower = (path ?? "").Replace('\\', '/').ToLowerInvariant();
+            int animAt = lower.IndexOf("/animations/", StringComparison.Ordinal);
+            if (animAt < 0) return "";
+            string rest = lower.Substring(animAt + "/animations/".Length);
+            int slash = rest.IndexOf('/');
+            return slash > 0 ? rest.Substring(0, slash) : "";
+        }
+
+        private static readonly string[] BaseCreatures =
+        {
+            "supermutant", "deathclaw", "feralghoul", "scorched", "mirelurk", "radscorpion", "yaoguai", "molerat"
+        };
+
+        internal static string ParentCreature(string creature)
+        {
+            creature = (creature ?? "").ToLowerInvariant();
+            // Rigs these creatures share in the game data.
+            if (creature == "viciousdog") return "dogmeat";
+            if (creature == "robotdog") return "dogpet";
+            if (creature == "gulper") return "deathclaw";
+            foreach (string baseName in BaseCreatures)
+            {
+                if (creature.Length <= baseName.Length || !creature.StartsWith(baseName, StringComparison.Ordinal)) continue;
+                string rest = creature.Substring(baseName.Length).TrimStart('_');
+                if (rest == "shield" || rest == "rustking" || creature[baseName.Length] == '_') return baseName;
+            }
+            return "";
+        }
+
+        private static string ActorRoot(string path) => ActorRoots(path).FirstOrDefault() ?? "";
 
         private static SkeletonData TryLoadSkeletonPath(string relativePath, string context, Action<string> logger)
         {

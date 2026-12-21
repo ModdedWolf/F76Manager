@@ -98,21 +98,6 @@ public partial class Form1
             case "ESP_PICK_IMPORT_BA2":
                 HandleEspPickImportBa2();
                 break;
-            case "ESP_STEALTH_GET":
-                HandleEspStealthGet(root);
-                break;
-            case "ESP_STEALTH_LIST":
-                SendEspStealthList();
-                break;
-            case "ESP_STEALTH_DELETE":
-                HandleEspStealthDelete(root);
-                break;
-            case "ESP_STEALTH_APPLY":
-                HandleEspStealthApply(root);
-                break;
-            case "ESP_STEALTH_RESTORE":
-                HandleEspStealthRestore();
-                break;
         }
     }
 
@@ -172,6 +157,15 @@ public partial class Form1
 
     private void SendEspCatalogSummary(EspCatalog catalog)
     {
+        var byCategory = catalog.Entries
+            .GroupBy(e => e.Category ?? "", StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => EspSubsections.Summarize(g)
+                    .Select(s => new { id = s.Id, label = s.Label, count = s.Count })
+                    .ToList(),
+                StringComparer.OrdinalIgnoreCase);
+
         SendMessageToWeb(JsonSerializer.Serialize(new
         {
             type = "ESP_CATALOG",
@@ -180,7 +174,8 @@ public partial class Form1
             {
                 id = c.Id,
                 label = c.Label,
-                count = c.Count
+                count = c.Count,
+                subcategories = byCategory.TryGetValue(c.Id ?? "", out var subs) ? subs : null
             }),
             entryCount = catalog.Entries.Count
         }));
@@ -190,7 +185,9 @@ public partial class Form1
     {
         int token = root.TryGetProperty("token", out var tok) && tok.TryGetInt32(out var tv) ? tv : 0;
         string category = TryGetString(root, "category", out var cat) ? (cat ?? "") : "";
+        string subcategory = TryGetString(root, "subcategory", out var sub) ? (sub ?? "").Trim() : "";
         string search = TryGetString(root, "search", out var q) ? (q ?? "") : "";
+        string nameFilter = TryGetString(root, "nameFilter", out var nf) ? (nf ?? "") : "";
         int offset = root.TryGetProperty("offset", out var offEl) && offEl.TryGetInt32(out var ov) ? Math.Max(0, ov) : 0;
         int limit = root.TryGetProperty("limit", out var limEl) && limEl.TryGetInt32(out var lv) ? Math.Clamp(lv, 1, 500) : 200;
         bool append = root.TryGetProperty("append", out var ap) && ap.ValueKind == JsonValueKind.True;
@@ -219,7 +216,20 @@ public partial class Form1
                     _espCatalog = catalog;
                 }
 
-                var filtered = FilterEntries(catalog, category, search, idFilter).ToList();
+                var baseMatches = FilterEntries(catalog, category, search, idFilter).ToList();
+                var subcategories = (!append && !string.IsNullOrEmpty(category) &&
+                    !category.StartsWith("component:", StringComparison.OrdinalIgnoreCase) && idFilter == null)
+                    ? EspSubsections.Summarize(baseMatches)
+                        .Select(s => new { id = s.Id, label = s.Label, count = s.Count })
+                        .ToList()
+                    : null;
+
+                IEnumerable<EspEntry> scoped = string.IsNullOrEmpty(subcategory)
+                    ? baseMatches
+                    : baseMatches.Where(e => string.Equals(EspSubsections.Classify(e).Id, subcategory, StringComparison.OrdinalIgnoreCase));
+
+                var results = new EspSearchResults(scoped, search);
+                var filtered = results.For(nameFilter);
                 var page = filtered.Skip(offset).Take(limit).Select(e => new
                 {
                     id = e.Id,
@@ -239,6 +249,14 @@ public partial class Form1
                     append,
                     offset,
                     total = filtered.Count,
+                    subcategories,
+                    filterCounts = new
+                    {
+                        all = results.All.Count,
+                        named = results.Named.Count,
+                        name = results.NameMatches.Count,
+                        exact = results.Exact.Count
+                    },
                     hasMore = offset + page.Count < filtered.Count,
                     entries = page
                 }));
@@ -300,7 +318,16 @@ public partial class Form1
                         components = entry.Components,
                         sharesMeshWith = entry.SharesMeshWith.Take(12),
                         shareNames,
-                        tags = entry.Tags
+                        tags = entry.Tags,
+                        recipe = entry.Recipe?.Select(r => new
+                        {
+                            name = r.Name,
+                            count = r.Count,
+                            entryId = r.EntryId,
+                            category = r.Category,
+                            recordType = r.RecordType,
+                            component = r.Component
+                        })
                     }
                 }));
             }
@@ -331,6 +358,7 @@ public partial class Form1
             }
         }
         string nameHint = TryGetString(root, "nameHint", out var hint) ? (hint ?? "") : "";
+        string subcategory = TryGetString(root, "subcategory", out var sub) ? (sub ?? "").Trim() : "";
         object? look = null;
         if (root.TryGetProperty("look", out var lookEl) && lookEl.ValueKind == JsonValueKind.Object)
             look = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(lookEl.GetRawText());
@@ -356,6 +384,7 @@ public partial class Form1
                 var catSet = new HashSet<string>(categories, StringComparer.OrdinalIgnoreCase);
                 var matches = catalog.Entries
                     .Where(e => catSet.Count == 0 || catSet.Contains(e.Category))
+                    .Where(e => string.IsNullOrEmpty(subcategory) || string.Equals(EspSubsections.Classify(e).Id, subcategory, StringComparison.OrdinalIgnoreCase))
                     .Where(e => rx == null || rx.IsMatch(e.Name ?? "") || rx.IsMatch(e.EditorId ?? ""))
                     .Select(e => new { id = e.Id, category = e.Category })
                     .Take(50000)
@@ -541,6 +570,7 @@ public partial class Form1
                             material = s.Material,
                             positions = Convert.ToBase64String(FloatBytes(pos)),
                             normals = nrm == null ? null : Convert.ToBase64String(FloatBytes(nrm)),
+                            uvs = s.Uvs == null ? null : Convert.ToBase64String(FloatBytes(s.Uvs)),
                             indices = Convert.ToBase64String(UIntBytes(s.Indices))
                         });
                     }
@@ -681,6 +711,10 @@ public partial class Form1
                     }
                 }
 
+                var importedMesh = EspImportedMarkers.Load(look.MarkerSource)?.ForMesh(mesh!);
+                if (importedMesh is { Groups.Count: > 0 })
+                    markers[EspModReader.Original] = ImportedMarkerPreview(importedMesh, frame);
+
                 // Keep a single "marker" for the current kind so older preview clients still work.
                 string markerKind = (look.Marker ?? "none").Trim().ToLowerInvariant();
                 object? markerBlock = markers.TryGetValue(markerKind, out var curMarker) ? curMarker : null;
@@ -702,7 +736,8 @@ public partial class Form1
                         },
                         shapes = previewShapes,
                         marker = markerBlock,
-                        markers
+                        markers,
+                        glow = importedMesh is { Glow.Count: > 0 } ? ImportedGlowPreview(importedMesh, frame) : null
                     } : null
                 }));
             }
@@ -717,6 +752,72 @@ public partial class Form1
                 }));
             }
         });
+    }
+
+    /// <summary>Marker shapes from another mod, measured from their shared pivot in actor space.</summary>
+    internal static object ImportedMarkerPreview(EspImportedMesh mesh, in EspAttachFrame.Xform frame)
+    {
+        var untouched = new EspLook { MarkerHeight = 1f };
+        var origin = EspModReader.PoseGroup(mesh, 0, untouched, frame);
+        var all = mesh.Groups.SelectMany(g => g.Shapes).ToList();
+        var main = all.FirstOrDefault(s => s.ShaderType == "BSEffectShaderProperty") ?? all[0];
+        var shapes = new List<object>();
+        for (int g = 0; g < mesh.Groups.Count; g++)
+        {
+            var group = mesh.Groups[g];
+            var pose = EspModReader.PoseGroup(mesh, g, untouched, frame);
+            foreach (var shape in group.Shapes)
+            {
+                if (!EspNifWriter.TryReadImportedTriangles(shape, out var pos, out var indices)) continue;
+                var place = EspAttachFrame.Mul(pose, EspModReader.FromPose(shape.Pose));
+                for (int i = 0; i + 2 < pos.Length; i += 3)
+                {
+                    EspAttachFrame.TransformPoint(place, pos[i], pos[i + 1], pos[i + 2], out float x, out float y, out float z);
+                    pos[i] = x - origin.Tx;
+                    pos[i + 1] = y - origin.Ty;
+                    pos[i + 2] = z - origin.Tz;
+                }
+                shapes.Add(new
+                {
+                    positions = Convert.ToBase64String(FloatBytes(pos)),
+                    indices = Convert.ToBase64String(UIntBytes(indices)),
+                    color = new[] { shape.R, shape.G, shape.B },
+                    pivot = new[] { pose.Tx - origin.Tx, pose.Ty - origin.Ty, pose.Tz - origin.Tz },
+                    axis = new[] { pose.R2, pose.R5, pose.R8 },
+                    spin = EspModReader.ShouldSpin(mesh, g, untouched),
+                    spinSeconds = group.SpinSeconds
+                });
+            }
+        }
+        return new
+        {
+            kind = EspModReader.Original,
+            tx = origin.Tx,
+            ty = origin.Ty,
+            tz = origin.Tz,
+            gap = EspMarkerFactory.DefaultMarkerGap,
+            color = new[] { main.R, main.G, main.B },
+            shapes
+        };
+    }
+
+    /// <summary>The glow another mod laid over the item, in actor space.</summary>
+    internal static object ImportedGlowPreview(EspImportedMesh mesh, in EspAttachFrame.Xform frame)
+    {
+        var shapes = new List<object>();
+        foreach (var shape in mesh.Glow)
+        {
+            if (!EspNifWriter.TryReadImportedTriangles(shape, out var pos, out var indices)) continue;
+            var place = EspAttachFrame.Mul(frame, EspModReader.FromPose(shape.Pose));
+            for (int i = 0; i + 2 < pos.Length; i += 3)
+                EspAttachFrame.TransformPoint(place, pos[i], pos[i + 1], pos[i + 2], out pos[i], out pos[i + 1], out pos[i + 2]);
+            shapes.Add(new
+            {
+                positions = Convert.ToBase64String(FloatBytes(pos)),
+                indices = Convert.ToBase64String(UIntBytes(indices))
+            });
+        }
+        return new { falloff = mesh.GlowFalloff, shapes };
     }
 
     private static byte[] FloatBytes(float[]? values)
@@ -830,7 +931,7 @@ public partial class Form1
         });
     }
 
-    private void RegisterEspAsStorageCreation(string bundleKey, string fileName, string displayName, string? details = null)
+    private void RegisterEspAsStorageCreation(string bundleKey, string fileName, string displayName)
     {
         var meta = _modManager.LoadMetadataPublic();
         if (meta == null) return;
@@ -850,7 +951,7 @@ public partial class Form1
                 Name = string.IsNullOrWhiteSpace(displayName)
                     ? Path.GetFileNameWithoutExtension(fileName)
                     : displayName.Trim(),
-                Details = details ?? "",
+                Details = "",
                 Files = new List<string> { filesEntry },
                 IsEnabled = false,
                 IsBundle = true
@@ -862,8 +963,6 @@ public partial class Form1
             entry.IsBundle = true;
             if (!string.IsNullOrWhiteSpace(displayName))
                 entry.Name = displayName.Trim();
-            if (!string.IsNullOrWhiteSpace(details))
-                entry.Details = details;
             if (entry.Files == null || entry.Files.Count == 0)
                 entry.Files = new List<string> { filesEntry };
         }
@@ -880,34 +979,7 @@ public partial class Form1
         _modManager.SaveMetadataPublic(meta);
     }
 
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, long Ticks, bool IsStealth)> _espStealthArchiveCache =
-        new(StringComparer.OrdinalIgnoreCase);
     private string? _lastEspSweepStamp;
-
-    private bool IsStealthShaderArchiveCached(string ba2Path)
-    {
-        try
-        {
-            var fi = new FileInfo(ba2Path);
-            if (!fi.Exists) return false;
-            long len = fi.Length;
-            long ticks = fi.LastWriteTimeUtc.Ticks;
-            if (_espStealthArchiveCache.TryGetValue(ba2Path, out var cached) &&
-                cached.Length == len &&
-                cached.Ticks == ticks)
-            {
-                return cached.IsStealth;
-            }
-
-            bool isStealth = StealthShaderPatcher.IsStealthShaderArchive(ba2Path);
-            _espStealthArchiveCache[ba2Path] = (len, ticks, isStealth);
-            return isStealth;
-        }
-        catch
-        {
-            return false;
-        }
-    }
 
     private string ComputeEspSweepStamp()
     {
@@ -1019,17 +1091,6 @@ public partial class Form1
                         existing.IsBundle = true;
                         entryChanged = true;
                     }
-                    if (!ModManager.HasStealthShaderTag(existing))
-                    {
-                        string? ba2Path = ResolveCreationBa2Path(name);
-                        if (!string.IsNullOrEmpty(ba2Path) && IsStealthShaderArchiveCached(ba2Path!))
-                        {
-                            existing.Details = string.IsNullOrWhiteSpace(existing.Details)
-                                ? StealthShaderPatcher.CreationMarker
-                                : existing.Details.TrimEnd() + "\n" + StealthShaderPatcher.CreationMarker;
-                            entryChanged = true;
-                        }
-                    }
                     if (existing.Files == null || existing.Files.Count == 0)
                     {
                         existing.Files = new List<string> { bundleKey };
@@ -1039,14 +1100,9 @@ public partial class Form1
                     continue;
                 }
 
-                string? newBa2Path = ResolveCreationBa2Path(name);
-                bool stealth = !string.IsNullOrEmpty(newBa2Path) &&
-                               IsStealthShaderArchiveCached(newBa2Path!);
-
                 meta[bundleKey] = new ModManager.ModMetadata
                 {
                     Name = Path.GetFileNameWithoutExtension(name),
-                    Details = stealth ? StealthShaderPatcher.CreationMarker : "",
                     Files = new List<string> { bundleKey },
                     IsEnabled = false,
                     IsBundle = true
@@ -1065,17 +1121,6 @@ public partial class Form1
         catch (Exception ex)
         {
             LogError($"[ESP] EnsureEspCreationsVisible failed: {ex.Message}");
-        }
-
-        static string? ResolveCreationBa2Path(string fileName)
-        {
-            foreach (var dir in AppPaths.CreationBundleDirectories())
-            {
-                if (string.IsNullOrEmpty(dir)) continue;
-                string candidate = Path.Combine(dir, fileName);
-                if (File.Exists(candidate)) return candidate;
-            }
-            return null;
         }
     }
 
@@ -1155,17 +1200,6 @@ public partial class Form1
                     _espCatalog = catalog;
                 }
                 var result = EspBuilder.ImportBa2Selection(resolvedPath, catalog);
-                if (result.Ok && result.ArchiveKind == EspBuilder.ImportKindStealthShader)
-                {
-                    SendMessageToWeb(JsonSerializer.Serialize(new
-                    {
-                        type = "ESP_SHADER_IMPORT_CONFIRM",
-                        path = resolvedPath,
-                        fileName = EspBuilder.StealthShaderArchiveName,
-                        editingVanilla = true
-                    }));
-                    return;
-                }
                 SendMessageToWeb(JsonSerializer.Serialize(new
                 {
                     type = "ESP_IMPORT_RESULT",
@@ -1174,8 +1208,9 @@ public partial class Form1
                     archiveKind = result.ArchiveKind,
                     matchedEntryIds = result.Warnings,
                     unmatchedMeshes = result.MissingMeshes,
-                    detectedColor = result.DetectedColor
-                }));
+                    detectedColor = result.DetectedColor,
+                    picks = result.Picks
+                }, EspWebJson));
             }
             catch (Exception ex)
             {
@@ -1251,324 +1286,5 @@ public partial class Form1
             type = "ESP_PROJECTS",
             projects = EspBuilder.ListProjects()
         }, EspWebJson));
-    }
-
-    private static StealthOutlineSettings LoadEspStealthSettings() => StealthOutlineStore.LoadGlobal();
-
-    private static void SaveEspStealthSettings(StealthOutlineSettings settings) => StealthOutlineStore.SaveGlobal(settings);
-
-    private static bool TryParseCssColor(string? css, out float r, out float g, out float b)
-    {
-        r = g = b = 0;
-        if (string.IsNullOrWhiteSpace(css)) return false;
-        string s = css.Trim();
-        if (s.StartsWith('#')) s = s[1..];
-        if (s.Length == 3)
-            s = string.Concat(s[0], s[0], s[1], s[1], s[2], s[2]);
-        if (s.Length != 6) return false;
-        if (!int.TryParse(s[0..2], System.Globalization.NumberStyles.HexNumber, null, out int ri)) return false;
-        if (!int.TryParse(s[2..4], System.Globalization.NumberStyles.HexNumber, null, out int gi)) return false;
-        if (!int.TryParse(s[4..6], System.Globalization.NumberStyles.HexNumber, null, out int bi)) return false;
-        r = ri / 255f;
-        g = gi / 255f;
-        b = bi / 255f;
-        return true;
-    }
-
-    private void SendEspStealthState(StealthOutlineSettings? settings = null, string? error = null, bool? applied = null)
-    {
-        settings ??= LoadEspStealthSettings();
-        bool backupExists = File.Exists(StealthShaderPatcher.VanillaBackupPath);
-        bool liveIsModded = !string.IsNullOrEmpty(StealthShaderPatcher.LiveArchivePath) &&
-                            !StealthShaderPatcher.IsVanillaBaseArchive(StealthShaderPatcher.LiveArchivePath!);
-        SendMessageToWeb(JsonSerializer.Serialize(new
-        {
-            type = "ESP_STEALTH_STATE",
-            ok = error == null,
-            error,
-            applied,
-            exists = File.Exists(Path.Combine(AppPaths.LiveBundlesPath, EspBuilder.MakeEspFileName(settings.Name))),
-            name = settings.Name,
-            color = settings.Color,
-            intensity = settings.Intensity,
-            outline = settings.Outline,
-            outlineWidth = settings.OutlineWidth,
-            pattern = StealthPatterns.Normalize(settings.Pattern),
-            backupExists,
-            liveIsModded,
-            archiveName = StealthShaderPatcher.ArchiveName
-        }, EspWebJson));
-    }
-
-    private void HandleEspStealthGet(JsonElement root)
-    {
-        var global = LoadEspStealthSettings();
-        if (root.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String &&
-            !string.IsNullOrWhiteSpace(nameEl.GetString()))
-        {
-            string name = nameEl.GetString()!.Trim();
-            string key = root.TryGetProperty("modKey", out var keyEl) && keyEl.ValueKind == JsonValueKind.String
-                ? keyEl.GetString() ?? ""
-                : EspBuilder.MakeEspFileName(name);
-            SendEspStealthState(StealthOutlineStore.LoadForBundle(key, name));
-            return;
-        }
-
-        if (root.TryGetProperty("isNew", out var newEl) && newEl.ValueKind == JsonValueKind.True)
-        {
-            var fresh = global.Clone();
-            fresh.Name = NextStealthOutlineName();
-            SendEspStealthState(fresh);
-            return;
-        }
-
-        SendEspStealthState(global);
-    }
-
-    private static string NextStealthOutlineName()
-    {
-        for (int i = 1; i < 1000; i++)
-        {
-            string candidate = "StealthOutline" + i;
-            if (!File.Exists(Path.Combine(AppPaths.LiveBundlesPath, EspBuilder.MakeEspFileName(candidate))) &&
-                !File.Exists(StealthOutlineStore.PathForStem(StealthOutlineStore.StemForName(candidate))))
-                return candidate;
-        }
-        return "StealthOutline";
-    }
-
-    private void SendEspStealthList()
-    {
-        var items = new List<object>();
-        try
-        {
-            var meta = _modManager.LoadMetadataPublic();
-            if (meta != null)
-            {
-                foreach (var kv in meta)
-                {
-                    if (kv.Value == null || !_modManager.IsStealthShaderCreation(kv.Key, kv.Value)) continue;
-                    string file = Path.GetFileName((kv.Key ?? "").Replace('\\', '/'));
-                    if (!File.Exists(Path.Combine(AppPaths.LiveBundlesPath, file))) continue;
-                    string display = string.IsNullOrWhiteSpace(kv.Value.Name)
-                        ? StealthOutlineStore.StemForBundle(file)
-                        : kv.Value.Name;
-                    var st = StealthOutlineStore.LoadForBundle(file, display);
-                    items.Add(new
-                    {
-                        modKey = kv.Key,
-                        file,
-                        name = display,
-                        color = st.Color,
-                        intensity = st.Intensity,
-                        enabled = kv.Value.IsEnabled
-                    });
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            LogActivity($"[ESP] Could not list stealth outlines: {ex.Message}");
-        }
-
-        SendMessageToWeb(JsonSerializer.Serialize(new { type = "ESP_STEALTH_LIST_RESULT", items }, EspWebJson));
-    }
-
-    private void HandleEspStealthDelete(JsonElement root)
-    {
-        string modKey = root.TryGetProperty("modKey", out var k) && k.ValueKind == JsonValueKind.String
-            ? k.GetString() ?? ""
-            : "";
-        if (string.IsNullOrWhiteSpace(modKey))
-        {
-            SendEspStealthList();
-            return;
-        }
-
-        try
-        {
-            _modManager.DeleteMod(modKey);
-            StealthOutlineStore.DeleteForBundle(modKey);
-            LogActivity($"[ESP] Deleted stealth outline {modKey}.");
-            SendDataToWeb(deferHeavyWork: true);
-        }
-        catch (Exception ex)
-        {
-            SendStatusMessage("error", $"Could not delete stealth outline: {ex.Message}", "esp_stealth_delete_failed");
-        }
-        SendEspStealthList();
-    }
-
-    private void HandleEspStealthApply(JsonElement root)
-    {
-        var settings = LoadEspStealthSettings();
-        if (root.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String)
-        {
-            string? n = nameEl.GetString();
-            if (!string.IsNullOrWhiteSpace(n)) settings.Name = n.Trim();
-        }
-        if (root.TryGetProperty("color", out var colorEl) && colorEl.ValueKind == JsonValueKind.String)
-            settings.Color = colorEl.GetString() ?? settings.Color;
-        if (root.TryGetProperty("intensity", out var intensEl) && intensEl.TryGetSingle(out var intens))
-            settings.Intensity = Math.Clamp(intens, 0.25f, 8f);
-        if (root.TryGetProperty("outline", out var outlineEl) &&
-            (outlineEl.ValueKind == JsonValueKind.True || outlineEl.ValueKind == JsonValueKind.False))
-            settings.Outline = outlineEl.GetBoolean();
-        if (root.TryGetProperty("outlineWidth", out var widthEl) && widthEl.TryGetInt32(out var width))
-            settings.OutlineWidth = Math.Clamp(width, 1, 7);
-        if (root.TryGetProperty("pattern", out var patternEl) && patternEl.ValueKind == JsonValueKind.String)
-            settings.Pattern = StealthPatterns.Normalize(patternEl.GetString());
-        if (!TryParseCssColor(settings.Color, out float r, out float g, out float b))
-        {
-            SendEspStealthState(settings, "Invalid color. Use a hex value like #00FF00.");
-            return;
-        }
-        if (string.IsNullOrWhiteSpace(settings.Name)) settings.Name = "StealthOutline";
-
-        if (!StealthShaderPatcher.TryResolveVanillaSource(out string vanillaBa2, out var vanillaError))
-        {
-            SendEspStealthState(settings, vanillaError ?? "Vanilla shader archive not found.");
-            return;
-        }
-        SaveEspStealthSettings(settings);
-        StealthOutlineStore.Save(settings);
-
-        string displayName = settings.Name;
-        string fileName = EspBuilder.MakeEspFileName(displayName);
-        string bundleKey = "Bundles/" + fileName;
-        string outDir = AppPaths.LiveBundlesPath;
-        Directory.CreateDirectory(outDir);
-        string ba2Path = Path.Combine(outDir, fileName);
-
-        Task.Run(() =>
-        {
-            try
-            {
-                SendEspStatus("Building stealth shader...");
-                var built = StealthShaderPatcher.Build(vanillaBa2, new StealthShaderOptions
-                {
-                    R = r,
-                    G = g,
-                    B = b,
-                    Intensity = settings.Intensity,
-                    Outline = settings.Outline,
-                    OutlineWidth = settings.OutlineWidth,
-                    Pattern = settings.Pattern
-                }, ba2Path);
-                if (!built.Ok || string.IsNullOrEmpty(built.OutputBa2) || !File.Exists(built.OutputBa2))
-                {
-                    string fail = built.Error ?? "Stealth shader build failed.";
-                    SendEspStealthState(settings, fail);
-                    SendMessageToWeb(JsonSerializer.Serialize(new
-                    {
-                        type = "ESP_BUILD_RESULT",
-                        ok = false,
-                        error = fail
-                    }));
-                    return;
-                }
-
-                void FinishOnUi()
-                {
-                    RemoveLegacyStealthMeshEsp();
-                    RegisterEspAsStorageCreation(bundleKey, fileName, displayName, StealthShaderPatcher.CreationMarker);
-                    AddNewBundleToActiveProfileAndPreset(new List<string> { fileName });
-                    EnsureEspCreationsVisible();
-                    LogActivity($"[ESP] Stealth outline creation ready: {bundleKey} ({displayName}).");
-                    SendDataToWeb(deferHeavyWork: true);
-                    SendEspStealthState(settings, applied: true);
-                    SendEspStealthList();
-                    SendStatusMessage("success",
-                        $"{displayName} is ready in BA2 Studio. Enable it to replace the stealth shader.",
-                        "esp_build_in_ba2_studio",
-                        new object[] { displayName });
-                    SendMessageToWeb(JsonSerializer.Serialize(new
-                    {
-                        type = "ESP_BUILD_RESULT",
-                        ok = true,
-                        ba2Path = built.OutputBa2,
-                        modKey = bundleKey
-                    }));
-                }
-                if (InvokeRequired) Invoke(FinishOnUi);
-                else FinishOnUi();
-            }
-            catch (Exception ex)
-            {
-                SendEspStealthState(settings, ex.Message);
-                SendMessageToWeb(JsonSerializer.Serialize(new
-                {
-                    type = "ESP_BUILD_RESULT",
-                    ok = false,
-                    error = ex.Message
-                }));
-            }
-        });
-    }
-
-    private void RemoveLegacyStealthMeshEsp()
-    {
-        try
-        {
-            var meta = _modManager.LoadMetadataPublic();
-            if (meta == null) return;
-
-            var keys = meta
-                .Where(kv =>
-                {
-                    if (_modManager.IsStealthShaderCreation(kv.Key, kv.Value)) return false;
-                    string key = kv.Key ?? "";
-                    string name = kv.Value?.Name ?? "";
-                    string file = Path.GetFileName(key.Replace('\\', '/'));
-                    return file.StartsWith("ESP_StealthOutline", StringComparison.OrdinalIgnoreCase) ||
-                           (name.StartsWith("StealthOutline", StringComparison.OrdinalIgnoreCase) &&
-                            key.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase));
-                })
-                .Select(kv => kv.Key)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            foreach (string key in keys)
-            {
-                try { _modManager.DeleteMod(key); }
-                catch (Exception ex) { LogActivity($"[ESP] Could not remove legacy stealth mesh mod {key}: {ex.Message}"); }
-            }
-        }
-        catch (Exception ex)
-        {
-            LogActivity($"[ESP] Legacy stealth mesh cleanup failed: {ex.Message}");
-        }
-    }
-
-    private void HandleEspStealthRestore()
-    {
-        try
-        {
-            var meta = _modManager.LoadMetadataPublic();
-            if (meta != null)
-            {
-                foreach (var kv in meta.Where(kv =>
-                             _modManager.IsStealthShaderCreation(kv.Key, kv.Value) && kv.Value!.IsEnabled).ToList())
-                {
-                    if (!_modManager.ToggleModEnabled(kv.Key, false, out var err) && !string.IsNullOrEmpty(err))
-                        LogActivity($"[ESP] Could not disable stealth creation {kv.Key}: {err}");
-                }
-            }
-
-            if (!_modManager.ClearStealthShaderReplacement(out var clearError) &&
-                !string.IsNullOrEmpty(clearError))
-            {
-                SendEspStealthState(error: clearError);
-                return;
-            }
-
-            SendDataToWeb(deferHeavyWork: true);
-            SendEspStealthState(applied: false);
-            SendStatusMessage("success", "Original shader archive restored.", "esp_stealth_restored");
-        }
-        catch (Exception ex)
-        {
-            SendEspStealthState(error: ex.Message);
-        }
     }
 }

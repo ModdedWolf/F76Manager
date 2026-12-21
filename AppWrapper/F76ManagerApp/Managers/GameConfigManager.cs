@@ -51,27 +51,11 @@ namespace F76ManagerApp.Managers
             }
         }
 
-        public bool UpdateCustomIniKeyIfExists(string section, string key, string value, string overrideDocsPath = null, string overridePrefix = null)
+        /// <summary>Saves a FOV the player picked, up or down, adding the line when Custom.ini lacks it, and keeps the Prefs camera values in step with it.</summary>
+        public void SaveCustomFov(string key, string value, string overrideDocsPath = null, string overridePrefix = null)
         {
-            string targetDocs = !string.IsNullOrEmpty(overrideDocsPath) ? overrideDocsPath : AppPaths.DocumentsPath;
-            string prefix = overridePrefix ?? AppPaths.IniPrefix;
-            string customPath = Path.Combine(targetDocs, $"{prefix}Custom.ini");
-            if (!File.Exists(customPath)) return false;
-
-            try
-            {
-                var lines = File.ReadAllLines(customPath).ToList();
-                if (!TryUpdateExistingIniKey(lines, section, key, value))
-                    return false;
-                ClearReadOnly(customPath);
-                File.WriteAllLines(customPath, lines, new UTF8Encoding(false));
-                return true;
-            }
-            catch (Exception ex)
-            {
-                LogError($"Failed to update existing INI key {key} in {Path.GetFileName(customPath)}: {ex.Message}");
-                return false;
-            }
+            UpdateBothInis("Display", key, value, overrideDocsPath, onlyCustom: true, overridePrefix: overridePrefix);
+            EnsureCustomFovStable(null, overrideDocsPath, overridePrefix);
         }
 
         public static void WriteIniTextNoBom(string path, string content) =>
@@ -204,40 +188,6 @@ namespace F76ManagerApp.Managers
             fov = 0f;
             if (string.IsNullOrWhiteSpace(raw)) return false;
             return float.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out fov);
-        }
-
-        private bool TryUpdateExistingIniKey(List<string> lines, string section, string key, string value)
-        {
-            string sectionHeader = $"[{section}]";
-            int sectionStartIndex = -1;
-
-            for (int i = 0; i < lines.Count; i++)
-            {
-                if (lines[i].Trim().Equals(sectionHeader, StringComparison.OrdinalIgnoreCase))
-                {
-                    sectionStartIndex = i;
-                    break;
-                }
-            }
-
-            if (sectionStartIndex == -1) return false;
-
-            for (int i = sectionStartIndex + 1; i < lines.Count; i++)
-            {
-                string trimmed = lines[i].Trim();
-                if (trimmed.StartsWith("[") && trimmed.EndsWith("]"))
-                    break;
-
-                var parts = trimmed.Split('=', 2);
-                if (parts.Length >= 1 && parts[0].Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
-                {
-                    lines[i] = $"{key}={value}";
-                    _logger?.Invoke($"[INI-WRITE] Updated existing: [{section}] {key} = {value}");
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         public void UpdatePrefsIni(string section, string key, string value, string overrideDocsPath = null, string overridePrefix = null)

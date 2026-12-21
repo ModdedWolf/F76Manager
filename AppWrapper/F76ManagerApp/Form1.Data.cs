@@ -169,11 +169,15 @@ public partial class Form1
         if (!deferModScan)
             TrySweepOrphanEspModsIntoActivePreset();
         var modsPayload = deferModScan ? new List<ModManager.ModListItem>() : SafeGetRealMods();
+        if (!deferModScan) _creationFilesOnPage = _modManager.ListedCreationFiles;
         modCount = modsPayload.Count;
         tMods = sw.ElapsedMilliseconds - tIni;
         var statsPayload = deferModScan ? BuildStatsQuick() : SafeGetRealStats(modsPayload);
         tStats = sw.ElapsedMilliseconds - tIni - tMods;
         var modPresetsObj = GetModPresetsObjectForWeb();
+        bool ptsActive = ActivePresetSlotIsPts;
+        var ptsFolders = GetSteamBranchFolders(pts: true);
+        var mainFolders = ptsActive ? GetSteamBranchFolders(pts: false) : (Game: gamePath, Strings: AppPaths.StringsPath);
         var data = new {
             type = "UPDATE_DATA",
             modsDeferred = deferModScan,
@@ -181,10 +185,12 @@ public partial class Form1
             settings = SafeGetRealSettings(modPresetsObj),
             stats = statsPayload,
             managerSettings = new {
-                gamePath = gamePath,
+                gamePath = mainFolders.Game,
+                ptsGamePath = ptsFolders.Game,
                 documentsPath = documentsPath,
                 localAppDataPath = localAppDataPath,
-                stringsPath = AppPaths.StringsPath,
+                stringsPath = mainFolders.Strings,
+                ptsStringsPath = ptsFolders.Strings,
                 minimizeToTray = minimizeToTray,
                 uiAnimations = uiAnimations,
                 hideKofi = hideKofi,
@@ -205,6 +211,7 @@ public partial class Form1
                 language = applicationLanguage,
                 uiTheme = NormalizeUiTheme(uiTheme),
                 nexusLoggedIn = nexusLoggedIn,
+                nexusUsername = nexusLoggedIn ? (_nexusManager?.CachedUsername ?? "") : "",
                 archiveKeyName = archiveKeyName,
                 importModPlacement = ModManager.NormalizeImportModPlacement(importModPlacement),
                 keybinds = ParseKeybindsForWeb(),
@@ -221,8 +228,8 @@ public partial class Form1
             modPresets = modPresetsObj,
             modGroups = modPresetsObj,
             platform = _platformManager.GetPlatformLabel(),
-            steamBranch = (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts) ? "pts" : "live",
-            ptsAvailable = IsPtsPathAvailable(),
+            steamBranch = ptsActive ? "pts" : "live",
+            ptsAvailable = Directory.Exists(ptsFolders.Game),
             xboxAvailable = IsXboxPathAvailable(),
             liveAvailable = IsLivePathAvailable(),
             conflictsCount = _conflictManager != null ? _conflictManager.LastConflictCount : 0,
@@ -242,6 +249,29 @@ public partial class Form1
 
         tRest = sw.ElapsedMilliseconds - tIni - tMods - tStats;
         return JsonSerializer.Serialize(data, CamelCaseJsonOptions);
+    }
+
+    /// <summary>The creation files behind the list the page has now.</summary>
+    private volatile string? _creationFilesOnPage;
+
+    /// <summary>
+    /// Sends a new list when .ba2 files were added to or removed from the Bundles folder by hand,
+    /// so the creations tab shows them without a restart.
+    /// </summary>
+    private void RefreshCreationsIfFilesChanged()
+    {
+        if (!_applicationReady || _modManager == null || _creationFilesOnPage == null) return;
+        try
+        {
+            if (string.Equals(_creationFilesOnPage, ModManager.CurrentCreationFiles(), StringComparison.OrdinalIgnoreCase)) return;
+            LogActivity("[BUNDLE] The Bundles folder changed. Refreshing the creations list.");
+            _modManager.InvalidateModsListCache();
+            SendDataToWeb(deferHeavyWork: true);
+        }
+        catch (Exception ex)
+        {
+            LogError($"[BUNDLE] Could not check the Bundles folder: {ex.Message}");
+        }
     }
 
     private void PrewarmInitialUpdateDataJson()
@@ -1279,7 +1309,7 @@ public partial class Form1
             {
                 ptsGamePath = _platformManager.ResolveGamePathForPlatform(GamePlatform.Steam, true, ptsGamePath);
                 gamePath = ptsGamePath;
-                ptsStringsPath = PlatformManager.ResolveStringsPathForPlatform(GamePlatform.Steam, true, ptsStringsPath, gamePath);
+                ptsStringsPath = PlatformManager.ResolveStringsPathForPlatform(GamePlatform.Steam, true, ptsStringsPath, gamePath, liveGamePath: steamGamePath);
                 stringsPath = ptsStringsPath;
             }
             else if (_platformManager.CurrentPlatform == GamePlatform.Steam)
@@ -1716,6 +1746,10 @@ public partial class Form1
                         SendDataToWeb();
                     });
                 }
+                else if (!string.IsNullOrWhiteSpace(_nexusManager.CachedUsername))
+                {
+                    RunOnUiThreadSafe(() => SendDataToWeb(deferHeavyWork: true));
+                }
             }
             catch (Exception ex)
             {
@@ -1746,7 +1780,15 @@ public partial class Form1
                     }
                     nexusLoggedIn = true;
                     InitializeNexusManager(msg);
-                    Task.Run(() => _nexusManager.RegisterNxmProtocol());
+                    Task.Run(async () =>
+                    {
+                        _nexusManager?.RegisterNxmProtocol();
+                        if (_nexusManager != null && await _nexusManager.ValidateSessionAsync().ConfigureAwait(false)
+                            && !string.IsNullOrWhiteSpace(_nexusManager.CachedUsername))
+                        {
+                            RunOnUiThreadSafe(() => SendDataToWeb(deferHeavyWork: true));
+                        }
+                    });
                     SendStatusMessage("success", "Logged in to Nexus Mods!", "login_success");
                     SendDataToWeb();
                 }

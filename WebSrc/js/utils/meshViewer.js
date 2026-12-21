@@ -62,6 +62,41 @@ function multiply(a, b) {
 }
 
 /** Column-major Z rotation around (px, py). */
+/** Column-major turn of `angle` around `axis`, through `pivot`. */
+function rotateAround(pivot, axis, angle) {
+    const [x, y, z] = normalize(axis);
+    const c = Math.cos(angle), s = Math.sin(angle), k = 1 - c;
+    const m = [
+        [c + x * x * k, x * y * k - z * s, x * z * k + y * s],
+        [y * x * k + z * s, c + y * y * k, y * z * k - x * s],
+        [z * x * k - y * s, z * y * k + x * s, c + z * z * k]
+    ];
+    const move = m.map((row, i) => pivot[i] - dot(row, pivot));
+    return new Float32Array([
+        m[0][0], m[1][0], m[2][0], 0,
+        m[0][1], m[1][1], m[2][1], 0,
+        m[0][2], m[1][2], m[2][2], 0,
+        move[0], move[1], move[2], 1
+    ]);
+}
+
+/** Imported shapes come without normals; the rim effect needs them. */
+function withNormals(shape) {
+    const positions = b64ToF32(shape.positions);
+    const indices = b64ToU32(shape.indices);
+    const normals = new Float32Array(positions.length);
+    const at = (i) => [positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]];
+    for (let i = 0; i + 2 < indices.length; i += 3) {
+        const tri = [indices[i], indices[i + 1], indices[i + 2]];
+        const a = at(tri[0]);
+        const n = cross(sub(at(tri[1]), a), sub(at(tri[2]), a));
+        for (const v of tri) {
+            for (let k = 0; k < 3; k++) normals[v * 3 + k] += n[k];
+        }
+    }
+    return { ...shape, normals: floatArrayToB64(normals) };
+}
+
 function zRotateAround(px, py, angle) {
     const c = Math.cos(angle);
     const s = Math.sin(angle);
@@ -125,7 +160,6 @@ uniform float uPointSize;
 uniform int uSkinned;
 uniform highp sampler2D uBones;
 uniform int uBoneCount;
-uniform float uInflate;
 out vec3 vNrm;
 out vec3 vPos;
 out vec2 vUv;
@@ -153,7 +187,6 @@ void main() {
             nrm = vec3(dot(s0.xyz, aNrm), dot(s1.xyz, aNrm), dot(s2.xyz, aNrm));
         }
     }
-    if (uInflate != 0.0 && dot(nrm, nrm) > 1e-12) pos += normalize(nrm) * uInflate;
     vNrm = nrm;
     vPos = pos;
     vUv = aUv;
@@ -168,36 +201,26 @@ in vec3 vPos;
 in vec2 vUv;
 uniform sampler2D uTex;
 uniform int uHasTex;
+uniform float uAlphaRef;
+uniform int uAlphaBlend;
 uniform int uWire;
 uniform int uLookMode;
 uniform vec3 uLookColor;
 uniform float uLookAlpha;
 uniform float uLookStrength;
+uniform float uRimFacing;
 uniform vec3 uEye;
 uniform int uMarkerPass;
-uniform int uLookPattern;
-uniform float uViewportH;
+uniform highp vec3 uHolo; // top of the item, texture distance per unit, animation frame
 out vec4 oColor;
-highp float damascusField(highp vec2 p) {
-    p *= 4.0;
-    highp vec2 q = p + 1.2 * vec2(sin(p.y * 1.7 + 1.3 * sin(p.x * 0.9)), sin(p.x * 1.5 + 1.1 * sin(p.y * 1.2)));
-    highp vec2 r = q + 0.35 * vec2(sin(q.y * 3.9 + 0.7), sin(q.x * 3.3 + 2.1));
-    return (r.y + 0.45 * sin(r.x * 1.3 + r.y * 0.4) + 0.18 * sin(r.x * 4.1 - r.y * 1.7)) * 12.0;
-}
-vec3 damascusColor(highp float g, highp float fw) {
-    float aa = clamp(fw * 1.5, 0.02, 0.5);
-    float light = smoothstep(0.5 - aa, 0.5 + aa, abs(fract(g) - 0.5) * 2.0);
-    vec3 lightCol = fract(floor(g) * 0.5) > 0.25 ? mix(uLookColor, vec3(1.0), 0.55) : uLookColor;
-    return mix(uLookColor * 0.10, lightCol, light);
-}
 void main() {
-    highp vec2 screenP = 0.6 * vec2(gl_FragCoord.x, uViewportH - gl_FragCoord.y) / max(uViewportH, 1.0);
-    highp float damascusG = damascusField(screenP);
-    highp float damascusFw = fwidth(damascusG);
     vec3 n = normalize(vNrm);
     vec3 light = normalize(vec3(0.35, 0.55, 0.76));
     float lambert = max(dot(n, light), 0.0);
-    vec3 base = uWire == 1 ? vec3(0.75, 0.82, 0.72) : (uHasTex == 1 ? texture(uTex, vUv).rgb : vec3(0.62, 0.64, 0.60));
+    vec4 texel = uHasTex == 1 ? texture(uTex, vUv) : vec4(0.62, 0.64, 0.60, 1.0);
+    // Fur, hair and feather cards are alpha-tested cutouts in the game.
+    if (uHasTex == 1 && uWire == 0 && (texel.a < uAlphaRef || (uAlphaBlend == 1 && texel.a < 0.02))) discard;
+    vec3 base = uWire == 1 ? vec3(0.75, 0.82, 0.72) : texel.rgb;
     vec3 shaded = base * (0.28 + 0.72 * lambert);
     // Marker glyphs: flat selected color (matches FlatColor marker BGEM).
     if (uMarkerPass == 1) {
@@ -226,28 +249,34 @@ void main() {
         vec3 viewDir = normalize(uEye - vPos);
         float ndotv = abs(dot(n, viewDir));
         float fres = clamp(1.0 - ndotv, 0.0, 1.0);
-        fres = pow(fres, 1.15);
+        fres = max(pow(fres, 1.15), uRimFacing);
         float a = clamp(uLookAlpha, 0.3, 1.0) * fres;
         oColor = vec4(uLookColor * (1.0 + 1.2 * uLookStrength) * fres, a);
         return;
     }
-    if (uLookMode == 5) {
-        vec3 c = uLookPattern == 1 ? damascusColor(damascusG, damascusFw) : uLookColor;
-        oColor = vec4(c, clamp(uLookAlpha, 0.0, 1.0));
+    // Hologram: the scan lines, rolling dark band and flicker of the game's scanlines_4x4.dds.
+    if (uLookMode == 8) {
+        highp float px = (uHolo.x - vPos.z) * uHolo.y * 1024.0;
+        highp float row = px / 6.0;
+        float blur = clamp(fwidth(row) * 1.5, 0.12, 1.0);
+        float line = mix(smoothstep(0.5 - blur * 0.5 - 0.15, 0.5 + blur * 0.5 - 0.15, abs(fract(row) - 0.5)), 0.3, smoothstep(0.5, 1.0, blur));
+        float band = 1.0 - smoothstep(0.03, 0.08, abs(fract(px / 256.0 - floor(uHolo.z) / 16.0) - 0.5));
+        float scan = mix(0.62, 1.0, line) * (1.0 - 0.3 * band);
+        float flicker = mix(1.0, 0.82, 1.0 - abs(mod(uHolo.z, 4.0) - 2.0) / 2.0);
+        float facing = dot(n, normalize(uEye - vPos));
+        float fade = mix(0.35, 1.0, clamp((0.574 - facing) / 1.574, 0.0, 1.0));
+        oColor = vec4(min(uLookColor * 1.7 * uLookStrength * flicker * scan, vec3(1.0)),
+            clamp(uLookAlpha, 0.05, 1.0) * mix(0.73, 1.0, line) * (1.0 - 0.25 * band) * fade);
         return;
     }
-    if (uLookMode == 6) {
-        oColor = vec4(min(uLookColor * uLookStrength, vec3(1.0)), 1.0);
-        return;
-    }
-    oColor = vec4(shaded, 1.0);
+    oColor = vec4(shaded, uAlphaBlend == 1 && uHasTex == 1 ? texel.a : 1.0);
 }`;
 
 export function mountMeshViewer(container, mesh, options = {}) {
     const canvas = document.createElement('canvas');
     canvas.tabIndex = 0;
     container.appendChild(canvas);
-    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, stencil: true });
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
     if (!gl) {
         container.textContent = typeof window._t === 'function' ? window._t('preview_webgl_unavailable') : 'WebGL2 is not available.';
         return { dispose() {}, setWireframe() {}, reset() {}, setLook() {} };
@@ -256,6 +285,8 @@ export function mountMeshViewer(container, mesh, options = {}) {
     const program = createProgram(gl, VERT, FRAG);
     const uMvp = gl.getUniformLocation(program, 'uMvp');
     const uHasTex = gl.getUniformLocation(program, 'uHasTex');
+    const uAlphaRef = gl.getUniformLocation(program, 'uAlphaRef');
+    const uAlphaBlend = gl.getUniformLocation(program, 'uAlphaBlend');
     const uWire = gl.getUniformLocation(program, 'uWire');
     const uPointSize = gl.getUniformLocation(program, 'uPointSize');
     const uSkinned = gl.getUniformLocation(program, 'uSkinned');
@@ -266,11 +297,10 @@ export function mountMeshViewer(container, mesh, options = {}) {
     const uLookColor = gl.getUniformLocation(program, 'uLookColor');
     const uLookAlpha = gl.getUniformLocation(program, 'uLookAlpha');
     const uLookStrength = gl.getUniformLocation(program, 'uLookStrength');
+    const uRimFacing = gl.getUniformLocation(program, 'uRimFacing');
     const uEye = gl.getUniformLocation(program, 'uEye');
     const uMarkerPass = gl.getUniformLocation(program, 'uMarkerPass');
-    const uInflate = gl.getUniformLocation(program, 'uInflate');
-    const uLookPattern = gl.getUniformLocation(program, 'uLookPattern');
-    const uViewportH = gl.getUniformLocation(program, 'uViewportH');
+    const uHolo = gl.getUniformLocation(program, 'uHolo');
     const clearRgb = Array.isArray(options.background) && options.background.length >= 3
         ? options.background.map((v) => Math.max(0, Math.min(1, Number(v) || 0)))
         : [0.08, 0.075, 0.07];
@@ -280,16 +310,20 @@ export function mountMeshViewer(container, mesh, options = {}) {
     // Written outline BA2s already carry esp_outline shapes — keep them off the body pass.
     const writtenOutlineShapes = allShapes.filter(s => isEspOutlineShapeName(s.name));
     const shapes = allShapes.filter(s => !isEspOutlineShapeName(s.name));
+    const drawOrder = shapes.filter(s => !s.alphaBlend).concat(shapes.filter(s => s.alphaBlend));
     let markerShapes = [];
     let outlineShapes = [];
+    // Glow another mod laid over the item, kept exactly as it was.
+    const importedGlow = (mesh.glow?.shapes || []).map(shape => buildShape(gl, withNormals(shape)));
     let lookMode = 0;
     let lookColor = [0.15, 1, 0.35];
     let lookAlpha = 0.55;
     let lookStrength = 1;
-    let lookOutline = true;
-    let lookOutlineWidth = 3;
-    let lookPattern = 0;
+    let holoLines = null;
+    let holoTime = 0;
+    let holoSpeed = 1;
     let lookMarker = 'none';
+    let lookMarkerColor = null;
     let lookMarkerHeight = 1.5;
     let lookMarkerGap = MARKER_GAP_DEFAULT;
     let lookMarkerText = '';
@@ -304,6 +338,7 @@ export function mountMeshViewer(container, mesh, options = {}) {
     let lookRotRoll = 0;
     let lookRotYaw = 0;
     let markerSpinAngle = 0;
+    let markerSpinTime = 0;
     let markerPivot = [0, 0, 0];
     let markerCameraFramed = false;
     let serverMarkers = normalizeServerMarkers(mesh.markers, mesh.marker);
@@ -316,7 +351,7 @@ export function mountMeshViewer(container, mesh, options = {}) {
     let lastMarkerMvp = new Float32Array(16);
     lastMarkerMvp[0] = lastMarkerMvp[5] = lastMarkerMvp[10] = lastMarkerMvp[15] = 1;
     const hasSkin = shapes.some(shape => shape.skinned);
-    const animation = mesh.animation && mesh.animation.positions
+    let animation = mesh.animation && mesh.animation.positions
         ? {
             duration: Math.max(0, Number(mesh.animation.duration) || 0),
             frameCount: Math.max(0, Number(mesh.animation.frameCount) || 0),
@@ -327,8 +362,41 @@ export function mountMeshViewer(container, mesh, options = {}) {
         }
         : null;
     const bones = mesh.bones && mesh.bones.positions
-        ? buildBones(gl, mesh.bones, { dynamic: Boolean(animation) })
+        ? buildBones(gl, mesh.bones, { dynamic: Boolean(animation || options.dynamicBones) })
         : null;
+    let showModel = options.showModel !== false;
+    let showSkeleton = options.showSkeleton !== false;
+    let skeletonXray = Boolean(options.skeletonXray);
+    let selectedBone = -1;
+    const onBoneClick = typeof options.onBoneClick === 'function' ? options.onBoneClick : null;
+    const onBoneDragStart = typeof options.onBoneDragStart === 'function' ? options.onBoneDragStart : null;
+    const onBoneDrag = typeof options.onBoneDrag === 'function' ? options.onBoneDrag : null;
+    const onBoneDragEnd = typeof options.onBoneDragEnd === 'function' ? options.onBoneDragEnd : null;
+    // When this returns true, pressing on any joint grabs it (drag-to-pose) instead of only the selected one.
+    const dragAnyBone = typeof options.dragAnyBone === 'function' ? options.dragAnyBone : () => Boolean(options.dragAnyBone);
+    let handleBones = [];
+    let warningBones = [];
+    let ghostPrevPos = null;
+    let ghostNextPos = null;
+    let ghostBuffer = null;
+    let ghostVao = null;
+    if (bones) {
+        ghostBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, ghostBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, bones.count * 3 * 4, gl.DYNAMIC_DRAW);
+        ghostVao = gl.createVertexArray();
+        gl.bindVertexArray(ghostVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, ghostBuffer);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, bones.normals);
+        gl.enableVertexAttribArray(1);
+        gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, bones.uvs);
+        gl.enableVertexAttribArray(2);
+        gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
+        gl.bindVertexArray(null);
+    }
     textures.forEach(item => loadTexture(gl, item, () => draw()));
 
     const boneCount = bones ? bones.count : (animation?.inverseBind ? Math.floor(animation.inverseBind.length / 12) : 0);
@@ -361,9 +429,9 @@ export function mountMeshViewer(container, mesh, options = {}) {
         boneOnly ? 1 : 0.001
     ) * 0.5;
     const initial = {
-        yaw: 0.7,
-        pitch: 0.45,
-        distance: radius / Math.tan(Math.PI / 8) * 1.15,
+        yaw: options.view?.yaw ?? 0.7,
+        pitch: options.view?.pitch ?? 0.45,
+        distance: radius / Math.tan(Math.PI / 8) * 1.15 / (options.view?.zoom ?? 1),
         center: center0.slice()
     };
     const camera = {
@@ -381,6 +449,65 @@ export function mountMeshViewer(container, mesh, options = {}) {
     let rafId = 0;
     const scratch = bones ? new Float32Array(boneCount * 3) : null;
     const matScratch = skinEnabled ? new Float32Array(boneCount * 12) : null;
+
+    function uploadSkinMatrices(worldMats) {
+        if (!skinEnabled || !worldMats || !animation?.inverseBind || !skinMats || !skinTexels || !boneTex) return;
+        for (let b = 0; b < boneCount; b++) {
+            mulAffine3x4(worldMats, b * 12, animation.inverseBind, b * 12, skinMats, b * 12);
+            const src = b * 12;
+            const dst = b * 12;
+            skinTexels[dst] = skinMats[src];
+            skinTexels[dst + 1] = skinMats[src + 1];
+            skinTexels[dst + 2] = skinMats[src + 2];
+            skinTexels[dst + 3] = skinMats[src + 3];
+            skinTexels[dst + 4] = skinMats[src + 4];
+            skinTexels[dst + 5] = skinMats[src + 5];
+            skinTexels[dst + 6] = skinMats[src + 6];
+            skinTexels[dst + 7] = skinMats[src + 7];
+            skinTexels[dst + 8] = skinMats[src + 8];
+            skinTexels[dst + 9] = skinMats[src + 9];
+            skinTexels[dst + 10] = skinMats[src + 10];
+            skinTexels[dst + 11] = skinMats[src + 11];
+        }
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, boneTex);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, boneCount * 3, 1, gl.RGBA, gl.FLOAT, skinTexels);
+    }
+
+    function setLivePose(worldPositions, worldMatrices) {
+        if (bones && scratch && worldPositions && worldPositions.length >= boneCount * 3) {
+            scratch.set(worldPositions.subarray(0, boneCount * 3));
+            gl.bindBuffer(gl.ARRAY_BUFFER, bones.positions);
+            gl.bufferSubData(gl.ARRAY_BUFFER, 0, scratch);
+        }
+        if (worldMatrices && worldMatrices.length >= boneCount * 12) {
+            uploadSkinMatrices(worldMatrices);
+        }
+        draw();
+    }
+
+    function pickBoneAt(clientX, clientY) {
+        if (!bones || !scratch || !boneCount) return -1;
+        const rect = canvas.getBoundingClientRect();
+        let bestIdx = -1;
+        let bestDist = 18;
+        const m = lastMvp;
+        for (let b = 0; b < boneCount; b++) {
+            const x = scratch[b * 3], y = scratch[b * 3 + 1], z = scratch[b * 3 + 2];
+            const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
+            if (cw <= 1e-4) continue;
+            const cx = (m[0] * x + m[4] * y + m[8] * z + m[12]) / cw;
+            const cy = (m[1] * x + m[5] * y + m[9] * z + m[13]) / cw;
+            const sx = (cx * 0.5 + 0.5) * rect.width + rect.left;
+            const sy = (0.5 - cy * 0.5) * rect.height + rect.top;
+            const d = Math.hypot(sx - clientX, sy - clientY);
+            if (d < bestDist) {
+                bestDist = d;
+                bestIdx = b;
+            }
+        }
+        return bestIdx;
+    }
 
     function sampleAnimation(time) {
         if (!animation || animation.frameCount <= 0 || boneCount <= 0) return;
@@ -443,6 +570,10 @@ export function mountMeshViewer(container, mesh, options = {}) {
         }
     }
 
+    function hologramMoves() {
+        return lookMode === 8 && !wireframe && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    }
+
     function markerWantsSpin() {
         return lookMarkerSpin
             && !lookMarkerFaceCamera
@@ -500,16 +631,21 @@ export function mountMeshViewer(container, mesh, options = {}) {
             // Match in-game NiTransformData: full turn every 4 seconds.
             // Hold still while the user is dragging so grab/hit stays aligned.
             markerSpinAngle = (markerSpinAngle + dt * (Math.PI * 2 / 4)) % (Math.PI * 2);
+            markerSpinTime += dt; // imported markers turn at their own speed
+            redraw = true;
+        }
+        if (hologramMoves()) {
+            holoTime = (holoTime + dt * holoSpeed) % (16 / 30);
             redraw = true;
         }
         if (redraw) draw();
-        if (playing || markerWantsSpin()) rafId = requestAnimationFrame(tick);
+        if (playing || markerWantsSpin() || hologramMoves()) rafId = requestAnimationFrame(tick);
         else rafId = 0;
     }
 
     function ensureTick() {
         if (disposed || rafId) return;
-        if (!playing && !markerWantsSpin()) return;
+        if (!playing && !markerWantsSpin() && !hologramMoves()) return;
         lastTs = 0;
         rafId = requestAnimationFrame(tick);
     }
@@ -564,7 +700,7 @@ export function mountMeshViewer(container, mesh, options = {}) {
 
     function placementPivot(kind) {
         const base = resolveServerMarker(kind);
-        const gapDelta = (kind === 'arrow' || kind === 'icon' || kind === 'letter')
+        const gapDelta = (kind === 'arrow' || kind === 'icon' || kind === 'letter' || kind === 'original')
             ? (lookMarkerGap - (base && Number.isFinite(Number(base.gap)) ? Number(base.gap) : MARKER_GAP_DEFAULT))
             : 0;
         if (base && Number.isFinite(Number(base.tx))) {
@@ -593,6 +729,10 @@ export function mountMeshViewer(container, mesh, options = {}) {
     function rebuildMarkers(kind) {
         disposeMarkerShapes();
         const key = String(kind || 'none').toLowerCase();
+        if (key === 'original') {
+            rebuildImportedMarkers();
+            return;
+        }
         if (key !== 'beam' && key !== 'arrow' && key !== 'icon' && key !== 'letter') return;
         const geos = buildEspMarkerGeometry(key, bounds, {
             markerHeight: lookMarkerHeight,
@@ -625,6 +765,82 @@ export function mountMeshViewer(container, mesh, options = {}) {
             if (camera.distance < want) camera.distance = want;
             markerCameraFramed = true;
         }
+    }
+
+    /** Markers from another mod: own shapes and colors, each turning around its own pivot. */
+    function rebuildImportedMarkers() {
+        const source = resolveServerMarker('original');
+        if (!source?.shapes?.length) return;
+        markerPivot = placementPivot('original');
+        const scale = normalizeMarkerScale(lookMarkerHeight);
+        const rot = fromEulerDegrees(lookRotPitch, lookRotRoll, lookRotYaw);
+        const place = (v, size, at) => {
+            const out = new Float32Array(v.length);
+            for (let i = 0; i < v.length; i++) out[i] = v[i] * size;
+            applyMarkerPose(out, null, rot, at[0], at[1], at[2]);
+            return out;
+        };
+        markerShapes = source.shapes.map((item) => {
+            const built = buildShape(gl, withNormals({
+                positions: floatArrayToB64(place(b64ToF32(item.positions), scale, markerPivot)),
+                indices: item.indices
+            }));
+            built.color = item.color;
+            built.spin = Boolean(item.spin);
+            built.spinSeconds = Number(item.spinSeconds) || 4;
+            built.spinPivot = place(item.pivot, scale, markerPivot);
+            built.spinAxis = place(item.axis, 1, [0, 0, 0]);
+            return built;
+        });
+        if (!markerCameraFramed) {
+            frameImportedMarkers();
+            markerCameraFramed = true;
+        }
+    }
+
+    /** These can float far above the item, so pull the camera back until they show. */
+    function frameImportedMarkers() {
+        const min = bounds.min.slice();
+        const max = bounds.max.slice();
+        for (const shape of markerShapes) {
+            const lo = [Infinity, Infinity, Infinity];
+            const hi = [-Infinity, -Infinity, -Infinity];
+            for (let i = 0; i < shape.rawPositions.length; i++) {
+                lo[i % 3] = Math.min(lo[i % 3], shape.rawPositions[i]);
+                hi[i % 3] = Math.max(hi[i % 3], shape.rawPositions[i]);
+            }
+            // A light beam has no end worth showing; keep the item in view instead.
+            if (lo[2] < bounds.max[2] + radius && hi[2] - lo[2] > radius * 8) continue;
+            for (let a = 0; a < 3; a++) {
+                min[a] = Math.min(min[a], lo[a]);
+                max[a] = Math.max(max[a], hi[a]);
+            }
+        }
+        const extent = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2]) * 0.5;
+        if (extent <= radius) return;
+        initial.center = [0, 1, 2].map(a => (min[a] + max[a]) / 2);
+        initial.distance = extent / Math.tan(Math.PI / 8) * 1.25;
+        camera.center = initial.center.slice();
+        camera.distance = initial.distance;
+    }
+
+    /** Height and spacing of the scan lines. Same numbers as HologramDensity in EspNifWriter.Hologram.cs. */
+    function hologramLines() {
+        if (holoLines) return holoLines;
+        const lo = [Infinity, Infinity, Infinity];
+        const hi = [-Infinity, -Infinity, -Infinity];
+        for (const shape of shapes) {
+            const pos = shape.rawPositions || [];
+            for (let i = 0; i < pos.length; i++) {
+                lo[i % 3] = Math.min(lo[i % 3], pos[i]);
+                hi[i % 3] = Math.max(hi[i % 3], pos[i]);
+            }
+        }
+        const extent = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+        holoLines = Number.isFinite(extent) && extent > 0
+            ? { top: hi[2], density: Math.min(0.00572 * Math.max(0.35, Math.min(2.5, Math.sqrt(30 / extent))), 2 / extent) }
+            : { top: 0, density: 0.00572 };
+        return holoLines;
     }
 
     /** Outline: body stays lit; preview builds thin hard-edge strips through walls. */
@@ -665,8 +881,8 @@ export function mountMeshViewer(container, mesh, options = {}) {
     function setLook(next) {
         if (!next) {
             lookMode = 0;
-            lookPattern = 0;
             lookMarker = 'none';
+            lookMarkerColor = null;
             lookMarkerHeight = 1.5;
             lookMarkerGap = MARKER_GAP_DEFAULT;
             lookMarkerText = '';
@@ -690,19 +906,20 @@ export function mountMeshViewer(container, mesh, options = {}) {
             return;
         }
         const mode = String(next.mode || 'fill').toLowerCase();
-        lookMode = mode === 'fill' ? 1 : mode === 'outline' ? 2 : mode === 'bright' ? 3 : mode === 'rim' ? 4 : mode === 'stealth' ? 5 : 0;
-        lookOutline = next.outline !== false;
-        lookOutlineWidth = Math.max(1, Math.min(7, Number(next.outlineWidth) || 3));
-        lookPattern = lookMode === 5 && String(next.pattern || '').toLowerCase() === 'damascus' ? 1 : 0;
+        lookMode = mode === 'fill' ? 1 : mode === 'outline' ? 2 : mode === 'bright' ? 3 : mode === 'rim' ? 4 : mode === 'hologram' ? 8 : 0;
+        // An imported glow only exists on meshes the mod changed; the rest are built as Solid.
+        if (mode === 'original') lookMode = importedGlow.length ? 7 : 1;
         lookColor = [
             Math.max(0, Math.min(1, Number(next.r) || 0)),
             Math.max(0, Math.min(1, Number(next.g) || 0)),
             Math.max(0, Math.min(1, Number(next.b) || 0))
         ];
-        lookAlpha = lookMode === 5
-            ? Math.max(0, Math.min(1, Number(next.alpha) || 0))
-            : Math.max(0.05, Math.min(1, Number(next.alpha) || 0.55));
+        lookAlpha = Math.max(0.05, Math.min(1, Number(next.alpha) || 0.55));
         lookStrength = Math.max(0.15, Math.min(8, Number(next.strength) || 1));
+        holoSpeed = Math.max(0.1, Math.min(2, Number(next.hologramSpeed) || 0.5));
+        lookMarkerColor = [next.markerR, next.markerG, next.markerB].every(v => v != null && Number.isFinite(Number(v)))
+            ? [next.markerR, next.markerG, next.markerB].map(v => Math.max(0, Math.min(1, Number(v))))
+            : null;
         const nextHeight = normalizeMarkerScale(next.markerHeight);
         const nextGap = normalizeMarkerGap(next.markerGap);
         const nextText = String(next.markerText || '')
@@ -777,6 +994,22 @@ export function mountMeshViewer(container, mesh, options = {}) {
         draw();
     }
 
+    function getCenterOffset(kind) {
+        const key = String(kind || lookMarker || '').toLowerCase();
+        if (key === 'original') {
+            const base = resolveServerMarker('original');
+            if (base && Number.isFinite(Number(base.tx)) && Number.isFinite(Number(base.ty))) {
+                const cx = (bounds.min[0] + bounds.max[0]) * 0.5;
+                const cy = (bounds.min[1] + bounds.max[1]) * 0.5;
+                return {
+                    markerOffsetX: cx - Number(base.tx),
+                    markerOffsetY: cy - Number(base.ty)
+                };
+            }
+        }
+        return { markerOffsetX: 0, markerOffsetY: 0 };
+    }
+
     function setServerMarkers(next) {
         serverMarkers = normalizeServerMarkers(next, null);
         if (lookMarker !== 'none') rebuildMarkers(lookMarker);
@@ -844,7 +1077,7 @@ export function mountMeshViewer(container, mesh, options = {}) {
 
     function updateHoverCursor(clientX, clientY) {
         if (!onMarkerEdit || lookMarker === 'none') {
-            canvas.style.cursor = '';
+            canvas.style.cursor = onBoneDrag && showSkeleton && dragAnyBone() && pickBoneAt(clientX, clientY) >= 0 ? 'grab' : '';
             return;
         }
         if (dragMarker) {
@@ -858,21 +1091,11 @@ export function mountMeshViewer(container, mesh, options = {}) {
         if (disposed) return;
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.clearColor(clearRgb[0], clearRgb[1], clearRgb[2], 1);
-        gl.clearStencil(0);
-        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT);
-        const stealthLook = lookMode === 5 && !wireframe;
-        if (uInflate) gl.uniform1f(uInflate, 0);
-        if (stealthLook) {
-            gl.enable(gl.STENCIL_TEST);
-            gl.stencilFunc(gl.ALWAYS, 1, 0xff);
-            gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-        } else {
-            gl.disable(gl.STENCIL_TEST);
-        }
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.enable(gl.DEPTH_TEST);
         gl.depthMask(true);
         gl.depthFunc(gl.LESS);
-        if (lookMode === 1 || lookMode === 4 || lookMode === 5 || markerShapes.length || outlineShapes.length) {
+        if (lookMode === 1 || lookMode === 4 || lookMode === 7 || lookMode === 8 || markerShapes.length || outlineShapes.length) {
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         } else {
@@ -881,7 +1104,7 @@ export function mountMeshViewer(container, mesh, options = {}) {
         gl.useProgram(program);
         const eye = eyePosition(camera);
         const view = lookAt(eye, camera.center, [0, 0, 1]);
-        const proj = perspective(Math.PI / 4, canvas.width / Math.max(canvas.height, 1), Math.max(radius * 0.01, 0.01), camera.distance + radius * 8);
+        const proj = perspective(Math.PI / 4, canvas.width / Math.max(canvas.height, 1), Math.max(radius * 0.01, 0.01), camera.distance + Math.max(radius * 8, initial.distance));
         const mvp = multiply(proj, view);
         lastMvp.set(mvp);
         gl.uniformMatrix4fv(uMvp, false, mvp);
@@ -891,8 +1114,10 @@ export function mountMeshViewer(container, mesh, options = {}) {
         gl.uniform3fv(uLookColor, lookColor);
         gl.uniform1f(uLookAlpha, lookAlpha);
         gl.uniform1f(uLookStrength, lookStrength);
-        if (uLookPattern) gl.uniform1i(uLookPattern, lookPattern);
-        if (uViewportH) gl.uniform1f(uViewportH, Math.max(canvas.height, 1));
+        if (lookMode === 8) {
+            const lines = hologramLines();
+            gl.uniform3f(uHolo, lines.top, lines.density, holoTime * 30);
+        }
         gl.uniform3fv(uEye, eye);
         gl.uniform1i(uMarkerPass, 0);
         if (uTex) gl.uniform1i(uTex, 0);
@@ -903,20 +1128,33 @@ export function mountMeshViewer(container, mesh, options = {}) {
         }
 
         // Solid paints the body in place (including skinned). Outline/Rim body stays lit.
-        for (const shape of shapes) {
+        if (showModel) {
+        for (const shape of drawOrder) {
             gl.bindVertexArray(shape.vao);
             gl.uniform1i(uSkinned, skinEnabled && shape.skinned ? 1 : 0);
-            const bodyMode = (lookMode === 2 || lookMode === 4) ? 0 : lookMode;
+            const bodyMode = (lookMode === 2 || lookMode === 4 || lookMode === 7) ? 0
+                : lookMode === 8 && wireframe ? 1 : lookMode;
             gl.uniform1i(uLookMode, bodyMode);
-            gl.depthMask(true);
+            // A hologram shows its far side through the near one.
+            gl.depthMask(bodyMode !== 8);
             gl.depthFunc(gl.LESS);
             const image = shape.texture >= 0 ? textures[shape.texture] : null;
-            if (!wireframe && image?.ready && bodyMode !== 1 && bodyMode !== 5) {
+            const textured = !wireframe && image?.ready && bodyMode !== 1 && bodyMode !== 8;
+            if (textured) {
                 gl.activeTexture(gl.TEXTURE0);
                 gl.bindTexture(gl.TEXTURE_2D, image.tex);
                 gl.uniform1i(uHasTex, 1);
             } else {
                 gl.uniform1i(uHasTex, 0);
+            }
+            // Wings, glass and drool blend over the body; drawn last without writing depth.
+            const blended = textured && bodyMode === 0 && shape.alphaBlend;
+            gl.uniform1f(uAlphaRef, textured ? shape.alphaTest : 0);
+            gl.uniform1i(uAlphaBlend, blended ? 1 : 0);
+            if (blended) {
+                gl.enable(gl.BLEND);
+                gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+                gl.depthMask(false);
             }
             if (wireframe) {
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, shape.lines);
@@ -925,29 +1163,14 @@ export function mountMeshViewer(container, mesh, options = {}) {
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, shape.indices);
                 gl.drawElements(gl.TRIANGLES, shape.indexCount, gl.UNSIGNED_INT, 0);
             }
-        }
-
-        if (stealthLook && lookOutline) {
-            gl.stencilFunc(gl.NOTEQUAL, 1, 0xff);
-            gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-            gl.disable(gl.CULL_FACE);
-            gl.disable(gl.DEPTH_TEST);
-            gl.depthMask(false);
-            gl.uniform1i(uLookMode, 6);
-            gl.uniform1i(uHasTex, 0);
-            gl.uniform1f(uInflate, radius * 0.0045 * lookOutlineWidth);
-            for (const shape of shapes) {
-                gl.bindVertexArray(shape.vao);
-                gl.uniform1i(uSkinned, skinEnabled && shape.skinned ? 1 : 0);
-                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, shape.indices);
-                gl.drawElements(gl.TRIANGLES, shape.indexCount, gl.UNSIGNED_INT, 0);
+            if (blended) {
+                gl.disable(gl.BLEND);
+                gl.depthMask(bodyMode !== 8);
             }
-            gl.uniform1f(uInflate, 0);
-            gl.enable(gl.DEPTH_TEST);
-            gl.depthMask(true);
-            gl.depthFunc(gl.LESS);
         }
-        gl.disable(gl.STENCIL_TEST);
+        gl.uniform1f(uAlphaRef, 0);
+        gl.uniform1i(uAlphaBlend, 0);
+        }
 
         // Through-wall hard-edge strips after the body (flat color, normal blend).
         if (outlineShapes.length && !wireframe && (lookMode === 2 || writtenOutlineShapes.length)) {
@@ -971,16 +1194,20 @@ export function mountMeshViewer(container, mesh, options = {}) {
         }
 
         // Rim fresnel overlay: same body meshes, additive, depth off.
-        if (lookMode === 4 && !wireframe) {
+        // An imported glow brings its own meshes, with or without the fresnel.
+        if ((lookMode === 4 || lookMode === 7) && !wireframe) {
+            const fresnel = lookMode === 4 || Boolean(mesh.glow?.falloff);
             gl.disable(gl.CULL_FACE);
             gl.disable(gl.DEPTH_TEST);
             gl.depthMask(false);
             gl.enable(gl.BLEND);
-            gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-            gl.uniform1i(uLookMode, 4);
+            // A flat copy covers the item in its own color; only the rim adds light.
+            gl.blendFunc(gl.SRC_ALPHA, fresnel ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
+            gl.uniform1i(uLookMode, fresnel ? 4 : 1);
+            gl.uniform1f(uRimFacing, lookMode === 4 ? Number(options.rimFacing) || 0 : 0);
             gl.uniform1i(uMarkerPass, 0);
             gl.uniform1i(uHasTex, 0);
-            for (const shape of shapes) {
+            for (const shape of lookMode === 7 ? importedGlow : shapes) {
                 gl.bindVertexArray(shape.vao);
                 gl.uniform1i(uSkinned, skinEnabled && shape.skinned ? 1 : 0);
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, shape.indices);
@@ -1004,18 +1231,26 @@ export function mountMeshViewer(container, mesh, options = {}) {
             let markerMvp = mvp;
             if (markerWantsBillboard()) {
                 markerMvp = multiply(mvp, letterBillboardMatrix(eye));
-            } else if (markerWantsSpin() && markerSpinAngle !== 0) {
+            } else if (lookMarker !== 'original' && markerWantsSpin() && markerSpinAngle !== 0) {
                 const spin = zRotateAround(markerPivot[0], markerPivot[1], markerSpinAngle);
                 markerMvp = multiply(mvp, spin);
             }
             lastMarkerMvp.set(markerMvp);
             gl.uniformMatrix4fv(uMvp, false, markerMvp);
             for (const shape of markerShapes) {
+                gl.uniform3fv(uLookColor, lookMarkerColor || shape.color || lookColor);
+                if (shape.spinAxis) {
+                    const turn = shape.spin && markerWantsSpin()
+                        ? multiply(mvp, rotateAround(shape.spinPivot, shape.spinAxis, (markerSpinTime / shape.spinSeconds) * Math.PI * 2))
+                        : mvp;
+                    gl.uniformMatrix4fv(uMvp, false, turn);
+                }
                 gl.bindVertexArray(shape.vao);
                 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, shape.indices);
                 gl.drawElements(gl.TRIANGLES, shape.indexCount, gl.UNSIGNED_INT, 0);
             }
             gl.uniformMatrix4fv(uMvp, false, mvp);
+            gl.uniform3fv(uLookColor, lookColor);
             gl.uniform1i(uMarkerPass, 0);
             gl.enable(gl.DEPTH_TEST);
             gl.depthMask(true);
@@ -1023,7 +1258,34 @@ export function mountMeshViewer(container, mesh, options = {}) {
         } else {
             lastMarkerMvp.set(mvp);
         }
-        if (bones) {
+        if (bones && (showSkeleton || !showModel || shapes.length === 0)) {
+            if (skeletonXray && showModel && shapes.length > 0) gl.disable(gl.DEPTH_TEST);
+            // Optional onion-skin ghost poses (previous keyframe in warm amber, next keyframe in cool cyan)
+            if (ghostVao && ghostBuffer && (ghostPrevPos || ghostNextPos)) {
+                gl.disable(gl.DEPTH_TEST);
+                gl.bindVertexArray(ghostVao);
+                gl.uniform1i(uSkinned, 0);
+                gl.uniform1i(uHasTex, 0);
+                gl.uniform1i(uWire, 1);
+                gl.uniform1i(uLookMode, 0);
+                gl.uniform1i(uMarkerPass, 1);
+                gl.uniform1f(uPointSize, 4);
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bones.lines);
+                if (ghostPrevPos && ghostPrevPos.length >= bones.count * 3) {
+                    gl.bindBuffer(gl.ARRAY_BUFFER, ghostBuffer);
+                    gl.bufferSubData(gl.ARRAY_BUFFER, 0, ghostPrevPos.subarray(0, bones.count * 3));
+                    gl.uniform3fv(uLookColor, [0.98, 0.62, 0.22]);
+                    gl.drawElements(gl.LINES, bones.lineCount, gl.UNSIGNED_INT, 0);
+                }
+                if (ghostNextPos && ghostNextPos.length >= bones.count * 3) {
+                    gl.bindBuffer(gl.ARRAY_BUFFER, ghostBuffer);
+                    gl.bufferSubData(gl.ARRAY_BUFFER, 0, ghostNextPos.subarray(0, bones.count * 3));
+                    gl.uniform3fv(uLookColor, [0.24, 0.78, 0.98]);
+                    gl.drawElements(gl.LINES, bones.lineCount, gl.UNSIGNED_INT, 0);
+                }
+                gl.uniform1i(uMarkerPass, 0);
+                if (!(skeletonXray && showModel && shapes.length > 0)) gl.enable(gl.DEPTH_TEST);
+            }
             gl.bindVertexArray(bones.vao);
             gl.uniform1i(uSkinned, 0);
             gl.uniform1i(uHasTex, 0);
@@ -1032,8 +1294,28 @@ export function mountMeshViewer(container, mesh, options = {}) {
             gl.uniform1f(uPointSize, 1);
             gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bones.lines);
             gl.drawElements(gl.LINES, bones.lineCount, gl.UNSIGNED_INT, 0);
-            gl.uniform1f(uPointSize, boneOnly ? 10 : 6);
+            gl.uniform1f(uPointSize, (!showModel || boneOnly) ? 10 : 6);
             gl.drawArrays(gl.POINTS, 0, bones.count);
+            if (handleBones.length || warningBones.length) {
+                gl.disable(gl.DEPTH_TEST);
+                gl.uniform1i(uMarkerPass, 1);
+                gl.uniform3fv(uLookColor, [1.0, 0.78, 0.22]);
+                gl.uniform1f(uPointSize, 11);
+                for (const b of handleBones) if (b >= 0 && b < bones.count) gl.drawArrays(gl.POINTS, b, 1);
+                gl.uniform3fv(uLookColor, [1.0, 0.28, 0.25]);
+                gl.uniform1f(uPointSize, 15);
+                for (const b of warningBones) if (b >= 0 && b < bones.count) gl.drawArrays(gl.POINTS, b, 1);
+                gl.uniform1i(uMarkerPass, 0);
+            }
+            if (selectedBone >= 0 && selectedBone < bones.count) {
+                gl.disable(gl.DEPTH_TEST);
+                gl.uniform1i(uMarkerPass, 1);
+                gl.uniform3fv(uLookColor, [0.22, 1.0, 0.45]);
+                gl.uniform1f(uPointSize, 14);
+                gl.drawArrays(gl.POINTS, selectedBone, 1);
+                gl.uniform1i(uMarkerPass, 0);
+            }
+            gl.enable(gl.DEPTH_TEST);
         }
         gl.bindVertexArray(null);
     }
@@ -1046,6 +1328,13 @@ export function mountMeshViewer(container, mesh, options = {}) {
 
     let dragging = false;
     let panning = false;
+    let draggingBone = false;
+    let grabBone = -1;
+    let grabMoved = false;
+    let startX = 0;
+    let startY = 0;
+    let downX = 0;
+    let downY = 0;
     let lastX = 0;
     let lastY = 0;
 
@@ -1066,7 +1355,7 @@ export function mountMeshViewer(container, mesh, options = {}) {
     }
 
     function zoomBy(factor, clientX, clientY) {
-        const next = Math.max(radius * 0.05, Math.min(radius * 40, camera.distance * factor));
+        const next = Math.max(radius * 0.05, Math.min(Math.max(radius * 40, initial.distance * 4), camera.distance * factor));
         const applied = next / camera.distance;
         if (clientX != null && clientY != null) {
             const rect = canvas.getBoundingClientRect();
@@ -1089,12 +1378,31 @@ export function mountMeshViewer(container, mesh, options = {}) {
         dragging = true;
         panning = event.button === 1 || event.button === 2;
         dragMarker = null;
+        draggingBone = false;
         if (event.button === 0 && onMarkerEdit && lookMarker !== 'none' && hitMarker(event.clientX, event.clientY)) {
             dragMarker = { tool: editTool, shift: !!event.shiftKey };
             canvas.style.cursor = 'grabbing';
+        } else if (event.button === 0 && onBoneDrag && showSkeleton && dragAnyBone() && pickBoneAt(event.clientX, event.clientY) >= 0) {
+            grabBone = pickBoneAt(event.clientX, event.clientY);
+            grabMoved = false;
+            draggingBone = true;
+            canvas.style.cursor = 'grabbing';
+        } else if (event.button === 0 && onBoneDrag && selectedBone >= 0 && showSkeleton) {
+            const hit = pickBoneAt(event.clientX, event.clientY);
+            if (hit === selectedBone || event.altKey) {
+                draggingBone = true;
+                canvas.style.cursor = 'grabbing';
+                if (onBoneDragStart) onBoneDragStart(selectedBone);
+            } else if (event.shiftKey) {
+                panning = true;
+            }
         } else if (event.button === 0 && event.shiftKey) {
             panning = true;
         }
+        startX = event.clientX;
+        startY = event.clientY;
+        downX = event.clientX;
+        downY = event.clientY;
         lastX = event.clientX;
         lastY = event.clientY;
         canvas.focus();
@@ -1107,8 +1415,24 @@ export function mountMeshViewer(container, mesh, options = {}) {
         }
         const dx = event.clientX - lastX;
         const dy = event.clientY - lastY;
+        downX = event.clientX;
+        downY = event.clientY;
         lastX = event.clientX;
         lastY = event.clientY;
+        if (draggingBone && onBoneDrag) {
+            if (grabBone >= 0) {
+                // Drag-to-pose: wait for a few pixels so a plain click still selects.
+                if (!grabMoved) {
+                    if (Math.hypot(event.clientX - startX, event.clientY - startY) < 4) return;
+                    grabMoved = true;
+                    if (onBoneDragStart) onBoneDragStart(grabBone, { clientX: startX, clientY: startY, grab: true });
+                }
+                onBoneDrag(dx, dy, Boolean(event.shiftKey), { clientX: event.clientX, clientY: event.clientY, bone: grabBone, grab: true });
+                return;
+            }
+            onBoneDrag(dx, dy, Boolean(event.shiftKey));
+            return;
+        }
         if (dragMarker && onMarkerEdit && lookMarker !== 'none') {
             const eye = eyePosition(camera);
             const forward = normalize(sub(camera.center, eye));
@@ -1159,9 +1483,29 @@ export function mountMeshViewer(container, mesh, options = {}) {
         draw();
     };
     const onUp = (event) => {
+        const wasGrab = grabBone;
+        const grabWasClick = wasGrab >= 0 && !grabMoved;
+        grabBone = -1;
+        grabMoved = false;
+        const wasBoneDrag = draggingBone && !grabWasClick;
+        const wasClick = dragging && event && event.button === 0 && !dragMarker && !wasBoneDrag
+            && (grabWasClick || Math.hypot(event.clientX - startX, event.clientY - startY) < 5);
         dragging = false;
         panning = false;
         dragMarker = null;
+        draggingBone = false;
+        if (wasBoneDrag && onBoneDragEnd) {
+            onBoneDragEnd();
+        }
+        if (grabWasClick && onBoneClick) {
+            onBoneClick(wasGrab);
+            canvas.style.cursor = '';
+            return;
+        }
+        if (wasClick && onBoneClick) {
+            const hit = pickBoneAt(event.clientX, event.clientY);
+            if (hit >= 0) onBoneClick(hit);
+        }
         if (event && Number.isFinite(event.clientX)) {
             updateHoverCursor(event.clientX, event.clientY);
         } else {
@@ -1220,16 +1564,119 @@ export function mountMeshViewer(container, mesh, options = {}) {
         setWireframe(next) {
             wireframe = Boolean(next);
             draw();
+            ensureTick();
+        },
+        setShowModel(next) {
+            showModel = Boolean(next);
+            draw();
+        },
+        setShowSkeleton(next, xray = false) {
+            showSkeleton = Boolean(next);
+            skeletonXray = Boolean(xray);
+            draw();
+        },
+        setSelectedBone(idx) {
+            selectedBone = Number.isInteger(idx) ? idx : -1;
+            draw();
+        },
+        /** Grab handles (gold) and problem joints (red) drawn over the skeleton. */
+        setBoneMarkers(handles, warnings) {
+            handleBones = Array.isArray(handles) ? handles.slice() : [];
+            warningBones = Array.isArray(warnings) ? warnings.slice() : [];
+            draw();
+        },
+        /** Camera right/up/forward in world space. */
+        getViewBasis() {
+            const eye = eyePosition(camera);
+            const forward = normalize(sub(camera.center, eye));
+            const { right, up } = viewAxes();
+            return { right, up, forward };
+        },
+        /** World point under the cursor on the camera-facing plane through `anchor`. */
+        screenToWorldOnPlane(clientX, clientY, anchor) {
+            const rect = canvas.getBoundingClientRect();
+            const ndcX = ((clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
+            const ndcY = 1 - ((clientY - rect.top) / Math.max(rect.height, 1)) * 2;
+            const eye = eyePosition(camera);
+            const forward = normalize(sub(camera.center, eye));
+            const { right, up } = viewAxes();
+            const tanHalf = Math.tan(Math.PI / 8);
+            const aspect = rect.width / Math.max(rect.height, 1);
+            const dir = normalize([
+                forward[0] + (right[0] * ndcX * aspect + up[0] * ndcY) * tanHalf,
+                forward[1] + (right[1] * ndcX * aspect + up[1] * ndcY) * tanHalf,
+                forward[2] + (right[2] * ndcX * aspect + up[2] * ndcY) * tanHalf
+            ]);
+            const denom = dot(dir, forward);
+            if (Math.abs(denom) < 1e-6) return null;
+            const t = dot(sub(anchor, eye), forward) / denom;
+            return [eye[0] + dir[0] * t, eye[1] + dir[1] * t, eye[2] + dir[2] * t];
+        },
+        setGhostPoses(prevPositions, nextPositions) {
+            ghostPrevPos = prevPositions instanceof Float32Array ? prevPositions : null;
+            ghostNextPos = nextPositions instanceof Float32Array ? nextPositions : null;
+            draw();
+        },
+        setCameraPreset(preset) {
+            if (preset === 'front') {
+                camera.yaw = Math.PI;
+                camera.pitch = 0.08;
+            } else if (preset === 'back') {
+                camera.yaw = 0;
+                camera.pitch = 0.08;
+            } else if (preset === 'side' || preset === 'right') {
+                camera.yaw = Math.PI * 0.5;
+                camera.pitch = 0.08;
+            } else if (preset === 'left') {
+                camera.yaw = -Math.PI * 0.5;
+                camera.pitch = 0.08;
+            } else if (preset === 'top') {
+                camera.yaw = Math.PI;
+                camera.pitch = 1.15;
+            } else {
+                camera.yaw = initial.yaw;
+                camera.pitch = initial.pitch;
+                camera.distance = initial.distance;
+                camera.center = initial.center.slice();
+            }
+            draw();
+        },
+        setLivePose,
+        setAnimationData(nextAnim) {
+            if (!nextAnim || !nextAnim.positions) return;
+            const prevInvBind = animation?.inverseBind || null;
+            animation = {
+                duration: Math.max(0, Number(nextAnim.duration) || 0),
+                frameCount: Math.max(0, Number(nextAnim.frameCount) || 0),
+                trimmed: Boolean(nextAnim.trimmed),
+                frames: nextAnim.positions instanceof Float32Array ? nextAnim.positions : b64ToF32(nextAnim.positions),
+                matrices: nextAnim.matrices
+                    ? (nextAnim.matrices instanceof Float32Array ? nextAnim.matrices : b64ToF32(nextAnim.matrices))
+                    : null,
+                inverseBind: nextAnim.inverseBind
+                    ? (nextAnim.inverseBind instanceof Float32Array ? nextAnim.inverseBind : b64ToF32(nextAnim.inverseBind))
+                    : prevInvBind
+            };
+            animTime = 0;
+            sampleAnimation(0);
+            draw();
+            if (playing) ensureTick();
         },
         setLook,
         setTool,
+        getCenterOffset,
         hitMarker,
         setServerMarker,
         setServerMarkers,
         reset: onDbl,
         hasAnimation: Boolean(animation),
         getDuration() { return animation ? animation.duration : 0; },
-        getTime() { return animTime; },
+        getTime() {
+            if (!animation || animation.duration <= 0) return 0;
+            return looping
+                ? ((animTime % animation.duration) + animation.duration) % animation.duration
+                : Math.min(Math.max(animTime, 0), animation.duration);
+        },
         isPlaying() { return playing; },
         isLooping() { return looping; },
         isTrimmed() { return Boolean(animation?.trimmed); },
@@ -1274,6 +1721,7 @@ export function mountMeshViewer(container, mesh, options = {}) {
             canvas.removeEventListener('keydown', onKey);
             canvas.removeEventListener('dblclick', onDbl);
             disposeMarkerShapes();
+            disposeGpuShapes(importedGlow);
             disposeOutlineShapes();
             disposeGpuShapes(writtenOutlineShapes);
             for (const shape of shapes) {
@@ -1293,6 +1741,8 @@ export function mountMeshViewer(container, mesh, options = {}) {
                 gl.deleteBuffer(bones.lines);
                 gl.deleteVertexArray(bones.vao);
             }
+            if (ghostBuffer) gl.deleteBuffer(ghostBuffer);
+            if (ghostVao) gl.deleteVertexArray(ghostVao);
             for (const item of textures) {
                 if (item.tex) gl.deleteTexture(item.tex);
             }
@@ -1865,6 +2315,8 @@ function buildShape(gl, shape) {
         indexCount: indices.length,
         lineCount: lines.length,
         texture: Number.isInteger(shape.texture) ? shape.texture : -1,
+        alphaTest: Number(shape.alphaTest) > 0 ? Number(shape.alphaTest) : 0,
+        alphaBlend: shape.alphaBlend === true,
         skinned,
         rawPositions: positions,
         rawNormals: normals,

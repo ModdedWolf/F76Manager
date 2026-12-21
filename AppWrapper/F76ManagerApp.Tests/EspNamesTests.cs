@@ -3,7 +3,7 @@ using System.Linq;
 using F76ManagerApp.Managers.Esp;
 using Xunit;
 
-public class EspNamesAndStealthStoreTests
+public class EspNamesTests
 {
     private const string DataPath = @"D:\Steam\steamapps\common\Fallout76\Data";
 
@@ -87,16 +87,43 @@ public class EspNamesAndStealthStoreTests
         Assert.True(EspSearch.MatchesWords(EspSearch.Words(query), name, editorId));
     }
 
-    [Theory]
-    [InlineData("StealthOutline1")]
-    [InlineData("Pink Cloak")]
-    [InlineData("ESP_AlreadyPrefixed")]
-    public void Outline_name_and_bundle_key_map_to_same_settings_file(string name)
+    private static EspEntry Entry(string name, string editorId) => new() { Id = editorId, Name = name, EditorId = editorId };
+
+    private static string[] Names(System.Collections.Generic.IEnumerable<EspEntry> entries) => entries.Select(e => e.Name).ToArray();
+
+    [Fact]
+    public void Search_results_put_the_best_name_match_first_and_split_by_name()
     {
-        string stem = StealthOutlineStore.StemForName(name);
-        string bundleKey = "Bundles/" + EspBuilder.MakeEspFileName(name);
-        Assert.Equal(stem, StealthOutlineStore.StemForBundle(bundleKey));
-        Assert.Equal(stem, StealthOutlineStore.StemForBundle(@"C:\x\Bundles\" + EspBuilder.MakeEspFileName(name)));
-        Assert.StartsWith("ESP_", stem);
+        var results = new EspSearchResults(new[]
+        {
+            Entry("Abraxo Paint", "ATX_mod_PowerArmor_Paint"),
+            Entry("AAPowerArmorFrame", "AAPowerArmorFrame"),
+            Entry("Plan: Power Armor Station", "Recipe_PA"),
+            Entry("Power Armor Chassis", "PAChassis"),
+            Entry("Power Armor", "zzz_OldFrame"),
+            Entry("Power Armor", "PAFrame"),
+        }, "power armor");
+
+        Assert.Equal(new[] { "Power Armor", "Power Armor Chassis", "Plan: Power Armor Station", "Power Armor", "AAPowerArmorFrame", "Abraxo Paint" }, Names(results.For("all")));
+        Assert.Equal("PAFrame", results.For("all")[0].EditorId);
+        Assert.Equal(new[] { "Power Armor", "Power Armor Chassis", "Plan: Power Armor Station", "Abraxo Paint" }, Names(results.For("named")));
+        Assert.Equal(new[] { "Power Armor", "Power Armor Chassis", "Plan: Power Armor Station" }, Names(results.For("name")));
+        Assert.Equal(new[] { "PAFrame" }, results.For("exact").Select(e => e.EditorId).ToArray());
+    }
+
+    [Fact]
+    public void Closer_names_come_before_longer_ones()
+    {
+        var results = new EspSearchResults(new[] { Entry("Plan: Combat Rifle The Fixer Paint", "a"), Entry("The Fixer", "b") }, "fixer");
+        Assert.Equal("The Fixer", results.All[0].Name);
+    }
+
+    [Fact]
+    public void Without_search_text_the_catalog_order_is_kept()
+    {
+        var results = new EspSearchResults(new[] { Entry("Zeta", "a"), Entry("Wall_01", "Wall_01"), Entry("Alpha", "b") }, " ");
+        Assert.Equal(new[] { "Zeta", "Wall_01", "Alpha" }, Names(results.For("")));
+        Assert.Equal(new[] { "Zeta", "Alpha" }, Names(results.For("named")));
+        Assert.Equal(results.Named, results.For("exact"));
     }
 }

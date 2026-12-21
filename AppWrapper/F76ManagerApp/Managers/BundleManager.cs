@@ -272,6 +272,8 @@ namespace F76ManagerApp.Managers
                         baseName = editTarget.BaseName;
                         bundlesDir = editTarget.OutputDir;
                     }
+                    string displayName = baseName;
+                    baseName = ArchiveNaming.ToSafeBaseName(baseName);
                     if (string.IsNullOrWhiteSpace(bundlesDir)) bundlesDir = AppPaths.DataPath;
                     Directory.CreateDirectory(bundlesDir);
                     string packOutDir = Path.Combine(tempDir, "_out");
@@ -383,7 +385,7 @@ namespace F76ManagerApp.Managers
                     {
                         string metadataKey = $"Bundles/{generatedFiles[0]}";
                         _metadataSaver(metadataKey, new F76ManagerApp.Managers.ModManager.ModMetadata {
-                            Name = baseName,
+                            Name = displayName,
                             Author = "F76 Manager",
                             Version = "1.0",
                             IsBundle = true,

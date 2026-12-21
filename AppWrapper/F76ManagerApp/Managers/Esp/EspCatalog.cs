@@ -52,6 +52,34 @@ namespace F76ManagerApp.Managers.Esp
             return haystack.Length > 0 && words.All(w => haystack.Contains(w, StringComparison.Ordinal));
         }
 
+        /// <summary>True when the entry has a real in-game name and is not cut or test content.</summary>
+        public static bool IsNamedItem(string? name, string? editorId)
+        {
+            if (string.IsNullOrWhiteSpace(name) || name.Contains('_')) return false;
+            if (name.Equals("Invalid Item", StringComparison.OrdinalIgnoreCase)) return false;
+            if (Normalize(name) == Normalize(editorId)) return false;
+            return !CutPrefixes.Any(p => (editorId ?? "").StartsWith(p, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static readonly string[] CutPrefixes = { "zzz", "cut_", "del_", "debug", "test" };
+
+        public static bool MatchesName(EspQuery query, string? name) =>
+            Matches(name, query.Text, query.Normalized) || MatchesWords(query.Words, name);
+
+        public static bool IsExactName(EspQuery query, string? name) =>
+            query.Words.Length > 0 && Words(name).SequenceEqual(query.Words);
+
+        /// <summary>Sort key for search results: lower is a better match.</summary>
+        public static int Rank(EspQuery query, string? name, bool named)
+        {
+            if (!MatchesName(query, name)) return named ? 10 : 11;
+            int rank =
+                IsExactName(query, name) ? 0 :
+                name!.StartsWith(query.Text, StringComparison.OrdinalIgnoreCase) ? 1 :
+                (" " + name).Contains(" " + query.Text, StringComparison.OrdinalIgnoreCase) ? 2 : 3;
+            return named ? rank : rank + 5;
+        }
+
         private static string Singular(string word)
         {
             if (word.Length > 4 && word.EndsWith("ies", StringComparison.Ordinal)) return word[..^3] + "y";
@@ -63,9 +91,63 @@ namespace F76ManagerApp.Managers.Esp
         }
     }
 
+    /// <summary>A search text prepared once and matched against many entries.</summary>
+    public sealed class EspQuery
+    {
+        public EspQuery(string? text)
+        {
+            Text = (text ?? "").Trim();
+            Normalized = EspSearch.Normalize(Text);
+            Words = EspSearch.Words(Text);
+        }
+
+        public string Text { get; }
+        public string Normalized { get; }
+        public string[] Words { get; }
+        public bool IsEmpty => Text.Length == 0;
+    }
+
+    /// <summary>One search split into the name filters, best matches first.</summary>
+    public sealed class EspSearchResults
+    {
+        public List<EspEntry> All { get; }
+        public List<EspEntry> Named { get; }
+        public List<EspEntry> NameMatches { get; }
+        public List<EspEntry> Exact { get; }
+
+        public EspSearchResults(IEnumerable<EspEntry> entries, string? search)
+        {
+            var query = new EspQuery(search);
+            var rows = entries.Select(e => (Entry: e, Named: EspSearch.IsNamedItem(e.Name, e.EditorId))).ToList();
+            if (!query.IsEmpty)
+            {
+                // Shorter names are closer to the search text, so they win within a rank.
+                rows = rows
+                    .Select(r => (Row: r, Rank: EspSearch.Rank(query, r.Entry.Name, r.Named)))
+                    .OrderBy(x => x.Rank)
+                    .ThenBy(x => x.Rank < 10 ? x.Row.Entry.Name.Length : 0)
+                    .Select(x => x.Row)
+                    .ToList();
+            }
+
+            All = rows.Select(r => r.Entry).ToList();
+            Named = rows.Where(r => r.Named).Select(r => r.Entry).ToList();
+            NameMatches = query.IsEmpty ? Named : Named.Where(e => EspSearch.MatchesName(query, e.Name)).ToList();
+            Exact = query.IsEmpty ? Named : Named.Where(e => EspSearch.IsExactName(query, e.Name)).ToList();
+        }
+
+        public List<EspEntry> For(string? filter) => filter switch
+        {
+            "named" => Named,
+            "name" => NameMatches,
+            "exact" => Exact,
+            _ => All
+        };
+    }
+
     public sealed class EspCatalog
     {
-        public const string CurrentVersion = "15";
+        public const string CurrentVersion = "16";
         public string Version { get; set; } = CurrentVersion;
         public string SourceEsm { get; set; } = "";
         public long SourceEsmTicks { get; set; }
@@ -112,6 +194,17 @@ namespace F76ManagerApp.Managers.Esp
         public List<string> Components { get; set; } = new();
         public List<string> SharesMeshWith { get; set; } = new();
         public List<string> Tags { get; set; } = new();
+        public List<EspRecipeIngredient>? Recipe { get; set; }
+    }
+
+    public sealed class EspRecipeIngredient
+    {
+        public string Name { get; set; } = "";
+        public int Count { get; set; } = 1;
+        public string? EntryId { get; set; }
+        public string? Category { get; set; }
+        public string? RecordType { get; set; }
+        public string? Component { get; set; }
     }
 
     public sealed class EspPart
@@ -130,7 +223,7 @@ namespace F76ManagerApp.Managers.Esp
             "FLOR", "TREE", "CONT", "FURN", "ACTI", "MSTT", "STAT",
             "NPC_", "ARMO", "ARMA", "OMOD", "CMPO", "HDPT", "OTFT", "INGR",
             // Link-only: never become catalog entries.
-            "RACE", "LVLN"
+            "RACE", "LVLN", "COBJ"
         };
 
         /// <summary>Races whose body/skin meshes are shared with the player avatar.</summary>
@@ -568,8 +661,8 @@ namespace F76ManagerApp.Managers.Esp
             var entries = new List<EspEntry>();
             foreach (var raw in scratch)
             {
-                // Link-only or head-part records: used while resolving actors, never listed.
-                if (raw.Type is "RACE" or "LVLN" or "HDPT" or "OTFT")
+                // Link-only or head-part records: used while resolving actors/recipes, never listed.
+                if (raw.Type is "RACE" or "LVLN" or "HDPT" or "OTFT" or "COBJ")
                     continue;
 
                 if (raw.Type == "NPC_")
@@ -644,9 +737,154 @@ namespace F76ManagerApp.Managers.Esp
                 .Select(g => g.First())
                 .OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
+            AttachCraftingRecipes(catalog, scratch, byForm, cmpoNames);
             catalog.PlayerBodyMeshes = CollectPlayerBodyMeshes(byForm);
             catalog.PlayerWearableMeshes = CollectPlayerWearableMeshes(byForm);
             return catalog;
+        }
+
+        private static void AttachCraftingRecipes(
+            EspCatalog catalog,
+            List<RawRecord> scratch,
+            Dictionary<uint, RawRecord> byForm,
+            Dictionary<uint, string> cmpoNames)
+        {
+            var entryByForm = new Dictionary<uint, EspEntry>();
+            foreach (var e in catalog.Entries)
+            {
+                if (e.FormId != 0 && !entryByForm.ContainsKey(e.FormId))
+                    entryByForm[e.FormId] = e;
+            }
+
+            // Map harvested item FormID (FLOR.PFIG) -> collectible world plant EspEntry.
+            var floraByHarvestForm = new Dictionary<uint, EspEntry>();
+            foreach (var raw in scratch)
+            {
+                if (raw.Type != "FLOR") continue;
+                if (!entryByForm.TryGetValue(raw.FormId, out var floraEntry)) continue;
+                uint pfig = GetFormId(raw.Fields, "PFIG");
+                if (pfig == 0) continue;
+                if (!floraByHarvestForm.TryGetValue(pfig, out var existing) ||
+                    (EspSearch.IsNamedItem(floraEntry.Name, floraEntry.EditorId) && !EspSearch.IsNamedItem(existing.Name, existing.EditorId)) ||
+                    (floraEntry.EditorId.Length < existing.EditorId.Length && EspSearch.IsNamedItem(floraEntry.Name, floraEntry.EditorId)))
+                {
+                    floraByHarvestForm[pfig] = floraEntry;
+                }
+            }
+
+            // Parse COBJ records: CNAM = created item FormID, FVPA = { uint32 itemFormId, uint32 count } pairs.
+            var recipeByCreatedForm = new Dictionary<uint, (List<EspRecipeIngredient> Ingredients, bool IsCut)>();
+            foreach (var raw in scratch)
+            {
+                if (raw.Type != "COBJ") continue;
+                uint createdFormId = GetFormId(raw.Fields, "CNAM");
+                if (createdFormId == 0) continue;
+                if (!raw.Fields.TryGetValue("FVPA", out var fvpaList)) continue;
+
+                var list = new List<EspRecipeIngredient>();
+                var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var fvpa in fvpaList)
+                {
+                    if (fvpa.Length < 8) continue;
+                    for (int o = 0; o + 8 <= fvpa.Length; o += 8)
+                    {
+                        uint u0 = BitConverter.ToUInt32(fvpa, o);
+                        uint u1 = BitConverter.ToUInt32(fvpa, o + 4);
+                        uint ingFormId = u0;
+                        int count = (int)Math.Clamp(u1, 1u, 9999u);
+                        if (!byForm.ContainsKey(u0) && !cmpoNames.ContainsKey(u0) &&
+                            (byForm.ContainsKey(u1) || cmpoNames.ContainsKey(u1)))
+                        {
+                            ingFormId = u1;
+                            count = (int)Math.Clamp(u0, 1u, 9999u);
+                        }
+                        if (ingFormId == 0) continue;
+
+                        EspRecipeIngredient? ing = null;
+                        if (floraByHarvestForm.TryGetValue(ingFormId, out var flora))
+                        {
+                            ing = new EspRecipeIngredient
+                            {
+                                Name = flora.Name,
+                                Count = count,
+                                EntryId = flora.Id,
+                                Category = flora.Category,
+                                RecordType = flora.RecordType
+                            };
+                        }
+                        else if (entryByForm.TryGetValue(ingFormId, out var direct))
+                        {
+                            ing = new EspRecipeIngredient
+                            {
+                                Name = direct.Name,
+                                Count = count,
+                                EntryId = direct.Id,
+                                Category = direct.Category,
+                                RecordType = direct.RecordType
+                            };
+                        }
+                        else if (cmpoNames.TryGetValue(ingFormId, out var compName))
+                        {
+                            ing = new EspRecipeIngredient
+                            {
+                                Name = compName,
+                                Count = count,
+                                RecordType = "CMPO",
+                                Component = compName
+                            };
+                        }
+                        else if (byForm.TryGetValue(ingFormId, out var rawIng) && !string.IsNullOrWhiteSpace(rawIng.Name))
+                        {
+                            ing = new EspRecipeIngredient
+                            {
+                                Name = rawIng.Name,
+                                Count = count,
+                                RecordType = rawIng.Type
+                            };
+                        }
+
+                        if (ing != null && seenKeys.Add($"{ing.EntryId ?? ing.Component ?? ing.Name}"))
+                            list.Add(ing);
+                    }
+                }
+
+                if (list.Count == 0) continue;
+                bool isCut = raw.EditorId.StartsWith("zzz", StringComparison.OrdinalIgnoreCase) ||
+                             raw.EditorId.StartsWith("cut_", StringComparison.OrdinalIgnoreCase) ||
+                             raw.EditorId.StartsWith("del_", StringComparison.OrdinalIgnoreCase);
+
+                if (!recipeByCreatedForm.TryGetValue(createdFormId, out var prev) ||
+                    (prev.IsCut && !isCut) ||
+                    (prev.IsCut == isCut && list.Count > prev.Ingredients.Count))
+                {
+                    recipeByCreatedForm[createdFormId] = (list, isCut);
+                }
+            }
+
+            var recipeByItemName = new Dictionary<string, List<EspRecipeIngredient>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in catalog.Entries)
+            {
+                if (recipeByCreatedForm.TryGetValue(e.FormId, out var rec))
+                {
+                    e.Recipe = rec.Ingredients;
+                    if (!string.IsNullOrWhiteSpace(e.Name) && !recipeByItemName.ContainsKey(e.Name))
+                        recipeByItemName[e.Name] = rec.Ingredients;
+                }
+            }
+
+            // Also attach recipes to matching "Recipe: X" / "Plan: X" entries so looking up either works.
+            foreach (var e in catalog.Entries)
+            {
+                if (e.Recipe != null || string.IsNullOrWhiteSpace(e.Name)) continue;
+                string itemName = "";
+                if (e.Name.StartsWith("Recipe: ", StringComparison.OrdinalIgnoreCase))
+                    itemName = e.Name.Substring("Recipe: ".Length).Trim();
+                else if (e.Name.StartsWith("Plan: ", StringComparison.OrdinalIgnoreCase))
+                    itemName = e.Name.Substring("Plan: ".Length).Trim();
+
+                if (!string.IsNullOrEmpty(itemName) && recipeByItemName.TryGetValue(itemName, out var rec))
+                    e.Recipe = rec;
+            }
         }
 
         private static HashSet<string> CollectPlayerBodyMeshes(Dictionary<uint, RawRecord> byForm)

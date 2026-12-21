@@ -1,3 +1,5 @@
+import { isReplaceableSound } from './SoundReplacer.js';
+import { isEditableAnimation } from './AnimationStudio.js';
 import { escapeHtml, escapeAttr, escapeJsSingleQuoted } from '../utils/htmlSafe.js';
 import { renderBa2TextView } from './Ba2TextEditor.js';
 
@@ -306,7 +308,7 @@ function renderStagedRootsHtml(manager) {
                 <div class="bundle-staged-item-body">
                     <div class="bundle-staged-item-name">${escapeHtml(f.split(/[\\/]/).pop() || f)}</div>
                     <div class="bundle-staged-item-meta">${window._t('staged_folder')}</div>
-                    ${folderPartialBadge}
+                    ${folderPartialBadge}${getOverlayBadgeHtml(manager, f)}
                 </div>
                 <button class="btn-icon small btn-remove-staged" data-name="${escapeAttr(f)}" data-type="folder" title="${escapeAttr(window._t('remove_button'))}">
                     <i data-lucide="x"></i>
@@ -367,6 +369,8 @@ function renderInspectorToolbar(manager) {
             <div class="bundle-inspector-pathbar-actions">
                 <button type="button" class="bundle-text-btn" id="btn-inspector-select-all">${window._t('inspector_select_all')}</button>
                 <button type="button" class="bundle-text-btn" id="btn-inspector-deselect-all">${window._t('inspector_deselect_all')}</button>
+                ${manager.hasSounds() ? `<button type="button" class="bundle-text-btn" id="btn-inspector-sounds">${window._t('sound_replacer_title')}</button>` : ''}
+                ${manager.hasAnimations() ? `<button type="button" class="bundle-text-btn" id="btn-inspector-anims">${escapeHtml(window._t('anim_studio_title'))}</button>` : ''}
             </div>
         </div>
     `;
@@ -403,6 +407,8 @@ function renderInspectorToolbar(manager) {
             <div class="bundle-inspector-pathbar-actions">
                 <button type="button" class="bundle-text-btn" id="btn-inspector-select-all">${window._t('inspector_select_all')}</button>
                 <button type="button" class="bundle-text-btn" id="btn-inspector-deselect-all">${window._t('inspector_deselect_all')}</button>
+                ${manager.hasSounds() ? `<button type="button" class="bundle-text-btn" id="btn-inspector-sounds">${window._t('sound_replacer_title')}</button>` : ''}
+                ${manager.hasAnimations() ? `<button type="button" class="bundle-text-btn" id="btn-inspector-anims">${escapeHtml(window._t('anim_studio_title'))}</button>` : ''}
                 <button type="button" class="bundle-text-btn" id="btn-inspector-isolate" ${canExtract ? '' : 'disabled'}>${window._t('bundle_add_to_bundle')}</button>
                 <button type="button" class="bundle-text-btn" id="btn-inspector-extract" ${canExtract ? '' : 'disabled'}>${window._t('bundle_extract_to_folder')}</button>
             </div>
@@ -778,6 +784,15 @@ function renderAudioDockHtml(manager) {
                     </button>
                 </div>
                 <div class="ba2-audio-dock-right">
+                    ${isReplaceableSound(manager.previewPath) ? `
+                    <button type="button" class="ba2-audio-extract" id="ba2-audio-replace" ${disabled}
+                        title="${escapeAttr(window._t('sound_replacer_menu_replace'))}" aria-label="${escapeAttr(window._t('sound_replacer_menu_replace'))}">
+                        <i data-lucide="file-audio"></i><span class="ba2-audio-extract-label">${escapeHtml(window._t('sound_replacer_dock_replace'))}</span>
+                    </button>
+                    <button type="button" class="ba2-audio-extract" id="ba2-audio-silence" ${disabled}
+                        title="${escapeAttr(window._t('sound_replacer_menu_silence'))}" aria-label="${escapeAttr(window._t('sound_replacer_menu_silence'))}">
+                        <i data-lucide="volume-off"></i><span class="ba2-audio-extract-label">${escapeHtml(window._t('sound_replacer_dock_silence'))}</span>
+                    </button>` : ''}
                     ${manager.inspectedBa2Path ? `<button type="button" class="ba2-audio-extract" id="ba2-audio-extract" ${disabled}
                         title="${escapeAttr(window._t('preview_extract_file'))}" aria-label="${escapeAttr(window._t('preview_extract_file'))}">
                         <i data-lucide="download"></i><span class="ba2-audio-extract-label">${escapeHtml(window._t('preview_extract_file'))}</span>
@@ -1084,6 +1099,9 @@ function renderMeshPreview(manager, result) {
                 : (showModel ? window._t('preview_hkx_hide_model') : window._t('preview_hkx_show_model'))
         )}</button>`
         : '';
+    const animStudioBtn = isHkx && isEditableAnimation(manager.previewPath)
+        ? `<button type="button" class="bundle-text-btn" id="btn-mesh-anim-studio">${escapeHtml(window._t('anim_studio_preview_edit'))}</button>`
+        : '';
     const transport = hasAnim ? renderMeshAnimTransport(anim) : '';
     return `
         ${previewHeader(manager, meta)}
@@ -1096,6 +1114,7 @@ function renderMeshPreview(manager, result) {
         ${transport}
         <div class="ba2-preview-mesh-tools">
             ${modelBtn}
+            ${animStudioBtn}
             ${wire}
             <button type="button" class="bundle-text-btn" id="btn-mesh-reset">${escapeHtml(window._t('preview_reset_view'))}</button>
             <span class="ba2-preview-mesh-hint">${escapeHtml(window._t('preview_mesh_controls'))}</span>
@@ -1180,6 +1199,10 @@ function getBundleDisplayName(b) {
         .replace(/\.ba2$/i, '');
 }
 
+function getPickerDisplayName(mod) {
+    return String(mod?.name || mod?.originalName || '').replace(/^Disabled\//i, '').replace(/^Loose\//i, '');
+}
+
 function compareBundlesByName(a, b) {
     const opts = { sensitivity: 'base', numeric: true };
     const byName = getBundleDisplayName(a).localeCompare(getBundleDisplayName(b), undefined, opts);
@@ -1222,11 +1245,14 @@ export const BundleRenderer = {
     renderAudioDockHtml,
 
     render(manager, data) {
+        if (manager.isAnimationStudio) {
+            return manager.animationStudio.renderPage();
+        }
         if (manager.isCreating) {
             return this.renderWizard(manager, data);
         }
 
-        const bundles = sortBundles(manager, (data?.mods ?? []).filter(m => m.isBundle));
+        const bundles = this.getBundles(manager, data);
 
         if (bundles.length === 0) {
             return `
@@ -1239,6 +1265,9 @@ export const BundleRenderer = {
                             </div>
                         </div>
                         <div class="tool-buttons">
+                            <button type="button" class="btn-secondary" id="btn-open-anim-studio">
+                                <i data-lucide="clapperboard"></i> ${escapeHtml(window._t('anim_studio_title'))}
+                            </button>
                             <button class="btn-secondary" id="btn-show-wizard">
                                 <i data-lucide="plus"></i> ${window._t('create_new_bundle')}
                             </button>
@@ -1274,6 +1303,10 @@ export const BundleRenderer = {
                         </div>
                     </div>
                     <div class="tool-buttons mods-toolbar-actions">
+                        <button type="button" class="btn-secondary" id="btn-open-anim-studio">
+                            <i data-lucide="clapperboard"></i>
+                            <span>${escapeHtml(window._t('anim_studio_title'))}</span>
+                        </button>
                         <button type="button" class="btn-secondary btn-deploy-primary" id="btn-show-wizard">
                             <i data-lucide="plus"></i>
                             <span>${window._t('create_new_bundle')}</span>
@@ -1315,6 +1348,11 @@ export const BundleRenderer = {
                 </div>
             </div>
         `;
+    },
+
+    /** The creations in the order the list shows them. */
+    getBundles(manager, data) {
+        return sortBundles(manager, (data?.mods ?? []).filter(m => m.isBundle));
     },
 
     renderBundleRow(b) {
@@ -1456,6 +1494,14 @@ export const BundleRenderer = {
                                         <i data-lucide="folder-open"></i>
                                         <span>${window._t('bundle_extract_to_folder')}</span>
                                     </button>
+                                    <button type="button" class="mods-actions-item" id="btn-menu-sounds" ${manager.hasSounds() ? '' : 'disabled'}>
+                                        <i data-lucide="audio-lines"></i>
+                                        <span>${window._t('sound_replacer_title')}</span>
+                                    </button>
+                                    <button type="button" class="mods-actions-item" id="btn-menu-anim-studio">
+                                        <i data-lucide="clapperboard"></i>
+                                        <span>${escapeHtml(window._t('anim_studio_title'))}</span>
+                                    </button>
                                     <div class="mods-actions-divider" role="separator"></div>
                                     <button type="button" class="mods-actions-item danger" id="btn-clear-workspace">
                                         <i data-lucide="trash-2"></i>
@@ -1487,17 +1533,8 @@ export const BundleRenderer = {
                             <label class="bundle-field-group">
                                 <span class="bundle-field-label">${window._t('compression_level')}</span>
                                 <select id="bundle-compression-select" class="bundle-field">
-                                    <option value="Default" selected>${window._t('compression_default')}</option>
-                                    <option value="1">${window._t('compression_level_1')}</option>
-                                    <option value="2">${window._t('compression_level_2')}</option>
-                                    <option value="3">${window._t('compression_level_3')}</option>
-                                    <option value="4">${window._t('compression_level_4')}</option>
-                                    <option value="5">${window._t('compression_level_5')}</option>
-                                    <option value="6">${window._t('compression_level_6')}</option>
-                                    <option value="7">${window._t('compression_level_7')}</option>
-                                    <option value="8">${window._t('compression_level_8')}</option>
-                                    <option value="9">${window._t('compression_level_9')}</option>
-                                    <option value="0">${window._t('compression_level_0')}</option>
+                                    ${['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'Default'].map(level => `
+                                    <option value="${level}" ${manager.bundleCompression === level ? 'selected' : ''}>${window._t(level === 'Default' ? 'compression_default' : `compression_level_${level}`)}</option>`).join('')}
                                 </select>
                             </label>
                         </div>
@@ -1533,49 +1570,104 @@ export const BundleRenderer = {
     },
 
     renderInternalPicker(manager, data) {
-        const availableMods = (data?.mods ?? []).filter(m => m.type === 'ba2' && !m.isBundle);
-        const selectedCount = manager.getStagedModCount();
+        const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+        const mods = (data?.mods ?? [])
+            .filter(m => m.type === 'ba2' && !m.isBundle)
+            .map(mod => ({ mod, name: getPickerDisplayName(mod) }))
+            .sort((a, b) => byName.compare(a.name, b.name));
+        const clearLabel = escapeAttr(window._t('clear_search'));
 
         return `
-            <div class="bundle-wizard workspace-view" style="padding: 24px; display: flex; flex-direction: column; gap: 24px; height: 100%;">
-                <div class="mods-toolbar" style="background: var(--bg-surface); border: 1px solid var(--border-color); padding: 16px 24px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center;">
-                    <div class="toolbar-left" style="display: flex; align-items: center; gap: 16px;">
-                        <button class="btn-icon" id="btn-close-picker" title="${window._t('finish_selecting')}">
+            <div class="bundle-page mods-page mod-picker-page animate-fade">
+                <div class="mods-toolbar">
+                    <div class="toolbar-left">
+                        <button type="button" class="btn-icon" id="btn-close-picker" title="${escapeAttr(window._t('finish_selecting'))}" aria-label="${escapeAttr(window._t('finish_selecting'))}">
                             <i data-lucide="arrow-left"></i>
                         </button>
-                        <div class="header-with-icon" style="display: flex; align-items: center; gap: 12px;">
-                            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 700;">${window._t('select_internal_mods')}</h2>
-                            <span class="badge" id="picker-count-badge" style="background: var(--primary-green); color: #121212;">${window._t('n_selected_badge', selectedCount)}</span>
+                        <div class="search-box">
+                            <i data-lucide="search"></i>
+                            <input type="text" id="picker-search" placeholder="${escapeAttr(window._t('search_mods_placeholder'))}" value="${escapeAttr(manager.pickerSearchTerm)}">
+                            <button type="button" class="search-clear" id="picker-search-clear" title="${clearLabel}" aria-label="${clearLabel}">
+                                <i data-lucide="x"></i>
+                            </button>
                         </div>
+                        <h2 class="mod-picker-title">${escapeHtml(window._t('select_internal_mods'))}</h2>
                     </div>
-                    <button class="btn primary small" id="btn-picker-done">${window._t('done')}</button>
+                    <div class="tool-buttons mods-toolbar-actions">
+                        <span class="mod-picker-count" id="picker-count-badge" aria-live="polite">${escapeHtml(window._t('n_selected_badge', manager.getStagedModCount()))}</span>
+                        <button type="button" class="btn-secondary btn-deploy-primary" id="btn-picker-done">
+                            <i data-lucide="check"></i>
+                            <span>${escapeHtml(window._t('done'))}</span>
+                        </button>
+                    </div>
                 </div>
 
-                <div class="picker-panel widget" style="flex: 1; display: flex; flex-direction: column; overflow: hidden;">
-                    <div class="picker-list" style="flex: 1; overflow-y: auto; padding: 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 12px; align-content: start;">
-                        ${availableMods.length === 0 ? `
-                            <div style="grid-column: 1/-1; padding: 80px; text-align: center; opacity: 0.5;">
-                                <i data-lucide="package-search" style="width: 48px; height: 48px; margin-bottom: 16px;"></i>
-                                <h3>${window._t('no_ba2_mods_found')}</h3>
-                                <p>${window._t('ensure_internal_mods')}</p>
+                <div class="mods-list-container">
+                    <div class="mods-table-container">
+                        ${mods.length === 0 ? `
+                            <div class="mod-picker-empty">
+                                <i data-lucide="package-search"></i>
+                                <h3>${escapeHtml(window._t('no_ba2_mods_found'))}</h3>
+                                <p>${escapeHtml(window._t('ensure_internal_mods'))}</p>
                             </div>
-                        ` : availableMods.map(m => {
-                            const isSelected = manager.isModStaged(m.originalName);
-                            return `
-                                <div class="picker-item ${isSelected ? 'selected' : ''}" data-name="${m.originalName}" style="padding: 16px; background: rgba(255,255,255,0.03); border-radius: 10px; border: 1px solid rgba(255,255,255,0.05); cursor: pointer; display: flex; align-items: center; gap: 16px;">
-                                    <div class="picker-checkbox" style="width: 20px; height: 20px; border-radius: 4px; border: 2px solid ${isSelected ? 'var(--primary-green)' : 'rgba(255,255,255,0.2)'}; background: ${isSelected ? 'var(--primary-green)' : 'transparent'}; display: flex; align-items: center; justify-content: center;">
-                                        ${isSelected ? '<i data-lucide="check" style="width: 14px; color: #121212;"></i>' : ''}
-                                    </div>
-                                    <div style="flex: 1; min-width: 0;">
-                                        <div style="font-weight: 600; font-size: 1rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${m.name}</div>
-                                        <div style="font-size: 0.75rem; color: var(--text-muted); opacity: 0.7;">${m.originalName}</div>
-                                    </div>
-                                </div>
-                            `;
-                        }).join('')}
+                        ` : `
+                            <table class="mods-table mod-picker-table">
+                                <colgroup>
+                                    <col class="col-checkbox">
+                                    <col class="col-mod-name">
+                                    <col class="col-type">
+                                    <col class="col-version">
+                                </colgroup>
+                                <thead>
+                                    <tr>
+                                        <th></th>
+                                        <th>${escapeHtml(window._t('name'))}</th>
+                                        <th class="type-col-header">${escapeHtml(window._t('type'))}</th>
+                                        <th class="version-col-header">${escapeHtml(window._t('version'))}</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="picker-list-body">
+                                    ${mods.map(({ mod, name }) => this.renderPickerRow(manager, mod, name)).join('')}
+                                    <tr id="picker-no-match" hidden>
+                                        <td colspan="4" class="mod-picker-no-match">${escapeHtml(window._t('mods_no_matches'))}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        `}
                     </div>
                 </div>
             </div>
+        `;
+    },
+
+    renderPickerRow(manager, mod, name) {
+        const originalName = mod.originalName || '';
+        const files = Array.isArray(mod.files) ? mod.files.filter(Boolean) : [];
+        const version = String(mod.version || '').trim() || '-';
+        const type = mod.type || 'unknown';
+        const isLoose = Boolean(mod.isLoose || type === 'loose');
+        const fileCount = files.length === 1
+            ? window._t('loose_mod_file_count_one')
+            : window._t('loose_mod_file_count', files.length);
+        const searchText = [name, originalName, ...files].join(' ').toLowerCase();
+        return `
+            <tr class="mod-row picker-row" data-name="${escapeAttr(originalName)}" data-search-text="${escapeAttr(searchText)}">
+                <td class="checkbox-cell">
+                    <input type="checkbox" class="mod-select" aria-label="${escapeAttr(name)}" ${manager.isModStaged(originalName) ? 'checked' : ''}>
+                </td>
+                <td class="mod-name-cell">
+                    <div class="mod-name-wrapper">
+                        <span class="mod-name" title="${escapeAttr(originalName)}">${escapeHtml(name)}</span>
+                        ${isLoose ? `<span class="mod-loose-file-count">· ${escapeHtml(fileCount)}</span>` : ''}
+                    </div>
+                </td>
+                <td class="type-cell">
+                    <span class="badge badge-${escapeAttr(type)}">${escapeHtml(type.toUpperCase())}</span>
+                </td>
+                <td class="version-cell" title="${escapeAttr(version)}">
+                    <span class="mod-version-text">${escapeHtml(version)}</span>
+                </td>
+            </tr>
         `;
     }
 };

@@ -721,6 +721,8 @@ export class App {
              return;
         }
 
+        if (String(data.type || '').startsWith('BUNDLE_SOUND_')) return;
+
         if (data.type === 'FILE_SELECTED' || data.type === 'FOLDER_SELECTED' || data.type === 'BUNDLE_FILES_DROPPED' || data.type === 'BUNDLE_REPLACEMENT_SELECTED' || data.type === 'BUNDLE_OVERLAY_FILES') {
             return;
         }
@@ -1354,6 +1356,11 @@ export class App {
             window.chrome.webview.postMessage({ type: 'SYNC_TWEAKS_FROM_INI' });
         }
 
+        if (sectionId !== 'bundle' && this.sections.bundle?.isAnimationStudio) {
+            this.sections.bundle.animationStudio.disposeView();
+            window.chrome?.webview?.postMessage({ type: 'ANIM_STUDIO_SET_OPEN', open: false });
+        }
+
         const section = this.sections[sectionId];
         if (section) {
             const usePlaceholder = window.__THEME_STUDIO_PREVIEW
@@ -1599,15 +1606,7 @@ export class App {
     _findViewTabs(sectionId, section) {
         switch (sectionId) {
             case 'settings':
-                return {
-                    prop: 'activeTab',
-                    tabs: [
-                        { value: 'preferences', labelKey: 'manager_preferences' },
-                        { value: 'paths', labelKey: 'install_paths' },
-                        { value: 'keybinds', labelKey: 'shortcuts_hint_title' },
-                        { value: 'advanced', labelKey: 'advanced_maintenance' }
-                    ]
-                };
+                return { prop: 'findView', tabs: section.findViewTabs() };
             case 'tweaks':
                 return { prop: 'activeCategoryId', tabs: (section.categories || []).map((c) => ({ value: c.id, labelKey: c.labelKey })) };
             case 'pipboy':
@@ -1628,7 +1627,12 @@ export class App {
         document.querySelectorAll('.sidebar-nav [data-section]').forEach((link) => {
             if (link.hidden) return;
             const sectionId = link.getAttribute('data-section');
-            const section = this.sections[sectionId];
+            if (sectionId !== 'bundle' && this.sections.bundle?.isAnimationStudio) {
+            this.sections.bundle.animationStudio.disposeView();
+            window.chrome?.webview?.postMessage({ type: 'ANIM_STUDIO_SET_OPEN', open: false });
+        }
+
+        const section = this.sections[sectionId];
             if (!section?.render) return;
             const isCurrent = this.currentSection === sectionId;
             const tabs = this._findViewTabs(sectionId, section);
@@ -1668,10 +1672,8 @@ export class App {
     _activateFindView(view) {
         const section = this.sections[view.section];
         if (!section) return;
-        if (view.prop) {
-            if (view.section === 'settings' && view.value !== 'advanced') section.closeBackupPreviewModal?.(true);
-            section[view.prop] = view.value;
-        }
+        if (view.section === 'settings') section.openFindView(view.value);
+        else if (view.prop) section[view.prop] = view.value;
         if (this.currentSection === view.section) {
             if (!this.replaceCurrentSectionContent()) this.navigateTo(view.section, true);
         } else {

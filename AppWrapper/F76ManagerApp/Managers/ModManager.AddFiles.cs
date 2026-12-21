@@ -288,7 +288,8 @@ public partial class ModManager
         }
 
         var restored = new HashSet<string>(movedBa2.Select(m => m.Original), StringComparer.OrdinalIgnoreCase);
-        foreach (var name in new[] { packName + ".ba2", packName + " - Textures.ba2" })
+        string archiveBase = ArchiveNaming.ToSafeBaseName(packName);
+        foreach (var name in new[] { archiveBase + ".ba2", archiveBase + " - Textures.ba2" })
         {
             string partial = Path.Combine(destData, name);
             if (restored.Contains(partial)) continue;
@@ -364,8 +365,8 @@ public partial class ModManager
             string disabledRootForLookup = Path.Combine(AppPaths.DisabledModsPath ?? "", "Loose", safeKey);
             var ownedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
-                packName + ".ba2",
-                packName + " - Textures.ba2"
+                ArchiveNaming.ToSafeBaseName(packName) + ".ba2",
+                ArchiveNaming.ToSafeBaseName(packName) + " - Textures.ba2"
             };
 
             var ownedBa2 = new List<(string Rel, string AbsolutePath)>();
@@ -423,7 +424,8 @@ public partial class ModManager
 
         string disabledFull = Path.GetFullPath(AppPaths.DisabledModsPath ?? "")
             .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        string plainPackName = SanitizeLoosePackName(Path.GetFileNameWithoutExtension(fileName));
+        bool hasDisplayName = meta != null && !ArchiveNaming.IsSafe(meta.Name);
+        string plainPackName = SanitizeLoosePackName(hasDisplayName ? meta!.Name : Path.GetFileNameWithoutExtension(fileName));
 
         target = new ModFilesTarget
         {

@@ -29,6 +29,15 @@ namespace F76ManagerApp.Managers.Esp
         /// </summary>
         public const string FlatWhiteDiffuse = "shared/flatwhite01_d.dds";
 
+        /// <summary>Animated scan lines the game puts on its own holograms.</summary>
+        public const string HologramDiffuse = "effects/energy/scanlines_4x4.dds";
+
+        /// <summary>Brightness of the game's hologram at strength 1.</summary>
+        public const float HologramColorScale = 1.7f;
+
+        public static bool IsHologramDiffuse(string? path) =>
+            string.Equals(NormalizeMaterialTexture(path ?? ""), HologramDiffuse, StringComparison.OrdinalIgnoreCase);
+
         /// <summary>A few vanilla materials ship as Material Editor JSON, not compiled BGSM/BGEM.</summary>
         public const string JsonMaterialError = "Material is Material Editor JSON, not a compiled BGSM/BGEM; left untinted.";
 
@@ -77,6 +86,10 @@ namespace F76ManagerApp.Managers.Esp
             /// falloff edges glow without a flat alpha sheet.
             /// </summary>
             public bool Additive { get; set; } = false;
+            /// <summary>UV tiling scale written to uScale / vScale in the BGEM header.</summary>
+            public float UvScale { get; set; } = 1f;
+            /// <summary>Write to the depth buffer (kept off for through-walls and overlays; on for opaque replacements).</summary>
+            public bool ZBufferWrite { get; set; } = false;
         }
 
         /// <summary>
@@ -499,6 +512,9 @@ namespace F76ManagerApp.Managers.Esp
             if (!float.IsFinite(r) || !float.IsFinite(g) || !float.IsFinite(b))
                 return false;
 
+            // Colors above 1 are extra glow. Clamping each channel would change the hue.
+            float peak = Math.Max(1f, Math.Max(r, Math.Max(g, b)));
+            r /= peak; g /= peak; b /= peak;
             int rb = (int)MathF.Round(Clamp01(r) * 255f);
             int gb = (int)MathF.Round(Clamp01(g) * 255f);
             int bb = (int)MathF.Round(Clamp01(b) * 255f);
@@ -560,8 +576,9 @@ namespace F76ManagerApp.Managers.Esp
             bw.Write((uint)3); // tile U+V
             bw.Write(0f); // uOffset
             bw.Write(0f); // vOffset
-            bw.Write(1f); // uScale
-            bw.Write(1f); // vScale
+            float uvScale = opt.UvScale > 0f ? Math.Clamp(opt.UvScale, 0.1f, 32f) : 1f;
+            bw.Write(uvScale); // uScale
+            bw.Write(uvScale); // vScale
             bw.Write(Clamp01(opt.Alpha));
             bw.Write((byte)1); // alphaBlend
             bw.Write(6u); // SrcAlpha
@@ -569,7 +586,7 @@ namespace F76ManagerApp.Managers.Esp
             bw.Write(opt.Additive ? 0u : 7u); // One vs InvSrcAlpha
             bw.Write((byte)128); // alphaTestRef
             bw.Write((byte)0); // alphaTest
-            bw.Write((byte)0); // zBufferWrite — through walls
+            bw.Write((byte)(opt.ZBufferWrite && !opt.ThroughWalls ? 1 : 0)); // zBufferWrite
             bw.Write((byte)(opt.ThroughWalls ? 0 : 1)); // zBufferTest
             bw.Write((byte)0); // SSR
             bw.Write((byte)0); // wet SSR
@@ -809,9 +826,67 @@ namespace F76ManagerApp.Managers.Esp
 
         private sealed class GlowPaintInfo
         {
-            public float R, G, B, Alpha;
-            public bool DepthTest;
+            public float R, G, B, Alpha, Scale;
+            public bool DepthTest, Falloff;
+            public int ScaleOffset;
             public string Diffuse = "";
+        }
+
+        internal struct BgemPaint
+        {
+            public float R, G, B, Alpha, Scale;
+            public bool DepthTest, Falloff;
+            public string Diffuse;
+        }
+
+        /// <summary>Look settings of any BGEM, including ones other tools wrote.</summary>
+        internal static bool TryReadBgemPaint(byte[] data, out BgemPaint paint)
+        {
+            paint = default;
+            if (!TryWalkGlow(data, paint: false, opt: null, out var info, out _)) return false;
+            paint = new BgemPaint
+            {
+                R = info.R, G = info.G, B = info.B,
+                Alpha = info.Alpha, Scale = info.Scale,
+                DepthTest = info.DepthTest, Falloff = info.Falloff,
+                Diffuse = info.Diffuse
+            };
+            return float.IsFinite(paint.R + paint.G + paint.B + paint.Alpha + paint.Scale);
+        }
+
+        /// <summary>Recolor a material another tool wrote, keeping how bright it was.</summary>
+        internal static byte[] RetintImported(
+            byte[] source, (float R, float G, float B)? color, bool? throughWalls,
+            float? alpha = null, float? strength = null)
+        {
+            var data = (byte[])source.Clone();
+            if (data.Length <= ZBufferTestOffset) return data;
+            string sig = Encoding.ASCII.GetString(data, 0, 4);
+            if (sig is not ("BGSM" or "BGEM")) return data;
+            if (color is { } c)
+            {
+                float peak = 1f;
+                if (TryReadBgemPaint(data, out var paint))
+                    peak = Math.Max(paint.R, Math.Max(paint.G, paint.B));
+                if (peak <= 0f) peak = 1f;
+                var tinted = (byte[])data.Clone();
+                int p = 8;
+                uint version = BitConverter.ToUInt32(tinted, 4);
+                if (sig == "BGSM"
+                        ? TryTintColors(ref tinted, sig, c.R, c.G, c.B, 1f, out _)
+                        : TryWalkSharedHeader(tinted, version, ref p, out _) &&
+                          TryWalkBgemAndTint(tinted, version, ref p, c.R * peak, c.G * peak, c.B * peak, out _))
+                    data = tinted;
+            }
+            if (alpha is { } a) WriteFloat(data, 28, a);
+            if (strength is { } s && TryWalkGlow(source, paint: false, opt: null, out var info, out _))
+                WriteFloat(data, info.ScaleOffset, s / Math.Max(1f, Math.Max(info.R, Math.Max(info.G, info.B))));
+            if (throughWalls is { } through && through == (data[ZBufferTestOffset] != 0))
+            {
+                data[ZBufferTestOffset] = (byte)(through ? 0 : 1);
+                if (through) data[ZBufferWriteOffset] = 0;
+            }
+            return data;
         }
 
         private static bool TryWalkGlow(byte[] data, bool paint, GlowOptions? opt, out GlowPaintInfo info, out string? error)
@@ -843,10 +918,15 @@ namespace F76ManagerApp.Managers.Esp
                 info.Alpha = BitConverter.ToSingle(data, 28);
                 if (paint && opt != null)
                 {
+                    if (opt.UvScale > 0f && Math.Abs(opt.UvScale - 1f) > 0.001f)
+                    {
+                        float uvScale = Math.Clamp(opt.UvScale, 0.1f, 32f);
+                        WriteFloat(data, 20, uvScale);
+                        WriteFloat(data, 24, uvScale);
+                    }
                     WriteFloat(data, 28, Clamp01(opt.Alpha));
-                    // Never write depth — a filled vendor would hide the weapon.
-                    // Depth test stays on unless Through Walls is requested.
-                    data[ZBufferWriteOffset] = 0;
+                    // Depth write stays off for through-walls and rim overlays, on only when requested for opaque meshes.
+                    data[ZBufferWriteOffset] = (byte)(opt.ZBufferWrite && !opt.ThroughWalls ? 1 : 0);
                     data[ZBufferTestOffset] = (byte)(opt.ThroughWalls ? 0 : 1);
                     data[48] = (byte)(opt.TwoSided ? 1 : 0);
                     // Destination blend: InvSrcAlpha (7) normally, One (0) for additive outline.
@@ -888,6 +968,7 @@ namespace F76ManagerApp.Managers.Esp
                 return false;
 
             if (!Need(data, ref p, 6, out error)) return false;
+            info.Falloff = data[p - 4] != 0;
             if (paint && opt != null)
             {
                 // blood, effectLighting, falloff, falloffColor, grayscaleToPaletteAlpha, soft
@@ -914,6 +995,8 @@ namespace F76ManagerApp.Managers.Esp
             }
 
             if (!Need(data, ref p, 4, out error)) return false;
+            info.Scale = BitConverter.ToSingle(data, p - 4);
+            info.ScaleOffset = p - 4;
             if (paint && opt != null)
                 WriteFloat(data, p - 4, Math.Clamp(opt.ColorScale, 0.15f, 8f));
 

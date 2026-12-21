@@ -53,7 +53,7 @@ public partial class Form1 : Form, IMessageFilter
     private int _webViewRendererReloadCount;
     private bool _ipcServerStarted;
     private bool _ipcHandleCreatedHooked;
-    public const string CurrentVersion = "1.1.5";
+    public const string CurrentVersion = "1.1.6";
 
     public static string GetRunningProductVersion()
     {
@@ -319,6 +319,65 @@ public partial class Form1 : Form, IMessageFilter
         return !string.IsNullOrWhiteSpace(detected) && Directory.Exists(detected);
     }
 
+    /// <summary>
+    /// The folders of one Steam branch, whether or not it is the active one. Settings lists Live and
+    /// PTS side by side. A PTS folder that is not set, or is gone, is filled in by auto-detection.
+    /// </summary>
+    private (string Game, string Strings) GetSteamBranchFolders(bool pts)
+    {
+        if (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts == pts)
+            return (gamePath, stringsPath);
+
+        string game = _platformManager.ResolveGamePathForPlatform(GamePlatform.Steam, pts, pts ? ptsGamePath : steamGamePath);
+        string strings = PlatformManager.ResolveStringsPathForPlatform(
+            GamePlatform.Steam, pts, pts ? ptsStringsPath : steamStringsPath, game, liveGamePath: steamGamePath);
+        return (game, strings);
+    }
+
+    /// <summary>
+    /// Saves folders for the Steam branch that is not active. An empty game folder goes back to
+    /// auto-detection. Returns false when the game folder cannot be used and was left as it was.
+    /// </summary>
+    private bool SetInactiveSteamBranchFolders(bool pts, string? newGame, string? newStrings)
+    {
+        string strings = newStrings?.Trim() ?? (pts ? ptsStringsPath : steamStringsPath);
+        bool usable = true;
+        if (newGame != null)
+        {
+            string game = newGame.Trim();
+            usable = game.Length == 0 || IsUsableSteamFolder(game);
+            if (usable)
+            {
+                // The strings folder moves along, unless the player keeps it outside the game folder.
+                if (newStrings == null && PlatformManager.IsPathUnderFolder(strings, GetSteamBranchFolders(pts).Game))
+                    strings = "";
+                if (pts) ptsGamePath = game;
+                else steamGamePath = game;
+            }
+        }
+        if (pts) ptsStringsPath = strings;
+        else steamStringsPath = strings;
+        return usable;
+    }
+
+    /// <summary>
+    /// Checks a typed or picked folder and says so when it cannot be used. Without the message,
+    /// the auto-detected folder would silently take its place.
+    /// </summary>
+    private bool IsUsableSteamFolder(string path)
+    {
+        if (Directory.Exists(path) && PlatformManager.TryDetectPlatformFromGamePath(path) != GamePlatform.Xbox)
+            return true;
+
+        if (string.IsNullOrWhiteSpace(path))
+            SendStatusMessage("warning",
+                "Fallout 76 Public Test Server was not found. Install it in Steam, or set the PTS game path in Settings.",
+                "pts_not_found");
+        else
+            SendStatusMessage("warning", $"Game folder not found: {path}", "config_test_game_path_missing", new object[] { path });
+        return false;
+    }
+
     private void PersistCurrentSteamBranchPaths()
     {
         if (_platformManager.CurrentPlatform != GamePlatform.Steam) return;
@@ -370,7 +429,7 @@ public partial class Form1 : Form, IMessageFilter
         {
             ptsGamePath = _platformManager.ResolveGamePathForPlatform(GamePlatform.Steam, true, ptsGamePath);
             gamePath = ptsGamePath;
-            stringsPath = PlatformManager.ResolveStringsPathForPlatform(GamePlatform.Steam, true, ptsStringsPath, gamePath);
+            stringsPath = PlatformManager.ResolveStringsPathForPlatform(GamePlatform.Steam, true, ptsStringsPath, gamePath, liveGamePath: steamGamePath);
             ptsStringsPath = stringsPath;
         }
         else
@@ -416,7 +475,8 @@ public partial class Form1 : Form, IMessageFilter
                 GamePlatform.Steam,
                 true,
                 !string.IsNullOrWhiteSpace(ptsStringsPath) ? ptsStringsPath : stringsPath,
-                gamePath);
+                gamePath,
+                liveGamePath: steamGamePath);
             ptsStringsPath = stringsPath;
         }
         else if (_platformManager.CurrentPlatform == GamePlatform.Steam)

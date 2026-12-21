@@ -26,7 +26,7 @@ function assetVersion() {
     return m ? m[1] : String(Date.now());
 }
 
-export const DEFAULT_BANNER_LAYOUT = Object.freeze({ x: 50, y: 35, zoom: 1 });
+export const DEFAULT_BANNER_LAYOUT = Object.freeze({ x: 50, y: 46, zoom: 1 });
 
 export function normalizeBannerLayout(layout) {
     const num = (v, lo, hi, def) => {

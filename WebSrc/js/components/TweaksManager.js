@@ -131,18 +131,7 @@ export class TweaksManager {
             this.activePreset = data.activeTweaksPreset;
         }
 
-        if (data && data.settings) {
-            this.categories.forEach(cat => {
-                cat.tweaks.forEach(tweak => {
-                    if (this.pendingChanges[tweak.id] !== undefined) {
-                        tweak.value = this.pendingChanges[tweak.id];
-                    } else if (data.settings[tweak.id] !== undefined) {
-                        let incoming = this.normalizeSettingValue(tweak.id, data.settings[tweak.id]);
-                        tweak.value = (tweak.type === 'select' && incoming != null) ? String(incoming) : incoming;
-                    }
-                });
-            });
-        }
+        this.syncTweakDefs(data);
 
         if (!this.activeCategoryId && this.categories.length > 0) {
             this.activeCategoryId = this.categories[0].id;
@@ -184,6 +173,20 @@ export class TweaksManager {
                 </div>
             </div>
         `;
+    }
+
+    syncTweakDefs(data) {
+        if (!data || !data.settings) return;
+        this.categories.forEach(cat => {
+            cat.tweaks.forEach(tweak => {
+                if (this.pendingChanges[tweak.id] !== undefined) {
+                    tweak.value = this.pendingChanges[tweak.id];
+                } else if (data.settings[tweak.id] !== undefined) {
+                    let incoming = this.normalizeSettingValue(tweak.id, data.settings[tweak.id]);
+                    tweak.value = (tweak.type === 'select' && incoming != null) ? String(incoming) : incoming;
+                }
+            });
+        });
     }
 
     renderCategoryContent(category) {
@@ -325,6 +328,7 @@ export class TweaksManager {
                     sidebarItems.forEach(b => b.classList.remove('active'));
                     btn.classList.add('active');
 
+                    this.syncTweakDefs(window.app?.realData);
                     const category = this.categories.find(c => c.id === this.activeCategoryId);
                     contentEl.innerHTML = this.renderCategoryContent(category);
 
@@ -400,41 +404,49 @@ export class TweaksManager {
                 const id = el.getAttribute('data-id');
                 const box = document.getElementById(`val-${id}`);
                 const tweakDef = this.getTweakDef(id);
-                if (box && tweakDef) box.value = this.formatRangeDisplay(tweakDef, parseInt(e.target.value, 10));
-                updateSliderFill(e.target);
-            });
-
-            el.addEventListener('change', (e) => {
-                const id = el.getAttribute('data-id');
                 const next = parseInt(e.target.value, 10);
-                const max = parseInt(el.max, 10) || 120;
-                const stored = Number(this.getStoredTweakValue(id));
-                const storedUi = id === 'gamma' && this.pendingChanges[id] === undefined ? Math.round(stored * 10) : stored;
-                if (Number.isFinite(storedUi) && storedUi > max && next >= max) {
-                    this.setRangeUi(id, storedUi, { forceBox: true });
-                    return;
-                }
+                if (box && tweakDef) box.value = this.formatRangeDisplay(tweakDef, next);
+                updateSliderFill(e.target);
                 this.handleInputChange(id, next);
             });
         });
 
         root.querySelectorAll('.range-value-input').forEach(box => {
-            const commit = () => {
-                const id = box.getAttribute('data-id');
-                const tweakDef = this.getTweakDef(id);
-                if (!tweakDef) return;
+            const id = box.getAttribute('data-id');
+            if (!this.getTweakDef(id)) return;
+            let pendingBeforeEdit;
+
+            const readBox = () => {
                 const raw = parseFloat(String(box.value).replace(',', '.'));
-                if (!Number.isFinite(raw) || raw < 0) {
-                    const fallback = this.pendingChanges[id] !== undefined ? this.pendingChanges[id] : tweakDef.value;
-                    box.value = this.formatRangeDisplay(tweakDef, fallback);
-                    return;
-                }
-                const next = id === 'gamma' ? Math.round(raw * 10) : Math.round(raw);
-                this.setRangeUi(id, next, { forceBox: true });
-                this.handleInputChange(id, next);
+                if (!Number.isFinite(raw) || raw < 0) return null;
+                return id === 'gamma' ? Math.round(raw * 10) : Math.round(raw);
             };
 
-            box.addEventListener('change', commit);
+            box.addEventListener('focus', () => {
+                pendingBeforeEdit = this.pendingChanges[id];
+            });
+
+            // Typed values count right away, so Save works without pressing Enter first.
+            box.addEventListener('input', () => {
+                const next = readBox();
+                if (next === null) {
+                    this.setPendingValue(id, pendingBeforeEdit);
+                    return;
+                }
+                this.setRangeUi(id, next);
+                this.handleInputChange(id, next);
+            });
+
+            box.addEventListener('change', () => {
+                const next = readBox();
+                if (next === null) {
+                    this.setPendingValue(id, pendingBeforeEdit);
+                    this.setRangeUi(id, this.getCurrentTweakValue(id), { forceBox: true });
+                    return;
+                }
+                this.setRangeUi(id, next, { forceBox: true });
+                this.handleInputChange(id, next);
+            });
             box.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') {
                     e.preventDefault();
@@ -444,10 +456,16 @@ export class TweaksManager {
         });
     }
 
-    getStoredTweakValue(id) {
+    getCurrentTweakValue(id) {
         if (this.pendingChanges[id] !== undefined) return this.pendingChanges[id];
-        const settings = window.app?.realData?.settings || this.data?.settings || {};
-        return settings[id];
+        const saved = window.app?.realData?.settings?.[id];
+        return saved !== undefined ? this.normalizeSettingValue(id, saved) : this.getTweakDef(id)?.value;
+    }
+
+    setPendingValue(id, value) {
+        if (value === undefined) delete this.pendingChanges[id];
+        else this.pendingChanges[id] = value;
+        this.showPendingBanner();
     }
 
     handleInputChange(id, value) {

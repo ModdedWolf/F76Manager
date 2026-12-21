@@ -742,14 +742,37 @@ namespace F76ManagerApp.Managers
         private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase)
             { "xwm", "wav", "fuz", "lip" };
 
-        private static byte[] TryZlibCompress(byte[] data, int offset, int count, bool enabled)
+        internal const string CompressionNone = "None";
+        internal const string CompressionDefault = "Default";
+
+        /// <summary>
+        /// Turns the bundle page's compression choice into "None", "Default" or a level "1" to "9".
+        /// Archive2 only accepts None and Default, so a numbered level always uses the built-in packer.
+        /// </summary>
+        internal static string NormalizeCompression(string compression)
+        {
+            string value = (compression ?? "").Trim();
+            if (value == "0" || value.Equals(CompressionNone, StringComparison.OrdinalIgnoreCase)) return CompressionNone;
+            if (value.Length == 1 && value[0] >= '1' && value[0] <= '9') return value;
+            return CompressionDefault;
+        }
+
+        private static CompressionLevel ZlibLevelFor(string normalized) => normalized switch
+        {
+            CompressionNone => CompressionLevel.NoCompression,
+            "1" or "2" or "3" => CompressionLevel.Fastest,
+            "7" or "8" or "9" => CompressionLevel.SmallestSize,
+            _ => CompressionLevel.Optimal
+        };
+
+        private static byte[] TryZlibCompress(byte[] data, int offset, int count, bool enabled, CompressionLevel level)
         {
             if (!enabled || count == 0) return null;
             try
             {
                 using (var ms = new MemoryStream(count))
                 {
-                    using (var z = new ZLibStream(ms, CompressionLevel.Optimal, leaveOpen: true))
+                    using (var z = new ZLibStream(ms, level, leaveOpen: true))
                         z.Write(data, offset, count);
                     if (ms.Length >= count) return null;
                     return ms.ToArray();
@@ -1286,14 +1309,19 @@ namespace F76ManagerApp.Managers
             return keep.ToArray();
         }
 
-        public static int Pack(string sourceDir, string targetBa2Path, Action<string> logger = null, string type = "GNRL", string compression = "Default")
+        public static int Pack(string sourceDir, string targetBa2Path, Action<string> logger = null, string type = "GNRL", string compression = "Default", bool includeDdsInGeneral = false)
         {
+            compression = NormalizeCompression(compression);
+            bool compress = compression != CompressionNone;
+            bool numberedLevel = compress && compression != CompressionDefault;
+            CompressionLevel zlibLevel = ZlibLevelFor(compression);
+
             bool hasAudio = type == "GNRL" &&
-                !string.Equals(compression, "None", StringComparison.OrdinalIgnoreCase) &&
+                compress &&
                 Directory.GetFiles(sourceDir, "*.*", SearchOption.AllDirectories)
                     .Any(f => AudioExtensions.Contains(Path.GetExtension(f).TrimStart('.').ToLowerInvariant()));
 
-            if (IsArchive2Available && !hasAudio)
+            if (IsArchive2Available && !hasAudio && !numberedLevel && !includeDdsInGeneral)
             {
                 try
                 {
@@ -1308,13 +1336,16 @@ namespace F76ManagerApp.Managers
             }
             else
             {
-                logger?.Invoke("[BA2] Archive2.exe not found; using built-in packer.");
+                string reason = !IsArchive2Available ? "Archive2.exe not found"
+                    : hasAudio ? "Sound files must stay uncompressed"
+                    : $"Compression level {compression} selected";
+                logger?.Invoke($"[BA2] {reason}; using built-in packer.");
             }
 
             try
             {
                 var files = Directory.GetFiles(sourceDir, "*.*", SearchOption.AllDirectories);
-                if (type == "GNRL")
+                if (type == "GNRL" && !includeDdsInGeneral)
                     files = files.Where(f => !f.EndsWith(".dds", StringComparison.OrdinalIgnoreCase)).ToArray();
                 else if (type == "DX10")
                     files = files.Where(f => f.EndsWith(".dds", StringComparison.OrdinalIgnoreCase)).ToArray();
@@ -1327,7 +1358,6 @@ namespace F76ManagerApp.Managers
                 if (type != "GNRL" && type != "DX10")
                     throw new Exception($"Unsupported archive type '{type}'.");
 
-                bool compress = !string.Equals(compression, "None", StringComparison.OrdinalIgnoreCase);
                 long rawTotal = 0, storedTotal = 0;
 
                 var prepared = new List<(BA2FileRecord Rec, byte[]? PixelData, int PixelOffset)>();
@@ -1421,7 +1451,7 @@ namespace F76ManagerApp.Managers
                             rec.Offset = (ulong)fs.Position;
                             string recExt = Encoding.ASCII.GetString(rec.Ext).TrimEnd('\0');
                             bool compressThis = compress && !AudioExtensions.Contains(recExt);
-                            byte[] packed = TryZlibCompress(data, 0, data.Length, compressThis);
+                            byte[] packed = TryZlibCompress(data, 0, data.Length, compressThis, zlibLevel);
                             if (packed != null)
                             {
                                 rec.PackedSize = (uint)packed.Length;
@@ -1449,7 +1479,7 @@ namespace F76ManagerApp.Managers
                                     throw new Exception($"Mip slice out of range for {rec.Name}");
 
                                 chunk.Offset = (ulong)fs.Position;
-                                byte[] packed = TryZlibCompress(data, srcOff, full, compress);
+                                byte[] packed = TryZlibCompress(data, srcOff, full, compress, zlibLevel);
                                 if (packed != null)
                                 {
                                     chunk.PackSize = (uint)packed.Length;
@@ -1520,7 +1550,7 @@ namespace F76ManagerApp.Managers
                 }
 
                 string ratio = rawTotal > 0 ? $"{(100.0 * storedTotal / rawTotal):0}%" : "n/a";
-                logger?.Invoke($"[BA2] Built-in packer wrote {numFiles} file(s) to {Path.GetFileName(targetBa2Path)} ({type}, zlib {(compress ? "on" : "off")}, {storedTotal:N0}/{rawTotal:N0} bytes = {ratio}).");
+                logger?.Invoke($"[BA2] Built-in packer wrote {numFiles} file(s) to {Path.GetFileName(targetBa2Path)} ({type}, zlib {(compress ? $"on, level {compression}" : "off")}, {storedTotal:N0}/{rawTotal:N0} bytes = {ratio}).");
             }
             catch (Exception ex)
             {

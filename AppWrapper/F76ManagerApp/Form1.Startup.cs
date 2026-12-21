@@ -58,6 +58,8 @@ public partial class Form1
         this.Load += Form1_StartupLoad;
         this.Load += Form1_NxmStartupLoad;
         this.FormClosing += Form1_FormClosing;
+        // Coming back from File Explorer with the creations tab already open.
+        this.Activated += (_, _) => { if (lastSection == "bundle") RefreshCreationsIfFilesChanged(); };
         Application.ApplicationExit += OnApplicationExit;
 
         MainInstance = this;
@@ -260,6 +262,7 @@ public partial class Form1
 
         EnsurePtsCreationsSeparated();
         await RunVirtualModModeStartupSelfHealAsync().ConfigureAwait(false);
+        RepairUnsafeArchiveNames();
         RestoreNexusSession();
         StartupTrace.Mark("Essentials(bg): Nexus session restored");
 

@@ -1,6 +1,9 @@
 import { BundleRenderer } from './BundleRenderer.js';
 import { mountMeshViewer } from '../utils/meshViewer.js';
+import { isArchiveDisplayName } from '../utils/archiveName.js';
 import { mountBa2TextView } from './Ba2TextEditor.js';
+import { SoundReplacer, isReplaceableSound } from './SoundReplacer.js';
+import { AnimationStudio, isEditableAnimation } from './AnimationStudio.js';
 let _bundleEventsAttached = false;
 let _bundleIpcHandlerAttached = false;
 
@@ -52,6 +55,7 @@ export class BundleManager {
         this.isolatedFolders = new Set();
         this.looseStaged = new Map();
         this.bundleName = 'MyCustomBundle';
+        this.bundleCompression = '0';
         this.editingBundle = null;
         this.isPickingInternal = false;
         this.inspectedBa2Path = '';
@@ -103,6 +107,7 @@ export class BundleManager {
         this._filterTimer = null;
         this._inspectorMetaMinWidth = 0;
         this.lastSearchTerm = '';
+        this.pickerSearchTerm = '';
         this.bundlesSortField = localStorage.getItem('bundles_sort_field') === 'index' ? 'index' : 'name';
         this.bundlesSortOrder = localStorage.getItem('bundles_sort_order') === 'desc' ? 'desc' : 'asc';
         this.bundlesCustomOrder = this._loadBundlesCustomOrder();
@@ -126,12 +131,21 @@ export class BundleManager {
     onMount(data) {
         this.data = data;
         this.ensureIcons();
-        
+
+        if (this.isAnimationStudio) {
+            this._closeBundlesContextMenu();
+            this._closeFileEntryContextMenu();
+            this.animationStudio.onMount();
+            return;
+        }
+
         const showWizardBtn = document.getElementById('btn-show-wizard');
+        const openAnimStudioBtn = document.getElementById('btn-open-anim-studio');
         const createFirstBtn = document.getElementById('btn-create-bundle');
         const cancelBtn = document.getElementById('btn-cancel-wizard');
         
         if (showWizardBtn) showWizardBtn.onclick = () => { this.isCreating = true; this.refresh(); };
+        if (openAnimStudioBtn) openAnimStudioBtn.onclick = () => this.openAnimationStudio();
         if (createFirstBtn) createFirstBtn.onclick = () => { this.isCreating = true; this.refresh(); };
         if (cancelBtn) cancelBtn.onclick = () => {
             this.isCreating = false;
@@ -150,6 +164,7 @@ export class BundleManager {
         };
 
         if (!this.isCreating) {
+            this._rememberCreationRows(data);
             this.setupCreationsSearch();
             this.setupBundlesSorting();
             this.setupBundlesRowReordering();
@@ -160,18 +175,10 @@ export class BundleManager {
         }
 
         if (this.isCreating) {
-            const pickerList = document.querySelector('.picker-list');
-            const scrollTop = pickerList ? pickerList.scrollTop : 0;
-
             this.setupWizardEvents();
             this.setupDropZone();
             this.syncInspectorWithStaged();
             this.loadGameBa2List();
-
-            if (pickerList) {
-                const newList = document.querySelector('.picker-list');
-                if (newList) newList.scrollTop = scrollTop;
-            }
 
             this.updateWizardState();
 
@@ -191,27 +198,29 @@ export class BundleManager {
     }
 
     setupCreationsSearch() {
-        const searchInput = document.getElementById('bundles-search');
-        const searchClear = document.getElementById('bundles-search-clear');
-        if (searchInput) {
-            searchInput.addEventListener('input', (e) => {
-                const next = String(e.target.value ?? '');
-                this.lastSearchTerm = next;
-                this.filterCreationRowsInPlace(next.trim().toLowerCase());
-            });
-        }
-        if (searchClear && searchInput) {
-            searchClear.addEventListener('click', () => {
-                searchInput.value = '';
-                this.lastSearchTerm = '';
-                this.filterCreationRowsInPlace('');
-                searchInput.focus();
-            });
-        }
+        this._bindListSearch('bundles-search', (value) => {
+            this.lastSearchTerm = value;
+            this.filterCreationRowsInPlace(value);
+        });
+    }
+
+    _bindListSearch(inputId, onSearch) {
+        const input = document.getElementById(inputId);
+        if (!input) return;
+        input.addEventListener('input', () => onSearch(input.value));
+        document.getElementById(`${inputId}-clear`)?.addEventListener('click', () => {
+            input.value = '';
+            onSearch('');
+            input.focus();
+        });
     }
 
     filterCreationRowsInPlace(searchTerm) {
-        const rows = document.querySelectorAll('#bundles-list-body tr.bundle-row');
+        this._filterListRows('#bundles-list-body tr.bundle-row', 'bundles-no-match', searchTerm);
+    }
+
+    _filterListRows(rowSelector, noMatchId, searchTerm) {
+        const rows = document.querySelectorAll(rowSelector);
         const term = (searchTerm || '').trim().toLowerCase();
         let visible = 0;
         rows.forEach((row) => {
@@ -220,7 +229,7 @@ export class BundleManager {
             row.style.display = show ? '' : 'none';
             if (show) visible += 1;
         });
-        const noMatch = document.getElementById('bundles-no-match');
+        const noMatch = document.getElementById(noMatchId);
         if (noMatch) noMatch.hidden = !(term && visible === 0 && rows.length > 0);
     }
 
@@ -373,6 +382,10 @@ export class BundleManager {
 
         this._bundlesDnd.isReordering = false;
         this._bundlesDnd.dropped = false;
+        if (this._bundlesDnd.pendingUpdate) {
+            this._bundlesDnd.pendingUpdate = false;
+            this.updateValues(this.data);
+        }
     }
 
     _getBundlesDragAfterElement(container, y) {
@@ -705,7 +718,9 @@ export class BundleManager {
     openInternalModPicker() {
         this._closeBundleActionsMenu();
         this.isPickingInternal = true;
+        this.pickerSearchTerm = '';
         this.refresh();
+        document.getElementById('picker-search')?.focus();
     }
 
     bindStagedListEvents(root = document) {
@@ -914,19 +929,38 @@ export class BundleManager {
     }
 
     syncPickerSelection() {
-        document.querySelectorAll('.picker-item').forEach(item => {
-            const selected = this.isModStaged(item.dataset.name);
-            item.classList.toggle('selected', selected);
-            const checkbox = item.querySelector('.picker-checkbox');
-            if (checkbox) {
-                checkbox.style.border = selected ? '2px solid var(--primary-green)' : '2px solid rgba(255,255,255,0.2)';
-                checkbox.style.background = selected ? 'var(--primary-green)' : 'transparent';
-                checkbox.innerHTML = selected ? '<i data-lucide="check" style="width: 14px; color: #121212;"></i>' : '';
-            }
+        document.querySelectorAll('.picker-row').forEach(row => {
+            row.querySelector('.mod-select').checked = this.isModStaged(row.dataset.name);
         });
-        if (window.lucide) window.lucide.createIcons();
         const countBadge = document.getElementById('picker-count-badge');
-        if (countBadge) countBadge.innerText = window._t('n_selected_badge', this.getStagedModCount());
+        if (countBadge) countBadge.textContent = window._t('n_selected_badge', this.getStagedModCount());
+    }
+
+    setupPickerEvents() {
+        const filter = (value) => {
+            this.pickerSearchTerm = value;
+            this._filterListRows('#picker-list-body .picker-row', 'picker-no-match', value);
+        };
+        this._bindListSearch('picker-search', filter);
+        filter(this.pickerSearchTerm);
+        document.getElementById('picker-list-body')?.addEventListener('click', (e) => {
+            const row = e.target.closest('.picker-row');
+            if (row) this.togglePickedMod(row.dataset.name);
+        });
+    }
+
+    togglePickedMod(name) {
+        if (this.isLooseModKey(name)) {
+            if (this.looseStaged.has(name)) this.unstageLooseMod(name);
+            else this.stageLooseMod(name);
+        } else {
+            const isSelected = this.selectedMods.has(name);
+            for (const member of [name, ...this.getModPartners(name)]) {
+                if (isSelected) this.selectedMods.delete(member);
+                else this.selectedMods.add(member);
+            }
+        }
+        this.syncPickerSelection();
     }
 
     startEditBundle(originalName, options = {}) {
@@ -1231,11 +1265,12 @@ export class BundleManager {
     }
 
     promptReplaceFile(internalPath) {
-        if (!window.chrome?.webview || !this.inspectedBa2Path || !internalPath) return;
+        const archive = this.getInspectedSourceRef();
+        if (!window.chrome?.webview || !archive || !internalPath) return;
         this._closeFileEntryContextMenu();
         window.chrome.webview.postMessage({
             type: 'BUNDLE_PICK_REPLACEMENT',
-            archive: this.toHostArchiveRef(this.inspectedBa2Path),
+            archive,
             path: internalPath
         });
     }
@@ -1253,7 +1288,7 @@ export class BundleManager {
 
     handleReplacementSelected(data) {
         const archiveKey = this.normalizeArchiveKey(data.archive);
-        if (!archiveKey || !this.isStagedBa2Path(data.archive)) return;
+        if (!archiveKey || !(this.isStagedBa2Path(data.archive) || this.isStagedFolderPath(data.archive))) return;
         const norm = this.normalizeBa2InternalPath(data.path);
         this.rememberOverlaySourceSize(data.source, data.size);
         this.setReplacement(archiveKey, norm, data.source);
@@ -1295,6 +1330,135 @@ export class BundleManager {
 
         const archiveName = String(data.archive || '').split(/[\\/]/).pop();
         showBundleStatus('success', window._t('bundle_overlay_result', added, replaced, archiveName));
+    }
+
+    /** How the app refers to the open BA2 or workspace folder. */
+    getInspectedSourceRef() {
+        return this.inspectedFolderPath || this.toHostArchiveRef(this.inspectedBa2Path);
+    }
+
+    /** True when an existing file was swapped for another one. Files added to a BA2 do not count. */
+    isReplacedFile(archiveKey, path) {
+        return Boolean(this.getReplacement(archiveKey, path)) && !this.isOverlayAddition(archiveKey, path);
+    }
+
+    /** Sounds in the open BA2 or folder that can be replaced, optionally only those inside one folder. */
+    getSoundPaths(folderPath = '') {
+        const archiveKey = this.getArchiveSelectionKey();
+        if (!archiveKey) return [];
+        const prefix = folderPath ? `${this.normalizeBa2InternalPath(folderPath)}/` : '';
+        const paths = new Set(this.ba2AllPaths.get(archiveKey) || []);
+        for (const path of this.ba2Replacements.get(archiveKey)?.keys() || []) paths.add(path);
+        return [...paths].filter(path => path.startsWith(prefix) && isReplaceableSound(path));
+    }
+
+    hasSounds() {
+        if (!this.getArchiveSelectionKey() || this.inspectorLoading) return false;
+        return (this.ba2Contents || []).some(entry => isReplaceableSound(entry.path));
+    }
+
+    hasAnimations() {
+        if (!this.getArchiveSelectionKey() || this.inspectorLoading) return false;
+        return (this.ba2Contents || []).some(entry => isEditableAnimation(entry.path));
+    }
+
+    get soundReplacer() {
+        this._soundReplacer ??= new SoundReplacer(this);
+        return this._soundReplacer;
+    }
+
+    get animationStudio() {
+        this._animationStudio ??= new AnimationStudio(this);
+        return this._animationStudio;
+    }
+
+    openAnimationStudio({ filePath = '', tab = 'replace' } = {}) {
+        this._closeFileEntryContextMenu();
+        this._closeBundleActionsMenu();
+        let target = filePath ? this.normalizeBa2InternalPath(filePath) : '';
+        if (!target && this.isCreating && isEditableAnimation(this.previewPath)) {
+            target = this.normalizeBa2InternalPath(this.previewPath);
+        }
+        const fromWorkspace = Boolean(target && this.isCreating && this.getArchiveSelectionKey());
+        this.animationStudio.prepareOpen({ entryPath: target, tab, fromWorkspace });
+        this.isAnimationStudio = true;
+        this.refresh();
+    }
+
+    showStatus(type, text) {
+        showBundleStatus(type, text);
+    }
+
+    /**
+     * Opens the sound replacer for one file, one folder, or the whole archive.
+     * Replaced files always stay ticked, so sounds that were already swapped are kept out of the
+     * ticked and folder choices and get their own one. Otherwise the next swap would overwrite them.
+     */
+    openSoundReplacer({ filePath = '', folderPath = '', mode = 'silent' } = {}) {
+        this._closeFileEntryContextMenu();
+        this._closeBundleActionsMenu();
+        const all = this.getSoundPaths();
+        if (all.length === 0) return;
+        const t = window._t;
+        const count = (paths) => paths.length.toLocaleString();
+        const nameOf = (path) => path.split('/').filter(Boolean).pop() || path;
+        const archiveKey = this.getArchiveSelectionKey();
+        const isReplaced = (path) => this.isReplacedFile(archiveKey, path);
+        const ticked = this.getEffectiveSelectionPaths(archiveKey).filter(isReplaceableSound);
+        const selected = ticked.filter(path => !isReplaced(path));
+        const replaced = all.filter(isReplaced);
+        const file = this.normalizeBa2InternalPath(filePath || (folderPath ? '' : this.previewPath));
+
+        const scopes = [];
+        if (folderPath) {
+            const inFolder = this.getSoundPaths(folderPath);
+            const untouched = inFolder.filter(path => !isReplaced(path));
+            const paths = untouched.length > 0 ? untouched : inFolder;
+            scopes.push({ id: 'folder', label: t('sound_replacer_scope_folder', nameOf(folderPath), count(paths)), paths });
+        }
+        if (selected.length !== all.length) {
+            scopes.push({ id: 'selected', label: t('sound_replacer_scope_selected', count(selected)), paths: selected });
+        }
+        if (isReplaceableSound(file)) {
+            const fileScope = { id: 'file', label: nameOf(file), paths: [file] };
+            // The previewed sound only goes first when the user has not ticked or swapped anything else.
+            if (filePath || (ticked.length === all.length && !isReplaced(file))) scopes.unshift(fileScope);
+            else scopes.push(fileScope);
+        }
+        if (replaced.length > 0 && replaced.length !== all.length) {
+            scopes.push({ id: 'replaced', label: t('sound_replacer_scope_replaced', count(replaced)), paths: replaced });
+        }
+        scopes.push({ id: 'all', label: t('sound_replacer_scope_all', count(all)), paths: all });
+        this.soundReplacer.open({ scopes, mode });
+    }
+
+    applySoundReplacements(archiveKey, files) {
+        if (!this.ba2Replacements.has(archiveKey)) this.ba2Replacements.set(archiveKey, new Map());
+        const map = this.ba2Replacements.get(archiveKey);
+        const removed = this.ba2Removed.get(archiveKey);
+        for (const file of files) {
+            const path = this.normalizeBa2InternalPath(file.path);
+            if (removed?.has(path)) continue;
+            this.rememberOverlaySourceSize(file.source, file.size);
+            map.set(path, file.source);
+            this.previewCache.delete(`${archiveKey}|${path}`);
+        }
+        this.enforceReplacementSelections(archiveKey);
+        this.refreshAfterReplacements(archiveKey);
+    }
+
+    undoReplacements(archiveKey, paths) {
+        for (const path of paths) this.clearReplacement(archiveKey, path);
+        this.refreshAfterReplacements(archiveKey);
+    }
+
+    refreshAfterReplacements(archiveKey) {
+        if (archiveKey !== this.getArchiveSelectionKey()) {
+            this.updateStagedPanelBadges();
+            return;
+        }
+        this.afterSelectionChange();
+        if (this.previewPath) this.previewFile(this.previewPath);
     }
 
     getModPartners(originalName) {
@@ -1345,10 +1509,11 @@ export class BundleManager {
                 ? e.target.closest('.ba2-tree-folder-row')
                 : null;
             const folderRowPath = folderHeader?.closest('.ba2-tree-folder[data-folder-path]')?.dataset.folderPath || '';
-            const archiveRootRow = showInspectItems && isBa2 && !fileRow
+            const archiveRootRow = showInspectItems && !fileRow
                 ? e.target.closest('.ba2-tree-archive-root')
                 : null;
-            const overlayTargetDir = isBa2 ? (folderRowPath || (archiveRootRow ? '' : null)) : null;
+            const clickedDir = folderRowPath || (archiveRootRow ? '' : null);
+            const overlayTargetDir = isBa2 ? clickedDir : null;
             const showOverlayHere = overlayTargetDir !== null;
             const canRemoveEntry = Boolean(showInspectItems && (fileRowPath || folderHeader));
             const removePaths = canRemoveEntry
@@ -1368,10 +1533,13 @@ export class BundleManager {
             const allExpanded = expandPaths.length === 0
                 || expandPaths.every(path => this.inspectorExpandedDirs.has(path));
             const noneExpanded = this.inspectorExpandedDirs.size === 0;
+            const soundFile = isReplaceableSound(fileRowPath) ? fileRowPath : '';
+            const showSoundItems = Boolean(soundFile || (clickedDir !== null && this.getSoundPaths(clickedDir).length > 0));
+            const animFile = isEditableAnimation(fileRowPath) ? fileRowPath : '';
             const menu = document.createElement('div');
             menu.className = 'bundle-menu-dropdown file-entry-context-menu';
             menu.innerHTML = `
-                ${fileRowPath && isBa2 ? `
+                ${fileRowPath ? `
                 <div class="bundle-menu-item" data-action="replace-file">
                     <i data-lucide="replace"></i>
                     <span>${window._t('bundle_replace_file')}</span>
@@ -1381,6 +1549,26 @@ export class BundleManager {
                     <i data-lucide="undo-2"></i>
                     <span>${window._t(fileRowIsAddition ? 'bundle_remove_added' : 'bundle_undo_replace')}</span>
                 </div>` : ''}
+                <div class="bundle-menu-divider" role="separator"></div>` : ''}
+                ${showSoundItems ? `
+                <div class="bundle-menu-item" data-action="replace-sound">
+                    <i data-lucide="file-audio"></i>
+                    <span>${window._t(soundFile ? 'sound_replacer_menu_replace' : 'sound_replacer_menu_replace_folder')}</span>
+                </div>
+                <div class="bundle-menu-item" data-action="silence-sound">
+                    <i data-lucide="volume-off"></i>
+                    <span>${window._t(soundFile ? 'sound_replacer_menu_silence' : 'sound_replacer_menu_silence_folder')}</span>
+                </div>
+                <div class="bundle-menu-divider" role="separator"></div>` : ''}
+                ${animFile ? `
+                <div class="bundle-menu-item" data-action="replace-anim">
+                    <i data-lucide="clapperboard"></i>
+                    <span>${window._t('anim_studio_menu_replace')}</span>
+                </div>
+                <div class="bundle-menu-item" data-action="make-anim">
+                    <i data-lucide="sparkles"></i>
+                    <span>${window._t('anim_studio_menu_make')}</span>
+                </div>
                 <div class="bundle-menu-divider" role="separator"></div>` : ''}
                 ${showOverlayHere ? `
                 <div class="bundle-menu-item" data-action="add-files-here">
@@ -1467,6 +1655,41 @@ export class BundleManager {
             const addFolderHereItem = menu.querySelector('[data-action="add-folder-here"]');
             const replaceFileItem = menu.querySelector('[data-action="replace-file"]');
             const undoReplaceItem = menu.querySelector('[data-action="undo-replace"]');
+
+            const replaceSoundItem = menu.querySelector('[data-action="replace-sound"]');
+            const silenceSoundItem = menu.querySelector('[data-action="silence-sound"]');
+            const replaceAnimItem = menu.querySelector('[data-action="replace-anim"]');
+            const makeAnimItem = menu.querySelector('[data-action="make-anim"]');
+
+            if (replaceAnimItem) {
+                replaceAnimItem.onclick = (ev) => {
+                    ev.stopPropagation();
+                    this.openAnimationStudio({ filePath: animFile, tab: 'replace' });
+                };
+            }
+
+            if (makeAnimItem) {
+                makeAnimItem.onclick = (ev) => {
+                    ev.stopPropagation();
+                    this.openAnimationStudio({ filePath: animFile, tab: 'make' });
+                };
+            }
+
+            if (replaceSoundItem) {
+                replaceSoundItem.onclick = (ev) => {
+                    ev.stopPropagation();
+                    this.openSoundReplacer({ filePath: soundFile, folderPath: clickedDir || '', mode: 'file' });
+                };
+            }
+
+            if (silenceSoundItem) {
+                silenceSoundItem.onclick = (ev) => {
+                    ev.stopPropagation();
+                    this._closeFileEntryContextMenu();
+                    if (soundFile) this.soundReplacer.silenceNow([this.normalizeBa2InternalPath(soundFile)]);
+                    else this.openSoundReplacer({ folderPath: clickedDir || '' });
+                };
+            }
 
             if (replaceFileItem) {
                 replaceFileItem.onclick = (ev) => {
@@ -1629,6 +1852,36 @@ export class BundleManager {
     normalizeArchiveKey(path) {
         const resolved = this.resolveArchivePath(path);
         return resolved.toLowerCase().replace(/\\/g, '/');
+    }
+
+    /**
+     * The game folder is only known once the host answers, which can be after an archive was opened.
+     * Archive keys contain that folder, so anything stored under the short name has to move with it.
+     */
+    setGameDataPath(dataPath) {
+        if (dataPath === this.gameDataPath) return;
+        this.gameDataPath = dataPath;
+        const stores = [this.ba2Selections, this.ba2TotalPaths, this.ba2AllPaths, this.ba2Replacements, this.ba2Removed];
+        let moved = false;
+        for (const store of stores) {
+            for (const [key, value] of [...store]) {
+                // Network folder keys are already full paths.
+                if (key.startsWith('//')) continue;
+                const nextKey = this.normalizeArchiveKey(key);
+                if (nextKey === key) continue;
+                store.delete(key);
+                if (!store.has(nextKey)) store.set(nextKey, value);
+                moved = true;
+            }
+        }
+        if (!moved) return;
+        this.previewCache.clear();
+        this.previewCacheKey = '';
+        // An open menu or sound window still holds the old key.
+        this._closeFileEntryContextMenu();
+        if (this.soundReplacer?.archiveKey && !this.soundReplacer.archiveKey.startsWith('//')) {
+            this.soundReplacer.archiveKey = this.normalizeArchiveKey(this.soundReplacer.archiveKey);
+        }
     }
 
     normalizeFolderKey(path) {
@@ -1924,7 +2177,7 @@ export class BundleManager {
 
     buildCreateBundlePayload(bundleName) {
         const compressionSelect = document.getElementById('bundle-compression-select');
-        const compression = compressionSelect ? compressionSelect.value : 'Default';
+        const compression = compressionSelect ? compressionSelect.value : this.bundleCompression;
         const formatSelect = document.getElementById('bundle-format-select');
         const format = formatSelect ? formatSelect.value : 'Auto';
 
@@ -2407,6 +2660,10 @@ export class BundleManager {
         const nextBtn = document.getElementById('ba2-audio-next');
         const extractBtn = document.getElementById('ba2-audio-extract');
         if (extractBtn) extractBtn.onclick = () => this.extractPreviewFile();
+        const replaceBtn = document.getElementById('ba2-audio-replace');
+        if (replaceBtn) replaceBtn.onclick = () => this.openSoundReplacer({ filePath: this.previewPath, mode: 'file' });
+        const silenceBtn = document.getElementById('ba2-audio-silence');
+        if (silenceBtn) silenceBtn.onclick = () => this.soundReplacer.silenceNow([this.normalizeBa2InternalPath(this.previewPath)]);
         const infoBtn = document.getElementById('ba2-audio-info');
         if (infoBtn) {
             infoBtn.onclick = () => {
@@ -2721,6 +2978,10 @@ export class BundleManager {
         const modelBtn = document.getElementById('btn-mesh-model');
         if (modelBtn) {
             modelBtn.onclick = () => this.toggleMeshModel();
+        }
+        const animStudioPreviewBtn = document.getElementById('btn-mesh-anim-studio');
+        if (animStudioPreviewBtn) {
+            animStudioPreviewBtn.onclick = () => this.openAnimationStudio({ filePath: this.previewPath, tab: 'replace' });
         }
         const resetBtn = document.getElementById('btn-mesh-reset');
         if (resetBtn) resetBtn.onclick = () => this._meshViewer?.reset();
@@ -3164,7 +3425,7 @@ export class BundleManager {
 
         if (data.type === 'GAME_BA2_LIST') {
             this.gameBa2List = Array.isArray(data.files) ? data.files : [];
-            if (data.dataPath) this.gameDataPath = data.dataPath;
+            if (data.dataPath) this.setGameDataPath(data.dataPath);
             this.syncInspectorWithStaged();
             // Empty create workspace already shows the empty state; rewriting it again flashes.
             const nothingStaged = this.selectedMods.size === 0
@@ -3346,7 +3607,9 @@ export class BundleManager {
 
         document.querySelectorAll('.file-entry-staged-folder').forEach(row => {
             const path = row.dataset.path;
-            if (path) applyBadge(row, this.normalizeFolderKey(path));
+            if (!path) return;
+            applyBadge(row, this.normalizeFolderKey(path));
+            applyReplacedBadge(row, this.normalizeFolderKey(path));
         });
     }
 
@@ -3555,6 +3818,11 @@ export class BundleManager {
             };
         }
 
+        const soundsBtn = document.getElementById('btn-inspector-sounds');
+        if (soundsBtn) soundsBtn.onclick = () => this.openSoundReplacer();
+        const animsBtn = document.getElementById('btn-inspector-anims');
+        if (animsBtn) animsBtn.onclick = () => this.openAnimationStudio();
+
         this.bindInspectorTreeEvents();
         this.bindPreviewEvents();
         this.mountAudioPlayer();
@@ -3625,7 +3893,16 @@ export class BundleManager {
                     bundle.handleTextEditMessage(data);
                     return;
                 }
+                if (String(data?.type || '').startsWith('ANIM_STUDIO_')) {
+                    bundle.animationStudio.handleMessage(data);
+                    return;
+                }
                 if (!bundle.isCreating) return;
+
+                if (String(data?.type || '').startsWith('BUNDLE_SOUND_')) {
+                    bundle.soundReplacer.handleMessage(data);
+                    return;
+                }
 
                 if (data.type === 'BUNDLE_REPLACEMENT_SELECTED' && data.path && data.source) {
                     bundle.handleReplacementSelected(data);
@@ -3775,7 +4052,10 @@ export class BundleManager {
         if (!window.handleRenameBundle) {
             window.handleRenameBundle = async (name) => {
                 document.querySelectorAll('.bundle-menu-dropdown').forEach(d => d.remove());
-                const currentBase = name.replace('.ba2', '');
+                const bundle = (window.app?.realData?.mods || []).find(m => m.originalName === name);
+                const currentBase = isArchiveDisplayName(bundle?.name, name)
+                    ? bundle.name
+                    : name.replace(/^Bundles\//i, '').replace(/\.ba2$/i, '');
                 const newName = await window.appPrompt({
                     compact: true,
                     title: window._t('rename_bundle_title'),
@@ -3958,6 +4238,13 @@ export class BundleManager {
         const menuDeselectAllBtn = document.getElementById('btn-menu-deselect-all');
         const menuIsolateBtn = document.getElementById('btn-menu-isolate');
         const menuExtractBtn = document.getElementById('btn-menu-extract');
+        const menuSoundsBtn = document.getElementById('btn-menu-sounds');
+        if (menuSoundsBtn) menuSoundsBtn.onclick = () => this.openSoundReplacer();
+        const menuAnimStudioBtn = document.getElementById('btn-menu-anim-studio');
+        if (menuAnimStudioBtn) menuAnimStudioBtn.onclick = () => this.openAnimationStudio();
+
+        const compressionSelect = document.getElementById('bundle-compression-select');
+        if (compressionSelect) compressionSelect.onchange = () => { this.bundleCompression = compressionSelect.value; };
 
         if (nameInput) {
             const nameClear = document.getElementById('bundle-name-clear');
@@ -4060,26 +4347,7 @@ export class BundleManager {
         this.setupFileEntryEvents();
         this.setupFileEntryContextMenu();
 
-        document.querySelectorAll('.picker-item').forEach(item => {
-            item.onclick = (e) => {
-                const name = item.dataset.name;
-                if (this.isLooseModKey(name)) {
-                    if (this.looseStaged.has(name)) this.unstageLooseMod(name);
-                    else this.stageLooseMod(name);
-                    this.syncPickerSelection();
-                    return;
-                }
-
-                const isSelected = this.selectedMods.has(name);
-                const group = [name, ...this.getModPartners(name)];
-                for (const member of group) {
-                    if (isSelected) this.selectedMods.delete(member);
-                    else this.selectedMods.add(member);
-                }
-                this.syncPickerSelection();
-            };
-        });
-
+        if (this.isPickingInternal) this.setupPickerEvents();
 
         const startBundlingClick = () => {
             const bundleName = this.bundleName || 'MyCustomBundle';
@@ -4227,6 +4495,8 @@ export class BundleManager {
         if (menuDeselectAllBtn) menuDeselectAllBtn.disabled = !canSelectArchive;
         if (menuIsolateBtn) menuIsolateBtn.disabled = !canIsolateOrExtract;
         if (menuExtractBtn) menuExtractBtn.disabled = !canIsolateOrExtract;
+        const menuSoundsBtn = document.getElementById('btn-menu-sounds');
+        if (menuSoundsBtn) menuSoundsBtn.disabled = !this.hasSounds();
         this._updateSelectionMenuItemStates();
     }
 
@@ -4297,8 +4567,71 @@ export class BundleManager {
     updateValues(data) {
         if (window.app?.currentSection !== 'bundle') return;
         this.data = data;
-        if (!this.isCreating) {
+        if (!this.isCreating && !this._patchCreationRows(data)) {
             this.refresh();
         }
+    }
+
+    _rememberCreationRows(data) {
+        this._creationRowHtml = new Map(BundleRenderer.getBundles(this, data)
+            .map(b => [String(b.originalName || ''), BundleRenderer.renderBundleRow(b)]));
+    }
+
+    /** Update only the rows that changed, so the list keeps its scroll position. False when it has to be rebuilt. */
+    _patchCreationRows(data) {
+        const tbody = document.getElementById('bundles-list-body');
+        const bundles = BundleRenderer.getBundles(this, data);
+        if (!tbody || !this._creationRowHtml || bundles.length === 0) return false;
+        // Rows can't move under a drag. It catches up when the drag ends.
+        if (this._bundlesDnd.isReordering && this._bundlesDnd.draggedRow?.isConnected) {
+            this._bundlesDnd.pendingUpdate = true;
+            return true;
+        }
+
+        const rows = new Map(Array.from(tbody.querySelectorAll('tr.bundle-row')).map(r => [r.dataset.name, r]));
+        const scroller = tbody.closest('.mods-table-container');
+        const scrollTop = scroller ? scroller.scrollTop : 0;
+        const oldHtml = this._creationRowHtml;
+        const nextHtml = new Map();
+        const names = new Set(bundles.map(b => String(b.originalName || '')));
+        rows.forEach((row, name) => { if (!names.has(name)) row.remove(); });
+        let changed = false;
+        let cursor = tbody.querySelector('tr.bundle-row');
+
+        for (const bundle of bundles) {
+            const name = String(bundle.originalName || '');
+            const html = BundleRenderer.renderBundleRow(bundle);
+            nextHtml.set(name, html);
+            let row = rows.get(name);
+
+            if (!row || oldHtml.get(name) !== html) {
+                const holder = document.createElement('tbody');
+                holder.innerHTML = html;
+                const fresh = holder.querySelector('tr.bundle-row');
+                if (row) {
+                    const refocus = row.querySelector('.mod-select') === document.activeElement;
+                    if (cursor === row) cursor = fresh;
+                    row.replaceWith(fresh);
+                    if (refocus) fresh.querySelector('.mod-select')?.focus({ preventScroll: true });
+                }
+                row = fresh;
+                changed = true;
+            }
+            // A click flips the box right away, even when the change was refused.
+            const box = row.querySelector('.mod-select');
+            if (box) box.checked = bundle.status === 'enabled';
+
+            if (row === cursor) {
+                cursor = cursor.nextElementSibling;
+            } else {
+                tbody.insertBefore(row, cursor || document.getElementById('bundles-no-match'));
+            }
+        }
+        this._creationRowHtml = nextHtml;
+
+        if (changed && window.lucide) window.lucide.createIcons();
+        this.filterCreationRowsInPlace(this.lastSearchTerm);
+        if (scroller) scroller.scrollTop = scrollTop;
+        return true;
     }
 }

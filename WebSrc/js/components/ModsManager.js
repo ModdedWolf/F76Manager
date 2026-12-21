@@ -1,6 +1,7 @@
 import { ModsRenderer, buildModUpdateButtonHtml, buildModUnverifiedButtonHtml } from './ModsRenderer.js';
 import { ModsDndHandler } from './ModsDndHandler.js';
 import { escapeAttr, escapeHtml as escapeHtmlSafe } from '../utils/htmlSafe.js';
+import { isArchiveDisplayName } from '../utils/archiveName.js';
 import { applyStylesheet as applyModTypeBadgeStylesheet } from '../utils/modTypeBadgeTheme.js';
 import { openTabBadgeColorModal } from '../utils/badgeColorModal.js';
 import { JsonTreeEditor } from '../utils/jsonTreeEditor.js';
@@ -1699,7 +1700,7 @@ export class ModsManager {
             .replace(/\s+\./g, '.')
             .replace(/^Disabled\//i, '');
         const toFileKey = (value) => normalizeOriginalName(value).split('/').pop() || '';
-        const editableName = name
+        let editableName = name
             .replace(/^Disabled\//, '')
             .replace(/^Bundles\//, '')
             .replace(/^Strings\//, '')
@@ -1731,6 +1732,10 @@ export class ModsManager {
                 const bHasDetails = (b.details || '').trim().length > 0 ? 1 : 0;
                 return bHasDetails - aHasDetails;
             })[0];
+
+        const storedFileName = editableName;
+        const hasDisplayName = isArchiveDisplayName(currentMod?.name, storedFileName);
+        if (hasDisplayName) editableName = `${currentMod.name}.ba2`;
 
         const editableConfigExts = new Set(['.json', '.txt', '.ini', '.toml']);
         const modFiles = Array.isArray(currentMod?.files) ? currentMod.files : [];
@@ -1825,6 +1830,7 @@ export class ModsManager {
                     <div class="rename-mod-name-row">
                         <label class="rename-mod-label" for="rename-mod-input">${window._t('rename_mod_name_label')}</label>
                         <input id="rename-mod-input" class="rename-mod-input" type="text" value="${escapeHtml(editableName)}" />
+                        ${hasDisplayName ? `<p class="rename-mod-type-hint">${escapeHtml(window._t('rename_mod_stored_as', storedFileName))}</p>` : ``}
                     </div>
                     <div class="modal-body rename-mod-body">
                         <div class="rename-mod-tab-panel active" data-panel="general" role="tabpanel" aria-labelledby="rename-mod-tab-general">
@@ -3166,15 +3172,17 @@ export class ModsManager {
                 const presetMgr = this.modGroupsManager;
                 const rowMod = (window.app?.realData?.mods || []).find(m => m?.originalName === name);
                 const normName = String(name).replace(/\\/g, '/');
-                const canMoveToBundles = Boolean(rowMod) &&
-                    !rowMod.isBundle && !rowMod.isLoose &&
-                    /^(Disabled\/)?[^/]+\.ba2$/i.test(normName);
+                const isBundleRow = Boolean(rowMod?.isBundle) || /^Bundles\//i.test(normName);
                 const isLooseRow = Boolean(rowMod) && (
                     !!rowMod.isLoose ||
                     rowMod.type === 'loose' ||
                     /^(Disabled\/)?Loose\//i.test(normName)
                 );
-                const canEditInBa2Studio = canMoveToBundles || isLooseRow;
+                const canMoveToBundles = Boolean(rowMod) &&
+                    !isBundleRow && !isLooseRow &&
+                    /^(Disabled\/)?[^/]+\.ba2$/i.test(normName);
+                const canEditInBa2Studio = isBundleRow || canMoveToBundles || isLooseRow;
+                const canEditInEsp = (isBundleRow || canMoveToBundles) && /\.ba2$/i.test(normName);
                 const activePreset = presetMgr?.getActiveName?.() || '';
                 const inPreset = !!presetMgr?.isModInActivePreset?.(name);
                 const addTargets = (presetMgr?.listNames?.() || [])
@@ -3239,22 +3247,26 @@ export class ModsManager {
                         <i data-lucide="folder-minus"></i>
                         <span>${escapeAttr(window._t('preset_remove_from', activePreset))}</span>
                     </div>
-                    ${canEditInBa2Studio ? `
                     <div class="bundle-menu-divider" role="separator"></div>
+                    <div class="bundle-menu-item" data-action="open-folder">
+                        <i data-lucide="folder-open"></i>
+                        <span>${escapeAttr(tOr('bundle_open_folder', 'Open Folder'))}</span>
+                    </div>
+                    ${canEditInBa2Studio ? `
                     <div class="bundle-menu-item" data-action="edit-in-ba2-studio">
                         <i data-lucide="file-pen"></i>
-                        <span>${escapeAttr(window._t('edit_in_ba2_studio'))}</span>
-                    </div>
-                    ${!isLooseRow ? `
+                        <span>${escapeAttr(tOr('edit_in_ba2_studio', 'Edit in BA2 Studio'))}</span>
+                    </div>` : ''}
+                    ${canEditInEsp ? `
                     <div class="bundle-menu-item" data-action="edit-in-esp">
                         <i data-lucide="sparkles"></i>
-                        <span>${escapeAttr(window._t('edit_in_esp') !== 'edit_in_esp' ? window._t('edit_in_esp') : 'Edit in ESP')}</span>
+                        <span>${escapeAttr(tOr('edit_in_esp', 'Edit in ESP'))}</span>
                     </div>` : ''}
                     ${canMoveToBundles ? `
                     <div class="bundle-menu-item" data-action="move-to-bundles">
                         <i data-lucide="package-plus"></i>
-                        <span>${escapeAttr(window._t('move_mod_to_bundles'))}</span>
-                    </div>` : ''}` : ''}
+                        <span>${escapeAttr(tOr('move_mod_to_bundles', 'Move to Creations'))}</span>
+                    </div>` : ''}
                     ${copyPlatformHtml}
                     <div class="bundle-menu-divider" role="separator"></div>
                     <div class="bundle-menu-item danger" data-action="delete">
@@ -3278,11 +3290,18 @@ export class ModsManager {
                     });
                 });
 
+                menu.querySelector('[data-action="open-folder"]')?.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    this._closeModsContextMenu();
+                    window.chrome?.webview?.postMessage?.({ type: 'OPEN_MOD_FOLDER', name });
+                });
+
                 menu.querySelector('[data-action="edit-in-ba2-studio"]')?.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     this._closeModsContextMenu();
                     window.app?.navigateTo?.('bundle');
                     if (isLooseRow) window.app?.sections?.bundle?.startEditLoose?.(name);
+                    else if (isBundleRow) window.app?.sections?.bundle?.startEditBundle?.(name);
                     else window.app?.sections?.bundle?.startEditBundle?.(name, { keepAsMod: true });
                 });
 

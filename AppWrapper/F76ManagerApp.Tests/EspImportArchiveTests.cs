@@ -31,14 +31,12 @@ public class EspImportArchiveTests : IDisposable
     }
 
     [Fact]
-    public void Classify_prefers_meshes_and_detects_exact_shader_entry()
+    public void Only_archives_with_meshes_can_be_imported()
     {
         Assert.Equal(EspBuilder.ImportKindMeshes,
-            EspBuilder.ClassifyImportArchive(new[] { EspBuilder.StealthShaderEntry, "meshes/a/b.nif" }));
-        Assert.Equal(EspBuilder.ImportKindStealthShader,
-            EspBuilder.ClassifyImportArchive(new[] { @"ShadersFX\Shaders012.fxp" }));
+            EspBuilder.ClassifyImportArchive(new[] { "shadersfx/shaders012.fxp", "meshes/a/b.nif" }));
         Assert.Equal(EspBuilder.ImportKindUnsupported,
-            EspBuilder.ClassifyImportArchive(new[] { "shadersfx/shaders011.fxp", "interface/hud.swf" }));
+            EspBuilder.ClassifyImportArchive(new[] { @"ShadersFX\Shaders012.fxp", "interface/hud.swf" }));
         Assert.Equal(EspBuilder.ImportKindUnsupported, EspBuilder.ClassifyImportArchive(Array.Empty<string>()));
     }
 
@@ -62,23 +60,12 @@ public class EspImportArchiveTests : IDisposable
         Assert.Contains("meshes/test/unknown.nif", result.MissingMeshes);
     }
 
-    [Fact]
-    public void Shader_archive_is_classified_as_stealth_shader_without_item_selection()
+    [Theory]
+    [InlineData("interface/hud.swf")]
+    [InlineData("shadersfx/shaders012.fxp")]
+    public void Archive_without_meshes_is_rejected_with_clear_error(string entry)
     {
-        string ba2 = PackArchive("shader", EspBuilder.StealthShaderEntry);
-
-        var result = EspBuilder.ImportBa2Selection(ba2, new EspCatalog());
-
-        Assert.True(result.Ok, result.Error);
-        Assert.Equal(EspBuilder.ImportKindStealthShader, result.ArchiveKind);
-        Assert.Empty(result.Warnings);
-        Assert.Empty(result.MissingMeshes);
-    }
-
-    [Fact]
-    public void Archive_without_meshes_or_shader_is_rejected_with_clear_error()
-    {
-        string ba2 = PackArchive("other", "interface/hud.swf");
+        string ba2 = PackArchive("other", entry);
 
         var result = EspBuilder.ImportBa2Selection(ba2, new EspCatalog());
 

@@ -226,8 +226,16 @@ public partial class Form1
             AdvanceBulkUpdateQueue(replacedKeys.Count > 0);
     }
 
-    private void PlaceImportedModsWithSetting(IEnumerable<string> keys)
-        => _modManager.PlaceImportedMods(keys, importModPlacement);
+    private void PlaceImportedModsWithSetting(IEnumerable<string> keys, bool addedToList = false)
+    {
+        if (!_modManager.PlaceImportedMods(keys, importModPlacement, addedToList)) return;
+
+        // Applying the preset again must not undo the new spot.
+        var presets = LoadModPresetsDictionary();
+        string active = string.IsNullOrWhiteSpace(activeModPreset) ? DefaultModPresetName : activeModPreset;
+        if (presets.TryGetValue(active, out var preset) && preset?.LoadOrder?.Count > 0)
+            RecordActivePresetLoadOrder(_modManager.GetOrderedModKeys());
+    }
 
     private void PropagateModUpdateToPresets(string oldKey, IReadOnlyList<string> newKeys, bool fromBulk, bool preserveDisabled = false)
     {
@@ -1478,7 +1486,7 @@ public partial class Form1
                                 LogError("[RCV] CREATE_BUNDLE missing or empty 'mods', 'folders', 'ba2Partial', and 'folderPartial'.");
                                 break;
                             }
-                            string bCompression = (root.TryGetProperty("compression", out var cProp) && cProp.ValueKind == JsonValueKind.String) ? (cProp.GetString() ?? "Default") : "Default";
+                            string bCompression = (root.TryGetProperty("compression", out var cProp) && cProp.ValueKind == JsonValueKind.String) ? (cProp.GetString() ?? "0") : "0";
                             string bFormat = (root.TryGetProperty("format", out var formatProp) && formatProp.ValueKind == JsonValueKind.String) ? (formatProp.GetString() ?? "Auto") : "Auto";
 
                             if (TryGetString(root, "editLoose", out var editLooseKey) && !string.IsNullOrWhiteSpace(editLooseKey))
@@ -1637,6 +1645,31 @@ public partial class Form1
                     case "BUNDLE_SAVE_TEXT_EDIT":
                         HandleBundleSaveTextEdit(root, SendMessageToWeb);
                         break;
+                    case "BUNDLE_SOUND_PICK_SOURCE":
+                        HandleBundleSoundPickSource(root);
+                        break;
+                    case "BUNDLE_SOUND_DECODED":
+                        HandleBundleSoundDecoded(root);
+                        break;
+                    case "BUNDLE_SOUND_REPLACE":
+                        HandleBundleSoundReplace(root);
+                        break;
+                    case "BUNDLE_SOUND_CANCEL":
+                        _soundReplaceCancel?.Cancel();
+                        break;
+                    case "ANIM_STUDIO_SET_OPEN":
+                    case "ANIM_STUDIO_CATALOG":
+                    case "ANIM_STUDIO_LOAD_TARGET":
+                    case "ANIM_STUDIO_PICK_TARGET_FILE":
+                    case "ANIM_STUDIO_PICK_SOURCE":
+                    case "ANIM_STUDIO_LOAD_FILE_SOURCE":
+                    case "ANIM_STUDIO_LOAD_GAME_SOURCE":
+                    case "ANIM_STUDIO_PREVIEW_TWEAK":
+                    case "ANIM_STUDIO_APPLY":
+                    case "ANIM_STUDIO_SAVE_PROJECT":
+                    case "ANIM_STUDIO_LOAD_PROJECT":
+                        HandleAnimationStudioMessage(type, root);
+                        break;
                     case "OPEN_BUNDLE_PREVIEW_POPOUT":
                         HandleOpenBundlePreviewPopout(root);
                         break;
@@ -1661,11 +1694,6 @@ public partial class Form1
                     case "ESP_LOAD_PROJECT":
                     case "ESP_LIST_PROJECTS":
                     case "ESP_PICK_IMPORT_BA2":
-                    case "ESP_STEALTH_GET":
-                    case "ESP_STEALTH_LIST":
-                    case "ESP_STEALTH_DELETE":
-                    case "ESP_STEALTH_APPLY":
-                    case "ESP_STEALTH_RESTORE":
                         HandleEspMessages(type, root);
                         break;
                     case "RENAME_MOD": 
@@ -1764,6 +1792,10 @@ public partial class Form1
                     case "OPEN_BUNDLE_FOLDER":
                         if (TryGetString(root, "name", out var openBundleName, required: true))
                             HandleOpenBundleFolder(openBundleName);
+                        break;
+                    case "OPEN_MOD_FOLDER":
+                        if (TryGetString(root, "name", out var openModName, required: true))
+                            HandleOpenModFolder(openModName);
                         break;
                     case "SHARE_BUNDLE":
                         if (TryGetString(root, "name", out var shareBundleName, required: true))
@@ -2156,6 +2188,8 @@ public partial class Form1
         lastSection = section;
         if (string.Equals(section, "update", StringComparison.OrdinalIgnoreCase))
             ReplayAppUpdateStatus();
+        else if (string.Equals(section, "bundle", StringComparison.OrdinalIgnoreCase))
+            RefreshCreationsIfFilesChanged();
     }
 
     private void HandleDeploy(JsonElement root)
@@ -2436,6 +2470,7 @@ public partial class Form1
                 int moved = _modManager.MoveLiveModsIntoStaging();
                 LogActivity($"[LAUNCH] Self-heal moved {moved} leftover live file(s) into staging.");
                 _modManager.ClearLiveLoadState();
+                RepairUnsafeArchiveNames();
 
                 var enabledMods = _modManager.GetModsList()
                     .Where(m => (string)((dynamic)m).status == "enabled")
@@ -2449,6 +2484,7 @@ public partial class Form1
 
             if (!virtualModMode)
             {
+                RepairUnsafeArchiveNames();
                 try
                 {
                     var (inSync, _, detail) = _modManager.GetDeploySyncStatus();
@@ -2979,6 +3015,11 @@ public partial class Form1
             string previousLocalPath = localAppDataPath;
             string previousStringsPath = stringsPath;
 
+            // Settings lists Live and PTS side by side. The active one goes through the normal path
+            // change below; for the other one only the saved folders change.
+            bool ptsActive = ActivePresetSlotIsPts;
+            bool foldersUsable = true;
+
             bool hasIncomingDocs = settings.TryGetProperty("documentsPath", out var dp);
             string incomingDocs = hasIncomingDocs ? (dp.GetString() ?? documentsPath) : documentsPath;
             bool docsExplicitlyChanged = hasIncomingDocs && !string.Equals(incomingDocs.Trim(), previousDocsPath.Trim(), StringComparison.OrdinalIgnoreCase);
@@ -2987,13 +3028,20 @@ public partial class Form1
             string incomingLocal = hasIncomingLocal ? (lap.GetString() ?? localAppDataPath) : localAppDataPath;
             bool localExplicitlyChanged = hasIncomingLocal && !string.Equals(incomingLocal.Trim(), previousLocalPath.Trim(), StringComparison.OrdinalIgnoreCase);
 
-            bool hasIncomingStrings = settings.TryGetProperty("stringsPath", out var sp);
+            bool hasIncomingStrings = settings.TryGetProperty(ptsActive ? "ptsStringsPath" : "stringsPath", out var sp);
             string incomingStrings = hasIncomingStrings ? (sp.GetString() ?? stringsPath) : stringsPath;
             bool stringsExplicitlyChanged = hasIncomingStrings && !string.Equals(incomingStrings.Trim(), previousStringsPath.Trim(), StringComparison.OrdinalIgnoreCase);
 
             bool gamePathChanged = false;
-            if (settings.TryGetProperty("gamePath", out var gp)) {
+            if (settings.TryGetProperty(ptsActive ? "ptsGamePath" : "gamePath", out var gp)) {
                 string nextGamePath = gp.GetString() ?? gamePath;
+                if (ptsActive) {
+                    if (string.IsNullOrWhiteSpace(nextGamePath)) nextGamePath = _platformManager.GetDefaultPtsGamePath();
+                    if (!IsUsableSteamFolder(nextGamePath.Trim())) {
+                        foldersUsable = false;
+                        nextGamePath = gamePath;
+                    }
+                }
                 gamePathChanged = !string.Equals(nextGamePath.Trim(), previousGamePath.Trim(), StringComparison.OrdinalIgnoreCase);
                 ApplyUserSelectedGamePath(
                     nextGamePath,
@@ -3017,6 +3065,11 @@ public partial class Form1
                 else if (_platformManager.CurrentPlatform == GamePlatform.Steam) steamStringsPath = stringsPath;
                 else xboxStringsPath = stringsPath;
             }
+
+            string? otherGame = settings.TryGetProperty(ptsActive ? "gamePath" : "ptsGamePath", out var ogp) ? ogp.GetString() : null;
+            string? otherStrings = settings.TryGetProperty(ptsActive ? "stringsPath" : "ptsStringsPath", out var osp) ? osp.GetString() : null;
+            if (otherGame != null || otherStrings != null)
+                foldersUsable &= SetInactiveSteamBranchFolders(!ptsActive, otherGame, otherStrings);
 
             if (settings.TryGetProperty("minimizeToTray", out var mt)) minimizeToTray = mt.GetBoolean();
             if (settings.TryGetProperty("uiAnimations", out var ua)) uiAnimations = ua.GetBoolean();
@@ -3062,7 +3115,8 @@ public partial class Form1
                     SaveSettings();
             }
 
-            SendStatusMessage("success", "Settings saved successfully.", "manager_settings_saved");
+            if (foldersUsable)
+                SendStatusMessage("success", "Settings saved successfully.", "manager_settings_saved");
             SendDataToWeb();
         } catch (Exception ex) {
             LogError($"Save Manager Settings Failed: {ex.Message}");
@@ -3321,12 +3375,15 @@ public partial class Form1
 
     private string ResolveFolderPathForTarget(string target)
     {
+        bool ptsActive = ActivePresetSlotIsPts;
         return target switch
         {
-            "game" => gamePath ?? "",
+            "game" => (ptsActive ? GetSteamBranchFolders(pts: false).Game : gamePath) ?? "",
+            "ptsGame" => GetSteamBranchFolders(pts: true).Game,
             "docs" => documentsPath ?? "",
             "localAppData" => localAppDataPath ?? "",
-            "strings" => stringsPath ?? "",
+            "strings" => (ptsActive ? GetSteamBranchFolders(pts: false).Strings : stringsPath) ?? "",
+            "ptsStrings" => GetSteamBranchFolders(pts: true).Strings,
             _ => gamePath ?? ""
         };
     }
@@ -5269,6 +5326,87 @@ public partial class Form1
         return string.IsNullOrWhiteSpace(name) ? "preset" : name.Trim();
     }
 
+    private void HandleOpenModFolder(string modName)
+    {
+        try
+        {
+            SyncAppPaths();
+            string norm = (modName ?? "").Replace('\\', '/').Trim();
+            string? targetPath = null;
+
+            if (norm.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
+            {
+                var paths = _modManager.GetBundleFilePaths(norm);
+                if (paths.Count > 0) targetPath = paths[0];
+            }
+
+            if (string.IsNullOrEmpty(targetPath))
+            {
+                var meta = _modManager.LoadMetadataPublic();
+                string key = norm;
+                if (!meta.ContainsKey(key))
+                {
+                    string stripped = key.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase)
+                        ? key.Substring("Disabled/".Length)
+                        : key;
+                    if (meta.ContainsKey(stripped)) key = stripped;
+                    else if (meta.ContainsKey("Disabled/" + stripped)) key = "Disabled/" + stripped;
+                    else if (meta.ContainsKey("Bundles/" + stripped)) key = "Bundles/" + stripped;
+                }
+
+                var candidates = new List<string>();
+                if (meta.TryGetValue(key, out var entry) && entry?.Files != null)
+                    candidates.AddRange(entry.Files);
+                candidates.Add(norm);
+
+                foreach (string c in candidates)
+                {
+                    if (string.IsNullOrWhiteSpace(c)) continue;
+                    string cn = c.Replace('\\', '/').Trim();
+                    if (cn.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var bp = _modManager.GetBundleFilePaths(cn);
+                        if (bp.Count > 0) { targetPath = bp[0]; break; }
+                    }
+                    string full = _modManager.ResolveListKeyToFullPath(cn);
+                    if (!string.IsNullOrWhiteSpace(full) && (File.Exists(full) || Directory.Exists(full)))
+                    {
+                        targetPath = full;
+                        break;
+                    }
+                    try
+                    {
+                        string resolved = _modManager.ResolveArchiveOnDisk(cn);
+                        if (!string.IsNullOrWhiteSpace(resolved) && File.Exists(resolved))
+                        {
+                            targetPath = resolved;
+                            break;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(targetPath) || (!File.Exists(targetPath) && !Directory.Exists(targetPath)))
+            {
+                SendStatusMessage("error", $"Mod file not found: {modName}");
+                return;
+            }
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = Directory.Exists(targetPath) ? $"\"{targetPath}\"" : $"/select,\"{targetPath}\"",
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            LogError($"[MODS] Could not open mod folder: {ex.Message}");
+            SendStatusMessage("error", $"Could not open folder: {ex.Message}");
+        }
+    }
+
     private void HandleOpenBundleFolder(string bundleName)
     {
         try
@@ -5595,12 +5733,13 @@ public partial class Form1
 
                 if (metadata.TryGetProperty("isEnabled", out _))
                 {
+                    bool addedToList = meta.IsEnabled && !_modManager.IsCreationInList(originalName);
                     _modManager.UpdateModMetadata(originalName, meta);
                     var bundleKeys = _modManager.GetBundlePresetKeys(originalName);
                     if (meta.IsEnabled && bundleKeys.Count > 0)
                     {
                         AddImportedKeysToActivePreset(bundleKeys, markEnabled: true);
-                        PlaceImportedModsWithSetting(bundleKeys);
+                        PlaceImportedModsWithSetting(bundleKeys, addedToList);
                     }
                     // Creations only live in the shared Bundles folder until deploy copies
                     // them into the current platform Data and writes the archive list.
@@ -6895,47 +7034,23 @@ public partial class Form1
             }
             catch { /* keep source */ }
 
-            HkxAnimationReader.BodyHit body = HkxAnimationReader.ResolveActorBody(entryPath, resolveContext, anim.Bones, LogActivity);
-            modelStatus = body.Status ?? "not_found";
-            modelPath = body.Path ?? "";
-            if (body.Ok && body.Bytes != null)
+            HkxAnimationReader.ActorModel model = HkxAnimationReader.LoadActorModel(entryPath, resolveContext, anim, LogActivity);
+            modelStatus = model.Status ?? "not_found";
+            modelPath = model.Path ?? "";
+            if (model.Status == "ok")
             {
-                string meshContext = !string.IsNullOrWhiteSpace(body.Context) ? body.Context : resolveContext;
-                NifMeshReader.Result mesh = NifMeshReader.ReadSkinned(body.Bytes, meshContext, LogActivity);
-                if (mesh.Ok && mesh.Shapes.Count > 0)
+                foreach (NifMeshReader.Shape shape in model.Shapes)
+                    shapes.Add(PackPreviewShape(shape));
+                foreach (byte[] png in model.TexturePngs)
+                    textures.Add("data:image/png;base64," + Convert.ToBase64String(png));
+                if (model.Bounds != null)
                 {
-                    HkxAnimationReader.RemapSkinToSkeleton(mesh, anim.Bones);
-                    foreach (NifMeshReader.Shape shape in mesh.Shapes)
-                    {
-                        shapes.Add(new
-                        {
-                            name = shape.Name,
-                            material = shape.Material,
-                            positions = ToBase64(shape.Positions),
-                            normals = shape.Normals == null ? null : ToBase64(shape.Normals),
-                            uvs = shape.Uvs == null ? null : ToBase64(shape.Uvs),
-                            indices = ToBase64(shape.Indices),
-                            joints = shape.Joints == null ? null : ToBase64(shape.Joints),
-                            weights = shape.Weights == null ? null : ToBase64(shape.Weights),
-                            texture = shape.Texture,
-                            textureStatus = shape.TextureStatus,
-                            texturePath = shape.TexturePath,
-                            textureFormat = shape.TextureFormat
-                        });
-                    }
-                    foreach (byte[] png in mesh.TexturePngs)
-                        textures.Add("data:image/png;base64," + Convert.ToBase64String(png));
-                    minX = mesh.MinX; minY = mesh.MinY; minZ = mesh.MinZ;
-                    maxX = mesh.MaxX; maxY = mesh.MaxY; maxZ = mesh.MaxZ;
-                    vertexCount = mesh.VertexCount;
-                    triangleCount = mesh.TriangleCount;
-                    skipped = mesh.Skipped;
-                    modelStatus = "ok";
+                    minX = model.Bounds[0]; minY = model.Bounds[1]; minZ = model.Bounds[2];
+                    maxX = model.Bounds[3]; maxY = model.Bounds[4]; maxZ = model.Bounds[5];
                 }
-                else if (modelStatus == "ok")
-                {
-                    modelStatus = "no_match";
-                }
+                vertexCount = model.VertexCount;
+                triangleCount = model.TriangleCount;
+                skipped = model.Skipped;
             }
         }
 
@@ -7500,25 +7615,33 @@ public partial class Form1
         }
 
         if (fbd.ShowDialog() == DialogResult.OK) {
-            if (target == "game") {
-                ApplyUserSelectedGamePath(
-                    fbd.SelectedPath,
-                    docsExplicitlyChanged: false,
-                    localExplicitlyChanged: false,
-                    stringsExplicitlyChanged: false);
+            string folder = fbd.SelectedPath;
+            bool ptsField = target is "ptsGame" or "ptsStrings";
+            bool gameField = target is "game" or "ptsGame";
+            bool stringsField = target is "strings" or "ptsStrings";
+            if ((gameField || stringsField) && ptsField != ActivePresetSlotIsPts) {
+                SetInactiveSteamBranchFolders(ptsField, gameField ? folder : null, stringsField ? folder : null);
+            }
+            else if (gameField) {
+                if (!ptsField || IsUsableSteamFolder(folder))
+                    ApplyUserSelectedGamePath(
+                        folder,
+                        docsExplicitlyChanged: false,
+                        localExplicitlyChanged: false,
+                        stringsExplicitlyChanged: false);
             }
             else if (target == "docs") {
-                documentsPath = fbd.SelectedPath;
+                documentsPath = folder;
                 if (_platformManager.CurrentPlatform == GamePlatform.Steam) steamDocsPath = documentsPath;
                 else xboxDocsPath = documentsPath;
             }
             else if (target == "localAppData") {
-                localAppDataPath = fbd.SelectedPath;
+                localAppDataPath = folder;
                 if (_platformManager.CurrentPlatform == GamePlatform.Steam) steamLocalPath = localAppDataPath;
                 else xboxLocalPath = localAppDataPath;
             }
-            else if (target == "strings") {
-                stringsPath = fbd.SelectedPath;
+            else if (stringsField) {
+                stringsPath = folder;
                 if (_platformManager.CurrentPlatform == GamePlatform.Steam && _platformManager.IsPts) ptsStringsPath = stringsPath;
                 else if (_platformManager.CurrentPlatform == GamePlatform.Steam) steamStringsPath = stringsPath;
                 else xboxStringsPath = stringsPath;
@@ -9149,6 +9272,7 @@ public partial class Form1
             _modManager.InvalidateModsListCache();
             RestoreIniSnapshot(switchingToPts);
             LoadModPresetsForBranch(switchingToPts);
+            RepairUnsafeArchiveNames();
             EnsureAllPrefsIniWritable();
 
             if (virtualModMode)
@@ -9344,6 +9468,7 @@ public partial class Form1
             int hydrated = _modManager.EnsureManagedStagingHydrated();
             LogActivity($"[SETTINGS] Platform switched to {_platformManager.GetPlatformLabel()} with VirtualModMode enabled. Platform staging hydration copied {hydrated} files.");
         }
+        RepairUnsafeArchiveNames();
         LogActivity($"[SETTINGS] Platform switched to {_platformManager.GetGameLabel()}. GamePath: {gamePath}");
         SaveSettings();
         SendDataToWeb();
@@ -9451,50 +9576,19 @@ public partial class Form1
         {
             if (writeIni) _configManager.UpdateBothInis(section, iniKey, iniVal, onlyCustom: true);
         }
-        void WriteCustomIniIfExists(string section, string iniKey, string iniVal)
+        int? WriteFovCustom(string iniKey, string iniVal)
         {
-            if (writeIni) _configManager.UpdateCustomIniKeyIfExists(section, iniKey, iniVal);
+            if (!float.TryParse(iniVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float fovF))
+                return null;
+            if (writeIni) _configManager.SaveCustomFov(iniKey, iniVal);
+            return (int)Math.Round(fovF);
         }
-        int? WriteFovCustomIfSafe(string section, string iniKey, string iniVal)
-        {
-            if (!writeIni) return int.TryParse(iniVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedOnly) ? parsedOnly : null;
-            string customPath = Path.Combine(documentsPath, $"{AppPaths.IniPrefix}Custom.ini");
-            string? existing = _configManager.ReadIniValue(customPath, section, iniKey);
-            if (float.TryParse(existing, NumberStyles.Float, CultureInfo.InvariantCulture, out float existingF)
-                && float.TryParse(iniVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float incomingF)
-                && existingF > incomingF
-                && incomingF <= 120f)
-            {
-                LogActivity($"[FOV] Preserved Custom.ini {iniKey}={existing} (ignored lower tweak value {iniVal}).");
-                _configManager.EnsureCustomFovStable();
-                return (int)Math.Round(existingF);
-            }
-            _configManager.UpdateCustomIniKeyIfExists(section, iniKey, iniVal);
-            _configManager.EnsureCustomFovStable();
-            if (float.TryParse(iniVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float writtenF))
-                return (int)Math.Round(writtenF);
-            return null;
-        }
-        int? WriteWorldFovCustomIfSafe(string displayedVal)
+        int? WriteWorldFovCustom(string displayedVal)
         {
             if (!float.TryParse(displayedVal, NumberStyles.Float, CultureInfo.InvariantCulture, out float displayedF))
                 return null;
-            if (!writeIni) return (int)Math.Round(displayedF);
-            string customPath = Path.Combine(documentsPath, $"{AppPaths.IniPrefix}Custom.ini");
-            string? existing = _configManager.ReadIniValue(customPath, "Display", "fDefaultWorldFOV");
-            if (float.TryParse(existing, NumberStyles.Float, CultureInfo.InvariantCulture, out float existingEngine))
-            {
-                float existingDisplayed = WorldFovEngineToDisplayed(existingEngine);
-                if (existingDisplayed > 120f && displayedF <= 120f && existingDisplayed > displayedF)
-                {
-                    LogActivity($"[FOV] Preserved Custom.ini fDefaultWorldFOV={existing} (in-game {existingDisplayed:0.#}; ignored lower tweak value {displayedVal}).");
-                    _configManager.EnsureCustomFovStable();
-                    return (int)Math.Round(existingDisplayed);
-                }
-            }
-            string engineVal = WorldFovDisplayedToEngine(displayedF).ToString("0.####", CultureInfo.InvariantCulture);
-            _configManager.UpdateCustomIniKeyIfExists("Display", "fDefaultWorldFOV", engineVal);
-            _configManager.EnsureCustomFovStable();
+            if (writeIni)
+                _configManager.SaveCustomFov("fDefaultWorldFOV", WorldFovDisplayedToEngine(displayedF).ToString("0.####", CultureInfo.InvariantCulture));
             return (int)Math.Round(displayedF);
         }
         void ScrubPipboyCrtFromPrefs()
@@ -9550,7 +9644,7 @@ public partial class Form1
                 break;
             case "fov":
                 {
-                    int? kept = WriteWorldFovCustomIfSafe(val);
+                    int? kept = WriteWorldFovCustom(val);
                     if (kept.HasValue) {
                         if (_platformManager.IsXbox()) xboxFov = kept.Value; else steamFov = kept.Value;
                     }
@@ -9558,7 +9652,7 @@ public partial class Form1
                 break;
             case "fov1st":
                 {
-                    int? kept1 = WriteFovCustomIfSafe("Display", "fDefault1stPersonFOV", val);
+                    int? kept1 = WriteFovCustom("fDefault1stPersonFOV", val);
                     if (kept1.HasValue) {
                         if (_platformManager.IsXbox()) xboxFov1st = kept1.Value; else steamFov1st = kept1.Value;
                     }
@@ -9566,7 +9660,7 @@ public partial class Form1
                 break;
             case "fovpipboy":
                 {
-                    int? keptPb = WriteFovCustomIfSafe("Display", "fPipboy1stFOV", val);
+                    int? keptPb = WriteFovCustom("fPipboy1stFOV", val);
                     if (keptPb.HasValue) {
                         if (_platformManager.IsXbox()) xboxFovPipboy = keptPb.Value; else steamFovPipboy = keptPb.Value;
                     }
@@ -10022,6 +10116,23 @@ public partial class Form1
         SendDataToWeb();
     }
 
+    private void RepairUnsafeArchiveNames()
+    {
+        try
+        {
+            if (IsGameRunning() || (virtualModMode && _modManager.HasPendingManagedArtifacts())) return;
+            foreach (var (from, to) in _modManager.RepairUnsafeArchiveNames())
+            {
+                ReplaceModKeyEverywhere(from, to);
+                RenameCreationInOtherBranchPresets(from, to, Array.Empty<(string, string)>());
+            }
+        }
+        catch (Exception ex)
+        {
+            LogError($"[MODS] Repairing archive names failed: {ex.Message}");
+        }
+    }
+
     private void ReplaceModKeyEverywhere(string oldKey, string newKey)
     {
         bool changed = false;
@@ -10056,7 +10167,10 @@ public partial class Form1
             if (oldNorm.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase))
                 oldNorm = oldNorm.Substring("Disabled/".Length);
             if (!string.Equals(norm, oldNorm, StringComparison.OrdinalIgnoreCase)) continue;
-            list[i] = disabled ? "Disabled/" + newKey : newKey;
+            string newNorm = (newKey ?? "").Replace('\\', '/').Trim();
+            if (newNorm.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase))
+                newNorm = newNorm.Substring("Disabled/".Length);
+            list[i] = disabled ? "Disabled/" + newNorm : newNorm;
             changed = true;
         }
         return changed;
@@ -10903,7 +11017,7 @@ public partial class Form1
   "staged_items": "Staged Items ({0})",
   "workspace_empty": "Workspace is Empty",
   "workspace_empty_hint": "Workspace is empty.",
-  "compression_default": "Default (Standard)",
+  "compression_default": "Standard",
   "create_bundle": "Create Ba2",
   "create_ba2_info_label": "About creating a Ba2",
   "create_ba2_info": "Combine loose mod files into one optimized BA2 archive (general and/or textures). Name the output, pick compression, then create it to stay under the mod limit and improve stability.",

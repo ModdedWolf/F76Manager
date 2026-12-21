@@ -721,6 +721,7 @@ public partial class ModManager
             string baseName = SanitizeLoosePackName(!string.IsNullOrWhiteSpace(displayName) ? displayName : meta.Name);
             if (string.IsNullOrWhiteSpace(baseName))
                 baseName = SanitizeLoosePackName(metaKey);
+            baseName = ArchiveNaming.ToSafeBaseName(baseName);
 
             var oldFiles = new List<string>();
             string outputDir;
@@ -986,6 +987,30 @@ public partial class ModManager
         return remove;
     }
 
+    /// <summary>The creation files the last mod list scan found, or null before the first scan.</summary>
+    internal string? ListedCreationFiles
+    {
+        get { lock (_modsListCacheLock) return _listedCreationFiles; }
+    }
+
+    /// <summary>The creation files on disk right now, in the same form as <see cref="ListedCreationFiles"/>.</summary>
+    internal static string CurrentCreationFiles() => JoinCreationFileNames(ReadCreationFileNames());
+
+    private static HashSet<string> ReadCreationFileNames()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var dir in AppPaths.CreationBundleDirectories())
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+            foreach (var path in Directory.GetFiles(dir, "*.ba2"))
+                names.Add(Path.GetFileName(path));
+        }
+        return names;
+    }
+
+    private static string JoinCreationFileNames(IEnumerable<string> names) =>
+        string.Join('|', names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+
     private static bool CreationFileExistsInAnyBundleFolder(string fileName)
     {
         foreach (var dir in AppPaths.CreationBundleDirectories())
@@ -1000,7 +1025,8 @@ public partial class ModManager
         Dictionary<string, ModMetadata> metadata,
         string oldKey,
         string newKey,
-        IReadOnlyList<(string From, string To)>? companionRenames)
+        IReadOnlyList<(string From, string To)>? companionRenames,
+        string? displayName = null)
     {
         if (string.IsNullOrWhiteSpace(oldKey) || string.IsNullOrWhiteSpace(newKey)) return false;
         if (!metadata.TryGetValue(oldKey, out var meta) || meta == null) return false;
@@ -1019,7 +1045,7 @@ public partial class ModManager
 
         metadata.Remove(oldKey);
         if (string.Equals(meta.Name, Path.GetFileNameWithoutExtension(NormalizeMetadataKey(oldKey)), StringComparison.OrdinalIgnoreCase))
-            meta.Name = Path.GetFileNameWithoutExtension(NormalizeMetadataKey(newKey));
+            meta.Name = displayName ?? Path.GetFileNameWithoutExtension(NormalizeMetadataKey(newKey));
         meta.Files = (meta.Files ?? new List<string>())
             .Select(f =>
             {
@@ -1036,7 +1062,7 @@ public partial class ModManager
         return true;
     }
 
-    private void RekeyCreationOnOtherBranch(string oldKey, string newKey, IReadOnlyList<(string From, string To)> companionRenames)
+    private void RekeyCreationOnOtherBranch(string oldKey, string newKey, IReadOnlyList<(string From, string To)> companionRenames, string? displayName = null)
     {
         if (AppPaths.IsXbox) return;
         string otherPath = AppPaths.GetModsMetadataFile(!AppPaths.IsPts);
@@ -1044,7 +1070,7 @@ public partial class ModManager
         try
         {
             var other = ReadMetadataFile(otherPath);
-            if (!RekeyCreationEntry(other, NormalizeMetadataKey(oldKey), NormalizeMetadataKey(newKey), companionRenames))
+            if (!RekeyCreationEntry(other, NormalizeMetadataKey(oldKey), NormalizeMetadataKey(newKey), companionRenames, displayName))
                 return;
             WriteMetadataFile(otherPath, other);
             _logger($"[MODS] Renamed {oldKey} to {newKey} on the other Steam branch too.");

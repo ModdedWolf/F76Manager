@@ -409,6 +409,40 @@ public class EspGlowTests
         Assert.Equal(0, painted[EspMaterialWriter.ZBufferTestOffset]);
     }
 
+    [Theory]
+    [InlineData("meshes/landscape/plants/bloodleaf01.nif", EspBuilder.ItemFacingOpacity)]
+    [InlineData("meshes/actors/deathclaw/deathclaw.nif", 0f)]
+    public void Rim_stays_visible_on_items_that_face_the_player(string mesh, float facing)
+    {
+        byte[] nif = EspMarkerFactory.CreateLightingFixture(
+            @"materials\setdressing\test.bgsm", "BSTriShape", skinRef: -1);
+        string work = Path.Combine(Path.GetTempPath(), "f76esp_rimfacing_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try
+        {
+            var written = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var look = new EspLook { Mode = "rim", Marker = "none" };
+            var outcome = EspBuilder.ProcessMesh(mesh, nif, look, work, written);
+            Assert.True(outcome.Ok, outcome.SkipReason);
+
+            byte[] bgem = File.ReadAllBytes(Path.Combine(work, Assert.Single(written)));
+            Assert.True(TryFindFalloffParams(bgem, out float start, out float stop, out float startOpacity, out float stopOpacity));
+            Assert.Equal(0.3f, start, 3);
+            Assert.Equal(0f, stop, 3);
+            Assert.Equal(facing, startOpacity, 3);
+            Assert.Equal(1f, stopOpacity, 3);
+
+            // Same texture and look in one pack: the item and the creature need their own material.
+            string other = facing > 0f ? "meshes/actors/test/test.nif" : "meshes/props/test.nif";
+            Assert.True(EspBuilder.ProcessMesh(other, nif, look, work, written).Ok);
+            Assert.Equal(2, written.Count);
+        }
+        finally
+        {
+            try { Directory.Delete(work, true); } catch { }
+        }
+    }
+
     [Fact]
     public void Marker_node_identity_shape_and_spin_blocks()
     {
@@ -2227,6 +2261,64 @@ public class EspGlowTests
         {
             EspBuilder.MeshBytesForTests = null;
             EspBuilder.MaterialBytesForTests = null;
+        }
+    }
+
+    [Fact]
+    public void Solid_and_hologram_detach_lighting_controllers_and_sequence_entries()
+    {
+        if (!TryGameRoot(out var gameRoot))
+            return;
+
+        byte[]? alien = BA2Utility.ReadEntryBytes(
+            Path.Combine(gameRoot, "Data", "SeventySix - Meshes.ba2"),
+            "meshes/atx/workshop/atx_playervendingstation_alien/atx_playervendingmachine_alien.nif");
+        if (alien == null)
+            return;
+
+        var links = EspNifWriter.ListShaderLinks(alien);
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var l in links)
+        {
+            if (l.ShaderType == "BSLightingShaderProperty" && !string.IsNullOrWhiteSpace(l.Material))
+                map[l.Material] = @"materials\f76manager\esp\h_test.bgem";
+        }
+        Assert.NotEmpty(map);
+
+        foreach (float? holo in new float?[] { null, 1.5f })
+        {
+            var edited = EspNifWriter.ApplyItemGlow(alien, map, "none", hologramScale: holo);
+            Assert.Null(edited.Error);
+            Assert.True(edited.ShadersConverted > 0);
+            Assert.True(EspNifWriter.TryValidate(edited.Bytes, out var err), err);
+            Assert.True(EspNifWriter.TryValidateGeometryShaderRefs(edited.Bytes, out err), err);
+
+            // Parse edited NIF and assert zero BSLightingShaderProperty*Controller blocks target a non-lighting shader,
+            // and zero NiControllerSequence ControlledBlocks reference BSLightingShaderProperty on converted shapes.
+            Assert.True(EspNifWriter.TryParseForTests(edited.Bytes, out var btypes, out var blocks, out var strings));
+            for (int i = 0; i < btypes.Length; i++)
+            {
+                if (btypes[i].StartsWith("BSLightingShaderProperty", StringComparison.Ordinal) &&
+                    btypes[i].EndsWith("Controller", StringComparison.Ordinal) &&
+                    blocks[i].Length >= 26)
+                {
+                    int tgt = BitConverter.ToInt32(blocks[i], 22);
+                    if (tgt >= 0 && tgt < btypes.Length)
+                        Assert.Equal("BSLightingShaderProperty", btypes[tgt]);
+                }
+                else if (btypes[i] == "NiControllerSequence" && blocks[i].Length >= 12 + 34)
+                {
+                    uint ncb = BitConverter.ToUInt32(blocks[i], 4);
+                    for (int c = 0; c < ncb; c++)
+                    {
+                        int off = 12 + c * 29;
+                        int ctrl = BitConverter.ToInt32(blocks[i], off + 4);
+                        if (ctrl >= 0 && ctrl < btypes.Length)
+                            Assert.False(btypes[ctrl].StartsWith("BSLightingShaderProperty", StringComparison.Ordinal),
+                                $"NiControllerSequence[{i}] still references lighting controller {ctrl}");
+                    }
+                }
+            }
         }
     }
 

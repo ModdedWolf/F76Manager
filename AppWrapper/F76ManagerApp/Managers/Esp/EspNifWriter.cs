@@ -11,7 +11,7 @@ namespace F76ManagerApp.Managers.Esp
     /// named by the block. Solid converts lighting shaders in place to effect
     /// shaders (NifSkope method). Outline keeps lighting and adds hard-edge lines.
     /// </summary>
-    public static class EspNifWriter
+    public static partial class EspNifWriter
     {
         private static readonly HashSet<string> GeometryTypes = new(StringComparer.Ordinal)
         {
@@ -50,6 +50,8 @@ namespace F76ManagerApp.Managers.Esp
         /// Solid: retarget each mapped shape's shader to BSEffectShaderProperty and
         /// a glow BGEM (including skinned shapes). Outline: keep lighting shaders
         /// and append a through-wall effect copy of each lit mesh.
+        /// Hologram: Solid plus scan lines and a flicker (<paramref name="hologramScale"/> is its brightness,
+        /// <paramref name="hologramSpeed"/> its speed compared to the game's).
         /// Optional beam / arrow / icon / letter sits above the mesh center.
         /// </summary>
         public static EditResult ApplyItemGlow(
@@ -76,11 +78,19 @@ namespace F76ManagerApp.Managers.Esp
             float? assembledTopZ = null,
             float? assembledMinZ = null,
             float? assembledAnchorX = null,
-            float? assembledAnchorY = null)
+            float? assembledAnchorY = null,
+            bool markerOnly = false,
+            EspImportedMesh? importedMarkers = null,
+            IReadOnlyList<List<MarkerShape>>? importedShapes = null,
+            IReadOnlyList<MarkerShape>? importedGlow = null,
+            EspLook? importedLook = null,
+            float? hologramScale = null,
+            float hologramSpeed = 1f)
         {
             if (nif == null || nif.Length < 64)
                 return new EditResult { Error = "NIF too small." };
-            if (materialMap == null || materialMap.Count == 0)
+            materialMap ??= new Dictionary<string, string>();
+            if (materialMap.Count == 0 && !markerOnly)
                 return new EditResult { Error = "No glow materials for this mesh." };
             if (!TryParse(nif, out uint bsVersion, out int blockCount, out var types, out var rawTypeIndex,
                     out var sizes, out var offsets, out var strings, out var groups,
@@ -124,7 +134,9 @@ namespace F76ManagerApp.Managers.Esp
                     originals.Add(old.Replace('\\', '/'));
             }
 
-            int converted = rimGlow
+            int converted = markerOnly
+                ? 0
+                : rimGlow
                 ? TryAddRimCopies(
                     nif, bsVersion, blockCount, types, rawTypeIndex, sizes, offsets, strings,
                     mapped, effectTypeIndex,
@@ -138,9 +150,19 @@ namespace F76ManagerApp.Managers.Esp
                         nif, bsVersion, blockCount, types, rawTypeIndex, sizes, offsets, strings,
                         mapped, effectTypeIndex,
                         blockBytes, rawList, typeList, newStrings, keptLighting);
+            if (hologramScale is { } holoScale && converted > 0)
+                ApplyHologram(bsVersion, blockCount, mapped, holoScale, hologramSpeed, blockBytes, rawList, typeList, newStrings);
 
             string kind = (markerKind ?? "").Trim().ToLowerInvariant();
             bool markerAttached = false;
+            if (importedMarkers != null && importedLook != null)
+            {
+                markerAttached = TryAppendImportedMarkers(
+                    blockBytes, rawList, typeList, newStrings, importedMarkers,
+                    importedShapes ?? Array.Empty<List<MarkerShape>>(),
+                    importedGlow ?? Array.Empty<MarkerShape>(),
+                    importedLook, attachFrame ?? EspAttachFrame.Xform.Identity);
+            }
             if (kind is "beam" or "arrow" or "icon" or "letter")
             {
                 string markerMat = string.IsNullOrWhiteSpace(markerMaterial)
@@ -403,7 +425,166 @@ namespace F76ManagerApp.Managers.Esp
                 converted++;
             }
 
+            if (converted > 0)
+            {
+                DetachConvertedLightingControllers(
+                    bsVersion, blockCount, convertShaders.Keys, blockBytes, rawList, typeList, newStrings);
+            }
+
             return converted;
+        }
+
+        /// <summary>
+        /// When a BSLightingShaderProperty is retyped in place to BSEffectShaderProperty,
+        /// any BSLightingShaderProperty*Controller targeting it — and any NiControllerSequence
+        /// ControlledBlock referencing it — must be detached, or Fallout 76 crashes writing
+        /// into a null lighting shader constant buffer when loading the mesh.
+        /// </summary>
+        private static void DetachConvertedLightingControllers(
+            uint bsVersion,
+            int blockCount,
+            IEnumerable<int> convertedShaderIndices,
+            List<byte[]> blockBytes,
+            List<ushort> rawList,
+            List<string> typeList,
+            List<string> strings)
+        {
+            var convertedSet = new HashSet<int>(convertedShaderIndices);
+            if (convertedSet.Count == 0)
+                return;
+
+            string TypeAt(int idx)
+            {
+                int ti = rawList[idx] & 0x7FFF;
+                return ti >= 0 && ti < typeList.Count ? typeList[ti] : "";
+            }
+
+            var convertedShapeNames = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < blockCount; i++)
+            {
+                if (!GeometryTypes.Contains(TypeAt(i)) ||
+                    !TryGetShaderRefOffset(blockBytes[i], bsVersion, out int shaderOff))
+                    continue;
+                int sref = BitConverter.ToInt32(blockBytes[i], shaderOff);
+                if (!convertedSet.Contains(sref))
+                    continue;
+                int nameIdx = BitConverter.ToInt32(blockBytes[i], 0);
+                if (nameIdx >= 0 && nameIdx < strings.Count && !string.IsNullOrEmpty(strings[nameIdx]))
+                    convertedShapeNames.Add(strings[nameIdx]);
+            }
+
+            var deadControllers = new HashSet<int>();
+            for (int i = 0; i < blockCount; i++)
+            {
+                string t = TypeAt(i);
+                if (!t.StartsWith("BSLightingShaderProperty", StringComparison.Ordinal) ||
+                    !t.EndsWith("Controller", StringComparison.Ordinal))
+                    continue;
+                var blk = blockBytes[i];
+                if (blk.Length < 26)
+                    continue;
+                int target = BitConverter.ToInt32(blk, 22);
+                if (!convertedSet.Contains(target))
+                    continue;
+
+                deadControllers.Add(i);
+                BitConverter.TryWriteBytes(blk.AsSpan(0, 4), -1);
+                ushort flags = BitConverter.ToUInt16(blk, 4);
+                BitConverter.TryWriteBytes(blk.AsSpan(4, 2), (ushort)(flags & ~0x0008));
+                BitConverter.TryWriteBytes(blk.AsSpan(22, 4), -1);
+            }
+
+            if (deadControllers.Count == 0 && convertedShapeNames.Count == 0)
+                return;
+
+            for (int i = 0; i < blockCount; i++)
+            {
+                if (deadControllers.Contains(i))
+                    continue;
+                string t = TypeAt(i);
+                if (!t.EndsWith("Controller", StringComparison.Ordinal))
+                    continue;
+                var blk = blockBytes[i];
+                if (blk.Length < 4)
+                    continue;
+                int next = BitConverter.ToInt32(blk, 0);
+                if (deadControllers.Contains(next))
+                    BitConverter.TryWriteBytes(blk.AsSpan(0, 4), -1);
+            }
+
+            const int ControlledBlockSize = 29;
+            for (int i = 0; i < blockCount; i++)
+            {
+                if (TypeAt(i) != "NiControllerSequence")
+                    continue;
+                var blk = blockBytes[i];
+                if (blk.Length < 12 + 34)
+                    continue;
+
+                uint numCb = BitConverter.ToUInt32(blk, 4);
+                long cbEndLong = 12L + (long)numCb * ControlledBlockSize;
+                if (cbEndLong > blk.Length - 30)
+                    continue;
+                int cbEnd = (int)cbEndLong;
+
+                int keptCount = 0;
+                var kept = new List<int>((int)numCb);
+                for (int c = 0; c < numCb; c++)
+                {
+                    int off = 12 + c * ControlledBlockSize;
+                    int ctrlRef = BitConverter.ToInt32(blk, off + 4);
+                    int nodeNameIdx = BitConverter.ToInt32(blk, off + 9);
+                    int propTypeIdx = BitConverter.ToInt32(blk, off + 13);
+                    int ctrlTypeIdx = BitConverter.ToInt32(blk, off + 17);
+
+                    string nodeName = nodeNameIdx >= 0 && nodeNameIdx < strings.Count ? strings[nodeNameIdx] : "";
+                    string propType = propTypeIdx >= 0 && propTypeIdx < strings.Count ? strings[propTypeIdx] : "";
+                    string ctrlType = ctrlTypeIdx >= 0 && ctrlTypeIdx < strings.Count ? strings[ctrlTypeIdx] : "";
+
+                    bool isDead = deadControllers.Contains(ctrlRef)
+                        || (convertedShapeNames.Contains(nodeName)
+                            && (propType == "BSLightingShaderProperty"
+                                || ctrlType.StartsWith("BSLightingShaderProperty", StringComparison.Ordinal)));
+                    if (!isDead)
+                    {
+                        kept.Add(off);
+                        keptCount++;
+                    }
+                }
+
+                if (keptCount == numCb)
+                    continue;
+
+                int tailLen = blk.Length - cbEnd;
+                var rebuilt = new byte[12 + keptCount * ControlledBlockSize + tailLen];
+                Buffer.BlockCopy(blk, 0, rebuilt, 0, 12);
+                BitConverter.TryWriteBytes(rebuilt.AsSpan(4, 4), (uint)keptCount);
+                for (int k = 0; k < keptCount; k++)
+                    Buffer.BlockCopy(blk, kept[k], rebuilt, 12 + k * ControlledBlockSize, ControlledBlockSize);
+                Buffer.BlockCopy(blk, cbEnd, rebuilt, 12 + keptCount * ControlledBlockSize, tailLen);
+                blockBytes[i] = rebuilt;
+            }
+        }
+
+        internal static bool TryParseForTests(byte[] nif, out string[] blockTypes, out byte[][] blocks, out string[] strings)
+        {
+            blockTypes = Array.Empty<string>();
+            blocks = Array.Empty<byte[]>();
+            strings = Array.Empty<string>();
+            if (!TryParse(nif, out _, out int blockCount, out var types, out var rawTypeIndex,
+                    out var sizes, out var offsets, out strings, out _, out _, out _, out _))
+                return false;
+            blockTypes = new string[blockCount];
+            blocks = new byte[blockCount][];
+            for (int i = 0; i < blockCount; i++)
+            {
+                int ti = rawTypeIndex[i] & 0x7FFF;
+                blockTypes[i] = ti >= 0 && ti < types.Length ? types[ti] : "";
+                var slice = new byte[sizes[i]];
+                Buffer.BlockCopy(nif, offsets[i], slice, 0, sizes[i]);
+                blocks[i] = slice;
+            }
+            return true;
         }
 
         /// <summary>
@@ -2321,10 +2502,11 @@ namespace F76ManagerApp.Managers.Esp
 
         /// <summary>
         /// Attach a Z-axis spin to <paramref name="spinNodeIndex"/> (the identity
-        /// <c>esp_spin</c> child under <c>esp_marker</c>). Period is 4 seconds.
+        /// <c>esp_spin</c> child under <c>esp_marker</c>). A negative time turns the other way.
         /// </summary>
         private static bool TryAttachMarkerSpin(
-            List<byte[]> blocks, List<ushort> rawList, List<string> typeList, int spinNodeIndex)
+            List<byte[]> blocks, List<ushort> rawList, List<string> typeList, int spinNodeIndex,
+            float seconds = MarkerSpinSeconds)
         {
             if (spinNodeIndex < 0 || spinNodeIndex >= blocks.Count) return false;
 
@@ -2335,8 +2517,8 @@ namespace F76ManagerApp.Managers.Esp
             int dataType = IndexOfType(typeList, "NiTransformData");
             if (dataType < 0) { dataType = typeList.Count; typeList.Add("NiTransformData"); }
 
-            const float period = 4f;
-            const float twoPi = MathF.PI * 2f;
+            float period = Math.Abs(seconds);
+            float fullTurn = MathF.CopySign(MathF.PI * 2f, seconds);
 
             int ctrlIndex = blocks.Count;
             int interpIndex = ctrlIndex + 1;
@@ -2376,7 +2558,7 @@ namespace F76ManagerApp.Managers.Esp
             bw.Write(4u); // XYZ_ROTATION_KEY
             WriteQuadraticAxis(bw, period, 0f, 0f); // X
             WriteQuadraticAxis(bw, period, 0f, 0f); // Y
-            WriteQuadraticAxis(bw, period, 0f, twoPi); // Z
+            WriteQuadraticAxis(bw, period, 0f, fullTurn); // Z
             bw.Write(0u); // translations
             bw.Write(0u); // scales
             blocks.Add(ms.ToArray());
@@ -3563,7 +3745,12 @@ namespace F76ManagerApp.Managers.Esp
                     blockOffset[i] = cursor;
                     cursor += blockSizes[i];
                 }
-                if (cursor > file.Length) return false;
+                if (cursor > file.Length)
+                {
+                    if (!TryFixShaderSizes(file, pos, types, rawTypeIndex, strings, blockSizes, blockOffset))
+                        return false;
+                    cursor = blockOffset[blockCount - 1] + blockSizes[blockCount - 1];
+                }
 
                 // Everything after the last block is the footer (root count + roots).
                 int footerLen = file.Length - cursor;

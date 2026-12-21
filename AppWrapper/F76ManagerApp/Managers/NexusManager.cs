@@ -665,6 +665,7 @@ public class NexusManager : IDisposable
 
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             var root = doc.RootElement;
+            UpdateCachedProfileFromValidate(root);
             bool premium = ReadPremiumFlag(root);
             _cachedIsPremium = premium;
             _premiumCheckedUtc = DateTime.UtcNow;
@@ -691,6 +692,18 @@ public class NexusManager : IDisposable
         return false;
     }
 
+    private string _cachedUsername = "";
+    public string CachedUsername => _cachedUsername;
+
+    private void UpdateCachedProfileFromValidate(JsonElement root)
+    {
+        if (root.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String)
+        {
+            string val = (nameEl.GetString() ?? "").Trim();
+            if (!string.IsNullOrEmpty(val)) _cachedUsername = val;
+        }
+    }
+
     public async Task<bool> ValidateSessionAsync()
     {
         if (!IsAuthenticated) return false;
@@ -698,7 +711,19 @@ public class NexusManager : IDisposable
         try
         {
             var response = await _client.GetAsync($"{BASE_URL}/users/validate.json");
-            if (response.IsSuccessStatusCode) return true;
+            if (response.IsSuccessStatusCode)
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                    var root = doc.RootElement;
+                    UpdateCachedProfileFromValidate(root);
+                    _cachedIsPremium = ReadPremiumFlag(root);
+                    _premiumCheckedUtc = DateTime.UtcNow;
+                }
+                catch { }
+                return true;
+            }
             if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized) return false;
             return true;
         }

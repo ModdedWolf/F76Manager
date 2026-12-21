@@ -20,452 +20,567 @@ import {
     getConfigEditorFont
 } from '../utils/configEditorFont.js';
 
+const LANGUAGES = [
+    ['en-US', 'English'], ['fr-FR', 'Français'], ['de-DE', 'Deutsch'], ['es-ES', 'Español'],
+    ['it-IT', 'Italiano'], ['pl-PL', 'Polski'], ['ru-RU', 'Русский'], ['zh-CN', '简体中文'],
+    ['zh-TW', '繁體中文'], ['ja-JP', '日本語'], ['ko-KR', '한국어'], ['pt-BR', 'Português (Brasil)']
+];
+
+const toggle = (key, id, labelKey) => ({ type: 'toggle', key, id, labelKey, descKey: `${labelKey}_desc` });
+const path = (key, id, labelKey, descKey, target, picker = 'folder') => ({ type: 'path', key, id, labelKey, descKey, target, picker });
+const action = (name, labelKey, descKey, icon, extra = {}) => ({ type: 'action', name, labelKey, descKey, icon, ...extra });
+
+// Each page is one entry in the left menu. `flat` pages have no sub-options. `menu` groups
+// several sections under one sub-option; without it every section is its own sub-option.
+const PAGES = [
+    {
+        id: 'preferences', labelKey: 'manager_preferences', icon: 'sliders-horizontal',
+        sections: [
+            { id: 'appearance', labelKey: 'settings_sub_appearance', items: [
+                toggle('uiAnimations', 'animations-toggle', 'ui_animations'),
+                toggle('platformBadgeGlow', 'platform-glow-toggle', 'platform_badge_glow'),
+                toggle('hideKofi', 'hide-kofi-toggle', 'hide_kofi')
+            ] },
+            { id: 'windows', labelKey: 'settings_sub_windows', items: [
+                toggle('minimizeToTray', 'tray-toggle', 'minimize_to_tray'),
+                toggle('logsPopoutReopenOnLaunch', 'logs-reopen-toggle', 'logs_popout_reopen'),
+                toggle('logsPopoutKeepOpen', 'logs-keep-open-toggle', 'logs_popout_keep_open')
+            ] },
+            { id: 'mods', labelKey: 'settings_sub_mods', items: [
+                {
+                    type: 'select', key: 'importModPlacement', id: 'import-mod-placement-select',
+                    labelKey: 'import_mod_placement_label', descKey: 'import_mod_placement_desc',
+                    options: () => ['top', 'bottom', 'random'].map(v => [v, window._t(`import_mod_placement_${v}`)])
+                },
+                toggle('ignoreArchiveIniFiles', 'ignore-archive-ini-toggle', 'ignore_archive_ini'),
+                toggle('autoForceDeploy', 'auto-force-toggle', 'auto_conflict_override'),
+                toggle('confirmBeforeDeleteMod', 'confirm-delete-mod-toggle', 'confirm_before_delete_mod')
+            ] },
+            { id: 'updates', labelKey: 'settings_sub_updates', items: [
+                toggle('confirmBeforeRemoveOldModOnUpdate', 'confirm-remove-old-mod-toggle', 'confirm_before_remove_old_mod_on_update'),
+                toggle('updateModsInAllPresets', 'update-all-presets-toggle', 'update_mods_in_all_presets')
+            ] },
+            { id: 'game', labelKey: 'settings_sub_game', items: [
+                toggle('virtualModMode', 'virtual-mod-mode-toggle', 'virtual_mod_mode'),
+                toggle('syncPlatforms', 'sync-platforms-toggle', 'sync_platforms'),
+                {
+                    type: 'select', key: 'archiveKeyName', id: 'archive-key-select',
+                    labelKey: 'archive_key_label', descKey: 'archive_key_desc',
+                    options: () => [
+                        ['auto', window._t('archive_key_auto')],
+                        ['sResourceArchive2List', 'sResourceArchive2List'],
+                        ['sResourceIndexFileList', 'sResourceIndexFileList']
+                    ]
+                }
+            ] },
+            { id: 'editor', labelKey: 'settings_sub_editor', items: [
+                {
+                    type: 'select', key: 'configEditorFontFamily', id: 'config-editor-font-family',
+                    labelKey: 'config_editor_font_family', descKey: 'config_editor_font_family_desc',
+                    options: () => CONFIG_EDITOR_FONT_FAMILIES.map(f => [f.id, configEditorFontFamilyLabel(f)])
+                },
+                {
+                    type: 'number', key: 'configEditorFontSize', id: 'config-editor-font-size',
+                    labelKey: 'config_editor_font_size', descKey: 'config_editor_font_size_desc'
+                },
+                toggle('configEditorSpellCheck', 'config-spellcheck-toggle', 'config_editor_spellcheck'),
+                toggle('configEditorKeepOpen', 'config-keep-open-toggle', 'config_editor_keep_open')
+            ] }
+        ]
+    },
+    {
+        id: 'paths', labelKey: 'install_paths', icon: 'map-pin', flat: true,
+        sections: [
+            { id: 'folders', labelKey: 'settings_group_folders', items: [
+                path('gamePath', 'game-path-input', 'game_path', 'game_path_placeholder', 'game'),
+                path('ptsGamePath', 'pts-game-path-input', 'pts_game_path', 'pts_game_path_desc', 'ptsGame'),
+                path('documentsPath', 'docs-path-input', 'documents_path', 'docs_path_placeholder', 'docs'),
+                path('localAppDataPath', 'local-appdata-path-input', 'local_appdata_path', 'local_appdata_path_placeholder', 'localAppData'),
+                path('stringsPath', 'strings-path-input', 'strings_path', 'strings_path_placeholder', 'strings'),
+                path('ptsStringsPath', 'pts-strings-path-input', 'pts_strings_path', 'pts_strings_path_desc', 'ptsStrings')
+            ] },
+            { id: 'tools', labelKey: 'settings_group_tools', items: [
+                path('sevenZipPath', 'seven-zip-path-input', 'seven_zip_path', 'seven_zip_path_placeholder', 'sevenZipExe', 'file'),
+                path('rarExtractorPath', 'rar-tool-path-input', 'rar_tool_path', 'rar_tool_path_placeholder', 'rarToolExe', 'file')
+            ] }
+        ]
+    },
+    {
+        id: 'keybinds', labelKey: 'shortcuts_hint_title', icon: 'keyboard', flat: true,
+        sections: [
+            { id: 'keys', labelKey: 'shortcuts_hint_title', items: KEYBIND_DEFINITIONS.map(d => ({ type: 'keybind', bind: d.id, labelKey: d.labelKey })) }
+        ]
+    },
+    {
+        id: 'advanced', labelKey: 'advanced_maintenance', icon: 'wrench',
+        menu: [['backups', 'settings_sub_backups'], ['transfer', 'settings_sub_transfer']],
+        sections: [
+            { id: 'create', menu: 'backups', labelKey: 'settings_group_create_backups', items: [
+                action('backup-all', 'backup_all', 'backup_all_desc', 'layers'),
+                action('backup-ini', 'backup_inis', 'backup_inis_desc', 'copy'),
+                action('backup-mods', 'backup_mods', 'backup_mods_desc', 'archive'),
+                action('backup-configs', 'backup_configs', 'backup_configs_desc', 'file-text')
+            ] },
+            { id: 'restore', menu: 'backups', labelKey: 'backups_panel_title', items: [
+                { type: 'backups', labelKey: 'backups_panel_title', descKey: 'backups_panel_desc' }
+            ] },
+            { id: 'cleanup', menu: 'backups', labelKey: 'settings_group_cleanup', items: [
+                action('clear-cache', 'clear_cache', 'clear_cache_desc', 'eraser'),
+                action('reset-config', 'reset_config', 'reset_config_desc', 'history', { danger: true }),
+                action('delete-all-backups', 'delete_all_backups', 'delete_all_backups_desc', 'trash-2', { danger: true, buttonKey: 'settings_delete_all' })
+            ] },
+            { id: 'transfer', labelKey: 'settings_sub_transfer', items: [
+                action('transfer-to-other', 'transfer_mods_to_other', 'transfer_mods_to_other_desc', 'upload', { buttonKey: 'transfer_mods_ok' }),
+                action('transfer-from-other', 'transfer_mods_from_other', 'transfer_mods_from_other_desc', 'download', { buttonKey: 'settings_import_mods' })
+            ] }
+        ]
+    }
+];
+
+// The top bar is always on screen. It is listed here so the search box can find it too.
+const TOP_BAR = {
+    id: 'top', labelKey: 'settings_top_bar',
+    sections: [
+        { id: 'top', labelKey: 'settings_top_bar', items: [
+            { type: 'select', key: 'language', id: 'settings-search-language', labelKey: 'ui_language_label', options: () => LANGUAGES },
+            { type: 'theme', key: 'uiTheme', id: 'settings-search-theme', labelKey: 'ui_theme_label' },
+            { type: 'nexus', labelKey: 'nexus_connection' }
+        ] }
+    ]
+};
+
+const THEME_ACTIONS = [
+    ['theme-creator', 'palette', 'theme_creator'],
+    ['theme-import', 'download', 'theme_import'],
+    ['theme-folder', 'folder-open', 'theme_open_folder'],
+    ['theme-reload', 'refresh-cw', 'theme_reload']
+];
+
+const HOST_DEFAULTS = {
+    language: 'en-US',
+    minimizeToTray: false,
+    uiAnimations: true,
+    hideKofi: false,
+    platformBadgeGlow: true,
+    syncPlatforms: true,
+    autoForceDeploy: false,
+    ignoreArchiveIniFiles: false,
+    virtualModMode: false,
+    configEditorSpellCheck: false,
+    configEditorKeepOpen: true,
+    confirmBeforeDeleteMod: false,
+    confirmBeforeRemoveOldModOnUpdate: false,
+    updateModsInAllPresets: false,
+    logsPopoutReopenOnLaunch: true,
+    logsPopoutKeepOpen: false,
+    importModPlacement: 'top',
+    archiveKeyName: 'auto'
+};
+
+const ALL_ITEMS = [TOP_BAR, ...PAGES].flatMap(page =>
+    page.sections.flatMap(section => section.items.map(item => ({ item, section, page }))));
+const PATH_ITEMS = ALL_ITEMS.map(x => x.item).filter(item => item.type === 'path');
+// These show the Steam or Xbox folders, whichever is active. The PTS folders are always the same.
+const PLATFORM_PATH_KEYS = new Set(['gamePath', 'documentsPath', 'localAppDataPath', 'stringsPath']);
+const LIVE_PREVIEW_KEYS = ['uiAnimations', 'hideKofi', 'platformBadgeGlow'];
+const NEW_BACKUP_MS = 5 * 60 * 1000;
+
+const pageById = (id) => PAGES.find(p => p.id === id) || PAGES[0];
+const menuOf = (page) => page.flat ? [] : page.menu || page.sections.map(s => [s.id, s.labelKey]);
+const subOf = (page, section) => page.flat ? '' : section.menu || section.id;
+const label = (key) => String(window._t(key) ?? '').replace(/[\s:：]+$/, '');
+const desc = (key) => {
+    const text = key ? window._t(key) : '';
+    return text && text !== key ? text : '';
+};
+const icon = (name) => `<i data-lucide="${name}"></i>`;
+const optionsHtml = (options, value) => options.map(([v, text]) =>
+    `<option value="${escapeAttr(v)}" ${v === value ? 'selected' : ''}>${escapeHtml(text)}</option>`).join('');
+
 export class Settings {
     constructor() {
         this.activeTab = 'preferences';
+        this.activeSub = '';
+        this.searchQuery = '';
+        this.openPages = new Set(['preferences']);
+        this.searchClosedPages = new Set();
         this.backups = [];
         this.backupListFilter = null;
         this.backupSearchQuery = '';
         this.backupPreview = null;
         this.backupPreviewId = null;
         this.backupPreviewLoading = false;
+        this._backupsLoaded = false;
+        this._backupBaseline = null;
+        this._newBackups = new Map();
+        this._draft = {};
+        this._savedDraft = null;
         this._keybindDraft = null;
         this._keybindCaptureAbort = null;
     }
-    static PATHS = [
-        { id: 'game-path-input', labelKey: 'game_path', placeholderKey: 'game_path_placeholder', target: 'game', key: 'gamePath' },
-        { id: 'docs-path-input', labelKey: 'documents_path', placeholderKey: 'docs_path_placeholder', target: 'docs', key: 'documentsPath' },
-        { id: 'local-appdata-path-input', labelKey: 'local_appdata_path', placeholderKey: 'local_appdata_path_placeholder', target: 'localAppData', key: 'localAppDataPath' },
-        { id: 'strings-path-input', labelKey: 'strings_path', placeholderKey: 'strings_path_placeholder', target: 'strings', key: 'stringsPath' },
-        { id: 'seven-zip-path-input', labelKey: 'seven_zip_path', placeholderKey: 'seven_zip_path_placeholder', target: 'sevenZipExe', key: 'sevenZipPath', picker: 'file' },
-        { id: 'rar-tool-path-input', labelKey: 'rar_tool_path', placeholderKey: 'rar_tool_path_placeholder', target: 'rarToolExe', key: 'rarExtractorPath', picker: 'file' },
-    ];
 
-    static TOGGLES = [
-        { id: 'tray-toggle', labelKey: 'minimize_to_tray', key: 'minimizeToTray' },
-        { id: 'animations-toggle', labelKey: 'ui_animations', key: 'uiAnimations' },
-        { id: 'hide-kofi-toggle', labelKey: 'hide_kofi', key: 'hideKofi' },
-        { id: 'platform-glow-toggle', labelKey: 'platform_badge_glow', key: 'platformBadgeGlow' },
-        { id: 'sync-platforms-toggle', labelKey: 'sync_platforms', key: 'syncPlatforms' },
-        { id: 'auto-force-toggle', labelKey: 'auto_conflict_override', key: 'autoForceDeploy' },
-        { id: 'ignore-archive-ini-toggle', labelKey: 'ignore_archive_ini', key: 'ignoreArchiveIniFiles' },
-        { id: 'virtual-mod-mode-toggle', labelKey: 'virtual_mod_mode', key: 'virtualModMode' },
-        { id: 'config-spellcheck-toggle', labelKey: 'config_editor_spellcheck', key: 'configEditorSpellCheck' },
-        { id: 'config-keep-open-toggle', labelKey: 'config_editor_keep_open', key: 'configEditorKeepOpen' },
-        { id: 'confirm-delete-mod-toggle', labelKey: 'confirm_before_delete_mod', key: 'confirmBeforeDeleteMod' },
-        { id: 'confirm-remove-old-mod-toggle', labelKey: 'confirm_before_remove_old_mod_on_update', key: 'confirmBeforeRemoveOldModOnUpdate' },
-        { id: 'update-all-presets-toggle', labelKey: 'update_mods_in_all_presets', key: 'updateModsInAllPresets' },
-        { id: 'logs-reopen-toggle', labelKey: 'logs_popout_reopen', key: 'logsPopoutReopenOnLaunch' },
-        { id: 'logs-keep-open-toggle', labelKey: 'logs_popout_keep_open', key: 'logsPopoutKeepOpen' },
-    ];
+    /* ---- Values: what the host has saved, plus edits that are not saved yet ---- */
 
-    render(data) {
-        const ms = data ? (data.managerSettings || {}) : {};
-        const hasNexus = !!ms.nexusLoggedIn;
-        const editorFont = getConfigEditorFont(ms);
+    _managerSettings() {
+        return window.app?.realData?.managerSettings || {};
+    }
 
-        const t = (k) => window._t(k);
+    _hostValue(key, ms) {
+        if (key === 'configEditorFontSize') return getConfigEditorFont(ms).size;
+        if (key === 'configEditorFontFamily') return getConfigEditorFont(ms).family;
+        return ms?.[key] ?? HOST_DEFAULTS[key] ?? '';
+    }
 
-        const pathsHtml = Settings.PATHS.map(p => `
-            <div class="tweak-item" style="flex-direction: column; align-items: flex-start; gap: 8px;">
-                <div class="tweak-label">${t(p.labelKey)}</div>
-                <div class="path-input-group" style="width: 100%;">
-                    <input type="text" value="${ms[p.key] || ''}" id="${p.id}" placeholder="${t(p.placeholderKey)}">
-                    <button class="icon-btn-sm browse-btn" data-target="${p.target}" data-picker="${p.picker || 'folder'}" title="Browse">
-                        <i data-lucide="${p.picker === 'file' ? 'file-search' : 'folder-open'}"></i>
-                    </button>
-                </div>
-            </div>
-        `).join('');
+    _value(key, ms) {
+        return key in this._draft ? this._draft[key] : this._hostValue(key, ms);
+    }
 
-        const toggleDefaults = {
-            minimizeToTray: false,
-            uiAnimations: true,
-            hideKofi: false,
-            platformBadgeGlow: true,
-            syncPlatforms: true,
-            autoForceDeploy: false,
-            ignoreArchiveIniFiles: false,
-            virtualModMode: false,
-            configEditorSpellCheck: false,
-            configEditorKeepOpen: true,
-            confirmBeforeDeleteMod: false,
-            confirmBeforeRemoveOldModOnUpdate: false,
-            updateModsInAllPresets: false,
-            logsPopoutReopenOnLaunch: true,
-            logsPopoutKeepOpen: false
-        };
+    // A picked theme is applied right away, so the applied theme is the unsaved value.
+    _themeState(ms) {
+        const options = getThemeOptionsForSettings(ms, { followApplied: true });
+        const id = options.find(o => o.selected)?.id || '';
+        const saved = ms?.uiTheme || DEFAULT_UI_THEME;
+        return { options, id, unsaved: !!id && id !== saved && options.some(o => o.id === saved) };
+    }
 
-        const togglesHtml = Settings.TOGGLES.map(p => {
-            const val = ms[p.key];
-            const checked = val !== undefined ? val : toggleDefaults[p.key];
-            const descKey = `${p.labelKey}_desc`;
-            const desc = window._t(descKey);
-            const descHtml = (desc && desc !== descKey) ? desc : '';
+    _themeOptions(ms) {
+        return this._themeState(ms).options.map(o => [o.id, o.isUser ? o.displayName || o.id : window._t(o.labelKey)]);
+    }
+
+    _unsavedCount(ms) {
+        const bindings = this._keybindDraft || getKeybinds(ms);
+        const saved = normalizeKeybinds(ms?.keybinds);
+        return Object.keys(this._draft).length
+            + KEYBIND_DEFINITIONS.filter(d => bindings[d.id] !== saved[d.id]).length
+            + (this._themeState(ms).unsaved ? 1 : 0);
+    }
+
+    // Drops edits the host has now saved, or replaced with a picked folder or another platform.
+    _syncDraft(data) {
+        const ms = data?.managerSettings || {};
+        const last = this._lastAppliedManagerSettings;
+        const platformChanged = this._lastAppliedPlatform !== undefined && data?.platform !== this._lastAppliedPlatform;
+
+        for (const [key, value] of Object.entries(this._draft)) {
+            const host = this._hostValue(key, ms);
+            const picked = last && PATH_ITEMS.some(p => p.key === key) && this._hostValue(key, last) !== host;
+            const otherPlatform = platformChanged && PLATFORM_PATH_KEYS.has(key);
+            const saved = this._savedDraft && this._savedDraft[key] === value;
+            if (value === host || picked || otherPlatform || saved) delete this._draft[key];
+        }
+
+        this._savedDraft = null;
+        this._lastAppliedManagerSettings = { ...ms };
+        this._lastAppliedPlatform = data?.platform;
+        return platformChanged;
+    }
+
+    _applyLiveOverrides() {
+        if (!window.app) return;
+        window.app._liveSettingOverrides = Object.fromEntries(
+            LIVE_PREVIEW_KEYS.filter(k => k in this._draft).map(k => [k, this._draft[k]]));
+        window.app.applyLiveUiSettings?.();
+    }
+
+    _edit(key, value) {
+        const ms = this._managerSettings();
+        if (key === 'uiTheme') {
+            applyUiTheme(value);
+        } else if (key === 'ignoreArchiveIniFiles') {
+            // This toggle must take effect right away, not only after Save Changes.
+            ms[key] = value;
+            window.chrome.webview.postMessage({ type: 'UPDATE_SETTING', key, value });
+        } else if (value === this._hostValue(key, ms)) {
+            delete this._draft[key];
+        } else {
+            this._draft[key] = value;
+        }
+        if (LIVE_PREVIEW_KEYS.includes(key)) this._applyLiveOverrides();
+        this._updateSaveButton();
+    }
+
+    saveSettings() {
+        const ms = this._managerSettings();
+        // Only changed settings are sent; the host leaves everything else as it is.
+        const settings = { ...this._draft };
+        const theme = this._themeState(ms);
+        if (theme.unsaved) settings.uiTheme = theme.id;
+        settings.keybinds = this._keybindDraft || getKeybinds(ms);
+        saveKeybindsLocal(settings.keybinds);
+        this._savedDraft = { ...this._draft };
+        window.chrome.webview.postMessage({ type: 'SAVE_MANAGER_SETTINGS', settings });
+        if (window.app) {
+            Object.assign(ms, window.app._liveSettingOverrides || {});
+            window.app._liveSettingOverrides = {};
+            window.app.applyLiveUiSettings();
+        }
+    }
+
+    /* ---- Search ---- */
+
+    _searchWords() {
+        return this.searchQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    }
+
+    _itemText(item, ms) {
+        const text = { label: label(item.labelKey), desc: desc(item.descKey), extra: '' };
+        if (item.type === 'select') text.extra = item.options().map(o => o[1]).join(' ');
+        if (item.type === 'theme') text.extra = [...THEME_ACTIONS.map(a => window._t(a[2])), ...this._themeOptions(ms).map(o => o[1])].join(' ');
+        if (item.type === 'nexus') {
+            text.desc = window._t(ms?.nexusLoggedIn ? 'nexus_connected_desc' : 'nexus_login_sso_hint');
+            text.extra = window._t(ms?.nexusLoggedIn ? 'nexus_logout' : 'nexus_login');
+        }
+        if (item.buttonKey) text.extra = window._t(item.buttonKey);
+        return text;
+    }
+
+    _searchHits(ms) {
+        const words = this._searchWords();
+        if (!words.length) return [];
+        return ALL_ITEMS
+            .map(entry => ({ ...entry, text: this._itemText(entry.item, ms) }))
+            .filter(({ text, section, page }) => {
+                const hay = [text.label, text.desc, text.extra, label(section.labelKey), label(page.labelKey)].join(' ').toLowerCase();
+                return words.every(w => hay.includes(w));
+            });
+    }
+
+    // Lower is better: a word in the setting's name beats a match anywhere else.
+    _searchRank(text) {
+        const words = this._searchWords();
+        const name = ` ${text.label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')}`;
+        if (words.every(w => name.includes(` ${w}`))) return 0;
+        return words.every(w => name.includes(w)) ? 1 : 2;
+    }
+
+    _mark(value) {
+        const words = this._searchWords();
+        if (!words.length) return escapeHtml(value);
+        const re = new RegExp(`(${words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'ig');
+        return String(value).split(re).map((part, i) => i % 2 ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part)).join('');
+    }
+
+    /* ---- HTML ---- */
+
+    _controlHtml(item, ms) {
+        const name = escapeAttr(label(item.labelKey));
+        const select = (options, value) =>
+            `<select class="st-select" id="${item.id}" data-key="${item.key}" aria-label="${name}">${optionsHtml(options, value)}</select>`;
+        switch (item.type) {
+            case 'toggle':
+                return `<label class="switch"><input type="checkbox" id="${item.id}" data-key="${item.key}" aria-label="${name}" ${this._value(item.key, ms) ? 'checked' : ''}><span class="slider"></span></label>`;
+            case 'select':
+                return select(item.options(), this._value(item.key, ms));
+            case 'number':
+                return `<input type="number" class="st-num" id="${item.id}" data-key="${item.key}" aria-label="${name}" min="${CONFIG_EDITOR_FONT_MIN}" max="${CONFIG_EDITOR_FONT_MAX}" step="1" value="${this._value(item.key, ms)}">`;
+            case 'path': {
+                const file = item.picker === 'file';
+                return `
+                    <div class="st-path">
+                        <input type="text" id="${item.id}" data-key="${item.key}" aria-label="${name}" value="${escapeAttr(this._value(item.key, ms))}" placeholder="${file ? escapeAttr(window._t('settings_auto_detected')) : ''}" spellcheck="false" autocomplete="off">
+                        <button type="button" class="st-btn" data-browse="${item.target}" data-picker="${item.picker}">${icon(file ? 'file-search' : 'folder-open')}${escapeHtml(window._t('settings_browse'))}</button>
+                    </div>`;
+            }
+            case 'keybind':
+                return `<button type="button" class="st-key" data-keybind-id="${item.bind}" title="${escapeAttr(window._t('keybind_click_to_change'))}">${escapeHtml((this._keybindDraft || getKeybinds(ms))[item.bind])}</button>`;
+            case 'action':
+                return `<button type="button" class="st-btn${item.danger ? ' danger' : ''}" data-action="${item.name}">${icon(item.icon)}${escapeHtml(window._t(item.buttonKey || item.labelKey))}</button>`;
+            case 'theme':
+                return `${select(this._themeOptions(ms), this._themeState(ms).id)}
+                    <div class="st-strip">${THEME_ACTIONS.map(([action, ico, key]) =>
+                        `<button type="button" class="st-btn small" data-action="${action}" title="${escapeAttr(window._t(`${key}_hint`))}">${icon(ico)}${escapeHtml(window._t(key))}</button>`).join('')}</div>`;
+            case 'nexus':
+                return ms?.nexusLoggedIn
+                    ? `<button type="button" class="st-btn" data-action="nexus-logout">${icon('log-out')}${escapeHtml(window._t('nexus_logout'))}</button>`
+                    : `<button type="button" class="st-btn" data-action="nexus-login">${icon('log-in')}${escapeHtml(window._t('nexus_login'))}</button>`;
+            default:
+                return '';
+        }
+    }
+
+    _rowHtml({ item, section, page }, ms) {
+        if (item.type === 'backups' && !this.searchQuery) {
             return `
-            <div class="tweak-item">
-                <div class="tweak-info">
-                    <div class="tweak-label">${t(p.labelKey)}</div>
-                    <div class="tweak-desc">${descHtml}</div>
-                </div>
-                <label class="switch">
-                    <input type="checkbox" id="${p.id}" ${checked ? 'checked' : ''}>
-                    <span class="slider"></span>
-                </label>
-            </div>`;
-        }).join('');
-
-        const choiceHtml = (label, desc, control) => `
-            <div class="tweak-item">
-                <div class="tweak-info">
-                    <div class="tweak-label">${label}</div>
-                    <div class="tweak-desc">${desc}</div>
+                <div class="st-table">
+                    <div id="backups-toolbar">${this.renderBackupsToolbar()}</div>
+                    <div id="backups-list" class="backups-table-wrap">${this.renderBackupsTable()}</div>
+                </div>`;
+        }
+        const text = this._itemText(item, ms);
+        const control = item.type === 'backups'
+            ? `<button type="button" class="st-btn" data-page="${page.id}" data-sub="${subOf(page, section)}" data-jump="${section.id}">${escapeHtml(window._t('open'))}${icon('arrow-right')}</button>`
+            : this._controlHtml(item, ms);
+        return `
+            <div class="st-row">
+                <div>
+                    <div class="st-label">${this._mark(text.label)}</div>
+                    ${text.desc ? `<div class="st-desc">${this._mark(text.desc)}</div>` : ''}
                 </div>
                 ${control}
             </div>`;
+    }
 
-        const choicesHtml = [
-            choiceHtml(
-                t('import_mod_placement_label'),
-                t('import_mod_placement_desc'),
-                `<select class="tweak-select" id="import-mod-placement-select">
-                    <option value="top" ${(ms.importModPlacement || 'top') === 'top' ? 'selected' : ''}>${t('import_mod_placement_top')}</option>
-                    <option value="bottom" ${ms.importModPlacement === 'bottom' ? 'selected' : ''}>${t('import_mod_placement_bottom')}</option>
-                    <option value="random" ${ms.importModPlacement === 'random' ? 'selected' : ''}>${t('import_mod_placement_random')}</option>
-                </select>`
-            ),
-            choiceHtml(
-                t('archive_key_label'),
-                t('archive_key_desc'),
-                `<select class="tweak-select" id="archive-key-select">
-                    <option value="auto" ${(ms.archiveKeyName || 'auto') === 'auto' ? 'selected' : ''}>${t('archive_key_auto')}</option>
-                    <option value="sResourceArchive2List" ${ms.archiveKeyName === 'sResourceArchive2List' ? 'selected' : ''}>sResourceArchive2List</option>
-                    <option value="sResourceIndexFileList" ${ms.archiveKeyName === 'sResourceIndexFileList' ? 'selected' : ''}>sResourceIndexFileList</option>
-                </select>`
-            ),
-            choiceHtml(
-                t('config_editor_font_size'),
-                t('config_editor_font_size_desc'),
-                `<input type="number" class="tweak-select" id="config-editor-font-size" min="${CONFIG_EDITOR_FONT_MIN}" max="${CONFIG_EDITOR_FONT_MAX}" step="1" value="${editorFont.size}">`
-            ),
-            choiceHtml(
-                t('config_editor_font_family'),
-                t('config_editor_font_family_desc'),
-                `<select class="tweak-select" id="config-editor-font-family">
-                    ${CONFIG_EDITOR_FONT_FAMILIES.map(f => `<option value="${escapeAttr(f.id)}" ${f.id === editorFont.family ? 'selected' : ''}>${escapeHtml(configEditorFontFamilyLabel(f))}</option>`).join('')}
-                </select>`
-            )
-        ].join('');
+    _titleHtml(ms) {
+        if (this.searchQuery) {
+            const n = this._searchHits(ms).length;
+            return `<h2>${escapeHtml(n === 1
+                ? window._t('settings_search_result_one', this.searchQuery)
+                : window._t('settings_search_results', n, this.searchQuery))}</h2>`;
+        }
+        const page = pageById(this.activeTab);
+        const pageLabel = escapeHtml(label(page.labelKey));
+        const sub = menuOf(page).find(([id]) => id === this.activeSub);
+        return sub
+            ? `<button type="button" class="st-crumb" data-page="${page.id}">${pageLabel}${icon('chevron-right')}</button><h2>${escapeHtml(label(sub[1]))}</h2>`
+            : `<h2>${pageLabel}</h2>`;
+    }
 
-        const renderPathsPanel = () => `
-            <div class="settings-card-inner">
-                <div class="paths-grid">
-                    ${pathsHtml}
-                </div>
-            </div>`;
+    _menuHtml(ms) {
+        const searching = !!this.searchQuery;
+        const hits = this._searchHits(ms);
+        const count = (n) => n ? `<span class="st-hit">${n}</span>` : '';
 
-        const renderPreferencesPanel = () => `
-            <div class="settings-card-inner settings-preferences-panel">
-                <div class="prefs-columns">
-                    ${togglesHtml}
-                    ${choicesHtml}
-                </div>
-            </div>`;
+        return PAGES.map(page => {
+            const mine = hits.filter(h => h.page === page);
+            const menu = menuOf(page);
+            const isOpen = searching
+                ? mine.length > 0 && !this.searchClosedPages.has(page.id)
+                : this.openPages.has(page.id);
+            const here = !searching && this.activeTab === page.id;
+            const active = here && (!this.activeSub || !isOpen);
+            const pageLabel = label(page.labelKey);
+            const arrowText = window._t(isOpen ? 'settings_collapse' : 'settings_expand');
 
-        const renderAdvancedPanel = () => `
-            <div class="settings-card-inner settings-advanced-layout" id="settings-advanced-panel">
-                <div class="backups-panel backups-panel-scroll">
-                    <div class="backups-panel-sticky">
-                        <div class="backups-panel-head">
-                            <div>
-                                <div class="tweak-label">${t('backups_panel_title')}</div>
-                                <div class="tweak-desc">${t('backups_panel_desc')}</div>
-                            </div>
-                            <div class="backups-panel-head-actions">
-                                <button type="button" class="btn secondary btn-slim" id="btn-refresh-backups">
-                                    <i data-lucide="refresh-cw"></i>
-                                    <span>${t('refresh')}</span>
-                                </button>
-                                <div class="mods-actions-menu-wrap advanced-maintenance-menu-wrap">
-                                    <button type="button" class="btn secondary btn-slim advanced-maintenance-actions-trigger" aria-haspopup="true" aria-expanded="false" title="${escapeAttr(t('actions'))}">
-                                        <i data-lucide="more-horizontal"></i>
-                                    </button>
-                                    <div class="mods-actions-dropdown advanced-maintenance-dropdown" hidden>
-                                        <button type="button" class="mods-actions-item" data-action="backup-all">
-                                            <i data-lucide="layers"></i><span>${t('backup_all')}</span>
-                                        </button>
-                                        <button type="button" class="mods-actions-item" data-action="backup-ini">
-                                            <i data-lucide="copy"></i><span>${t('backup_inis')}</span>
-                                        </button>
-                                        <button type="button" class="mods-actions-item" data-action="backup-mods">
-                                            <i data-lucide="archive"></i><span>${t('backup_mods')}</span>
-                                        </button>
-                                        <button type="button" class="mods-actions-item" data-action="backup-configs">
-                                            <i data-lucide="file-text"></i><span>${t('backup_configs')}</span>
-                                        </button>
-                                        <button type="button" class="mods-actions-item" data-action="transfer-to-other">
-                                            <i data-lucide="arrow-right-left"></i><span>${t('transfer_mods_to_other')}</span>
-                                        </button>
-                                        <button type="button" class="mods-actions-item" data-action="transfer-from-other">
-                                            <i data-lucide="arrow-right-left"></i><span>${t('transfer_mods_from_other')}</span>
-                                        </button>
-                                        <button type="button" class="mods-actions-item" data-action="reset-config">
-                                            <i data-lucide="history"></i><span>${t('reset_config')}</span>
-                                        </button>
-                                        <button type="button" class="mods-actions-item danger" data-action="delete-all-backups">
-                                            <i data-lucide="trash-2"></i><span>${t('delete_all_backups')}</span>
-                                        </button>
-                                        <button type="button" class="mods-actions-item danger" data-action="clear-cache">
-                                            <i data-lucide="trash-2"></i><span>${t('clear_cache')}</span>
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        <div id="backups-toolbar">${this.renderBackupsToolbar()}</div>
-                    </div>
-                    <div id="backups-list" class="backups-table-wrap">${this.renderBackupsTable()}</div>
-                </div>
-            </div>`;
+            const subs = menu.map(([id, key]) => {
+                const n = mine.filter(h => subOf(page, h.section) === id).length;
+                const current = here && this.activeSub === id;
+                return `<button type="button" class="st-sub${current ? ' is-active' : ''}${searching && !n ? ' st-none' : ''}" data-page="${page.id}" data-sub="${id}" ${current ? 'aria-current="page"' : ''}><span>${escapeHtml(label(key))}</span>${count(n)}</button>`;
+            }).join('');
 
-        const renderKeybindsPanel = () => {
-            const bindings = this._keybindDraft || getKeybinds(ms);
-            const rows = KEYBIND_DEFINITIONS.map(def => `
-                <li class="keybind-row">
-                    <span>${t(def.labelKey)}</span>
-                    <button type="button" class="keybind-assign-btn" data-keybind-id="${def.id}" title="${t('keybind_click_to_change')}">
-                        <kbd class="keybind-chord-display">${bindings[def.id]}</kbd>
-                    </button>
-                </li>
-            `).join('');
             return `
-            <div class="settings-card-inner settings-keybinds-block">
-                <ul class="keybind-list">${rows}</ul>
-                <div class="keybind-actions-footer">
-                    <button type="button" class="btn secondary btn-slim" id="btn-reset-keybinds">
-                        <i data-lucide="rotate-ccw"></i>
-                        <span>${t('keybind_reset_defaults')}</span>
-                    </button>
-                </div>
-            </div>`;
-        };
+                <div class="${searching && !mine.length ? 'st-none' : ''}">
+                    <div class="st-catrow${active ? ' is-active' : ''}${here ? ' in-path' : ''}">
+                        <button type="button" class="st-cat" data-page="${page.id}" ${active ? 'aria-current="page"' : ''}>${icon(page.icon)}<span>${escapeHtml(pageLabel)}</span>${isOpen && menu.length ? '' : count(mine.length)}</button>
+                        ${menu.length ? `<button type="button" class="st-tog" data-toggle-page="${page.id}" aria-expanded="${isOpen}" title="${escapeAttr(arrowText)}" aria-label="${escapeAttr(`${arrowText}: ${pageLabel}`)}">${icon('chevron-right')}</button>` : ''}
+                    </div>
+                    ${menu.length ? `<div class="st-subs${isOpen ? ' open' : ''}"><div>${subs}</div></div>` : ''}
+                </div>`;
+        }).join('');
+    }
 
-        const activePanel = this.activeTab === 'paths'
-            ? renderPathsPanel()
-            : this.activeTab === 'preferences'
-                ? renderPreferencesPanel()
-                : this.activeTab === 'keybinds'
-                    ? renderKeybindsPanel()
-                    : renderAdvancedPanel();
+    _pageHtml(ms) {
+        const page = pageById(this.activeTab);
+        const sections = this.activeSub ? page.sections.filter(s => subOf(page, s) === this.activeSub) : page.sections;
+        const html = sections.map(section => `
+            <section class="st-group" data-section="${section.id}">
+                ${sections.length > 1 ? `<div class="st-group-head"><h3>${escapeHtml(label(section.labelKey))}</h3></div>` : ''}
+                <div class="st-card">${section.items.map(item => this._rowHtml({ item, section, page }, ms)).join('')}</div>
+            </section>`).join('');
+        return page.id !== 'keybinds' ? html : `${html}
+            <div class="st-group">
+                <button type="button" class="st-btn" id="btn-reset-keybinds">${icon('rotate-ccw')}${escapeHtml(window._t('keybind_reset_defaults'))}</button>
+            </div>`;
+    }
+
+    _searchHtml(ms) {
+        const hits = this._searchHits(ms);
+        if (!hits.length) {
+            return `
+                <div class="st-empty">
+                    ${icon('search-x')}
+                    <div><b>${escapeHtml(window._t('settings_search_empty', this.searchQuery))}</b>${escapeHtml(window._t('settings_search_empty_hint'))}</div>
+                    <button type="button" class="st-btn" data-clear-search>${escapeHtml(window._t('settings_search_clear'))}</button>
+                </div>`;
+        }
+        const ranked = hits.map(h => ({ section: h.section, rank: this._searchRank(h.text) })).sort((a, b) => a.rank - b.rank);
+        return [...new Set(ranked.map(h => h.section))].map(section => {
+            const mine = hits.filter(h => h.section === section);
+            const page = mine[0].page;
+            const pageLabel = label(page.labelKey);
+            const sectionLabel = label(section.labelKey);
+            const head = page === TOP_BAR
+                ? `<h3>${escapeHtml(sectionLabel)}</h3>`
+                : `<button type="button" class="st-go" data-page="${page.id}" data-sub="${subOf(page, section)}" data-jump="${section.id}" title="${escapeAttr(window._t('open'))}">${pageLabel === sectionLabel ? '' : escapeHtml(pageLabel) + icon('chevron-right')}<b>${escapeHtml(sectionLabel)}</b></button>`;
+            return `
+                <section class="st-group">
+                    <div class="st-group-head">${head}</div>
+                    <div class="st-card">${mine.map(h => this._rowHtml(h, ms)).join('')}</div>
+                </section>`;
+        }).join('');
+    }
+
+    _contentHtml(ms) {
+        return this.searchQuery ? this._searchHtml(ms) : this._pageHtml(ms);
+    }
+
+    _saveButtonHtml(ms) {
+        const n = this._unsavedCount(ms);
+        return `${icon('save')}<span>${escapeHtml(window._t('save_changes'))}</span>${n ? `<span class="st-unsaved" title="${escapeAttr(window._t('settings_unsaved_count', n))}">${n}</span>` : ''}`;
+    }
+
+    render(data) {
+        const ms = data?.managerSettings || {};
+        const t = (k) => escapeHtml(window._t(k));
+        const hasNexus = !!ms.nexusLoggedIn;
+        const searchText = escapeAttr(window._t('settings_search_placeholder'));
+        const clearText = escapeAttr(window._t('settings_search_clear'));
 
         return `
-            <div class="settings-page animate-fade">
+            <div class="settings-page st-page animate-fade">
                 <div class="settings-header-bar">
                     <div class="settings-header-left">
                         <div class="settings-lang-wrap">
                             <label for="language-select">${t('ui_language_label')}</label>
-                            <select class="settings-select" id="language-select">
-                                <option value="en-US" ${ms.language === 'en-US' ? 'selected' : ''}>English</option>
-                                <option value="fr-FR" ${ms.language === 'fr-FR' ? 'selected' : ''}>Français</option>
-                                <option value="de-DE" ${ms.language === 'de-DE' ? 'selected' : ''}>Deutsch</option>
-                                <option value="es-ES" ${ms.language === 'es-ES' ? 'selected' : ''}>Español</option>
-                                <option value="it-IT" ${ms.language === 'it-IT' ? 'selected' : ''}>Italiano</option>
-                                <option value="pl-PL" ${ms.language === 'pl-PL' ? 'selected' : ''}>Polski</option>
-                                <option value="ru-RU" ${ms.language === 'ru-RU' ? 'selected' : ''}>Русский</option>
-                                <option value="zh-CN" ${ms.language === 'zh-CN' ? 'selected' : ''}>简体中文</option>
-                                <option value="zh-TW" ${ms.language === 'zh-TW' ? 'selected' : ''}>繁體中文</option>
-                                <option value="ja-JP" ${ms.language === 'ja-JP' ? 'selected' : ''}>日本語</option>
-                                <option value="ko-KR" ${ms.language === 'ko-KR' ? 'selected' : ''}>한국어</option>
-                                <option value="pt-BR" ${ms.language === 'pt-BR' ? 'selected' : ''}>Português (Brasil)</option>
-                            </select>
+                            <select class="settings-select" id="language-select" data-key="language">${optionsHtml(LANGUAGES, this._value('language', ms))}</select>
                         </div>
                         <div class="settings-lang-wrap settings-theme-picker">
                             <label for="ui-theme-select">${t('ui_theme_label')}</label>
-                            <select class="settings-select" id="ui-theme-select">
-                                ${getThemeOptionsForSettings(ms, { followApplied: true }).map((th) => {
-                                    const label = th.isUser
-                                        ? escapeHtml(th.displayName || th.id)
-                                        : escapeHtml(t(th.labelKey));
-                                    return `<option value="${escapeAttr(th.id)}" ${th.selected ? 'selected' : ''}>${label}</option>`;
-                                }).join('')}
-                            </select>
+                            <select class="settings-select" id="ui-theme-select" data-key="uiTheme">${optionsHtml(this._themeOptions(ms), this._themeState(ms).id)}</select>
                         </div>
                     </div>
                     <div class="settings-header-actions">
-                        <div class="settings-nexus-wrap" title="${escapeAttr(hasNexus ? t('nexus_connected_desc') : t('nexus_login_sso_hint'))}">
+                        <div class="settings-nexus-wrap" title="${escapeAttr(window._t(hasNexus ? 'nexus_connected_desc' : 'nexus_login_sso_hint'))}">
                             ${Settings.nexusControlsHtml(hasNexus)}
                         </div>
-                        <button type="button" class="btn primary" id="save-settings">
-                            <i data-lucide="save"></i>
-                            <span>${t('save_changes')}</span>
-                        </button>
+                        <button type="button" class="btn primary" id="save-settings">${this._saveButtonHtml(ms)}</button>
                         <div class="mods-actions-menu-wrap settings-theme-actions-wrap">
-                            <button type="button" class="btn-secondary mods-actions-trigger" id="btn-settings-theme-actions" aria-haspopup="true" aria-expanded="false" title="${escapeAttr(t('actions'))}">
+                            <button type="button" class="btn-secondary mods-actions-trigger" id="btn-settings-theme-actions" aria-haspopup="true" aria-expanded="false" title="${escapeAttr(window._t('actions'))}">
                                 <i data-lucide="more-horizontal"></i>
                             </button>
                             <div class="mods-actions-dropdown" id="settings-theme-actions-dropdown" hidden>
-                                <button type="button" class="mods-actions-item" id="btn-theme-creator" title="${escapeAttr(t('theme_creator_hint'))}">
-                                    <i data-lucide="palette"></i>
-                                    <span>${escapeHtml(t('theme_creator'))}</span>
-                                </button>
-                                <button type="button" class="mods-actions-item" id="btn-import-theme" title="${escapeAttr(t('theme_import_hint'))}">
-                                    <i data-lucide="download"></i>
-                                    <span>${escapeHtml(t('theme_import'))}</span>
-                                </button>
-                                <button type="button" class="mods-actions-item" id="btn-open-themes-folder" title="${escapeAttr(t('theme_open_folder_hint'))}">
-                                    <i data-lucide="folder-open"></i>
-                                    <span>${escapeHtml(t('theme_open_folder'))}</span>
-                                </button>
-                                <button type="button" class="mods-actions-item" id="btn-reload-themes" title="${escapeAttr(t('theme_reload_hint'))}">
-                                    <i data-lucide="refresh-cw"></i>
-                                    <span>${escapeHtml(t('theme_reload'))}</span>
-                                </button>
-                                <button type="button" class="mods-actions-item" id="btn-edit-theme" title="${escapeAttr(t('theme_edit_hint'))}" hidden>
+                                ${THEME_ACTIONS.map(([action, ico, key]) => `
+                                <button type="button" class="mods-actions-item" data-action="${action}" title="${escapeAttr(window._t(`${key}_hint`))}">
+                                    ${icon(ico)}
+                                    <span>${t(key)}</span>
+                                </button>`).join('')}
+                                <button type="button" class="mods-actions-item" id="btn-edit-theme" title="${escapeAttr(window._t('theme_edit_hint'))}" hidden>
                                     <i data-lucide="pencil"></i>
-                                    <span>${escapeHtml(t('theme_edit'))}</span>
+                                    <span>${t('theme_edit')}</span>
                                 </button>
-                                <button type="button" class="mods-actions-item danger" id="btn-delete-theme" title="${escapeAttr(t('theme_delete_hint'))}" hidden>
+                                <button type="button" class="mods-actions-item danger" id="btn-delete-theme" title="${escapeAttr(window._t('theme_delete_hint'))}" hidden>
                                     <i data-lucide="trash-2"></i>
-                                    <span>${escapeHtml(t('theme_delete'))}</span>
+                                    <span>${t('theme_delete')}</span>
                                 </button>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <div class="settings-card-wide">
-                    <div class="settings-inner settings-inner--tabs">
-                        <nav class="page-tabs">
-                            <button class="page-tab ${this.activeTab === 'preferences' ? 'active' : ''}" data-settings-tab="preferences">
-                                <i data-lucide="sliders-horizontal"></i>
-                                <span>${t('manager_preferences')}</span>
-                            </button>
-                            <button class="page-tab ${this.activeTab === 'paths' ? 'active' : ''}" data-settings-tab="paths">
-                                <i data-lucide="map-pin"></i>
-                                <span>${t('install_paths')}</span>
-                            </button>
-                            <button class="page-tab ${this.activeTab === 'keybinds' ? 'active' : ''}" data-settings-tab="keybinds">
-                                <i data-lucide="keyboard"></i>
-                                <span>${t('shortcuts_hint_title')}</span>
-                            </button>
-                            <button class="page-tab ${this.activeTab === 'advanced' ? 'active' : ''}" data-settings-tab="advanced">
-                                <i data-lucide="settings"></i>
-                                <span>${t('advanced_maintenance')}</span>
-                            </button>
-                        </nav>
-                        <div class="settings-inner-content${this.activeTab === 'advanced' ? ' settings-tab-advanced' : ''}">
-                            <div class="settings-panel-card">
-                                ${activePanel}
-                            </div>
-                        </div>
+                <header class="st-head">
+                    <div class="st-title">${this._titleHtml(ms)}</div>
+                    <div class="st-search">
+                        <i data-lucide="search"></i>
+                        <input type="search" id="settings-search" placeholder="${searchText}" aria-label="${searchText}" value="${escapeAttr(this.searchQuery)}" autocomplete="off" spellcheck="false">
+                        <button type="button" data-clear-search title="${clearText}" aria-label="${clearText}" ${this.searchQuery ? '' : 'hidden'}><i data-lucide="x"></i></button>
                     </div>
+                </header>
+
+                <div class="st-body">
+                    <nav class="st-nav" aria-label="${escapeAttr(window._t('settings_menu_label'))}"><div class="st-tree">${this._menuHtml(ms)}</div></nav>
+                    <div class="st-main">${this._contentHtml(ms)}</div>
                 </div>
             </div>
         `;
-    }
-
-    updateValues(data) {
-        if (window.app?.currentSection !== 'settings') return;
-        if (!data) return;
-
-        const ms = data.managerSettings || {};
-        const last = this._lastAppliedManagerSettings || {};
-        const platformChanged =
-            (this._lastAppliedPlatform !== undefined && data.platform !== this._lastAppliedPlatform) ||
-            (this._lastAppliedSteamBranch !== undefined && data.steamBranch !== this._lastAppliedSteamBranch);
-        const PLATFORM_PATH_KEYS = new Set(['gamePath', 'documentsPath', 'localAppDataPath', 'stringsPath']);
-        const toggleDefaults = {
-            minimizeToTray: false,
-            uiAnimations: true,
-            hideKofi: false,
-            platformBadgeGlow: true,
-            syncPlatforms: true,
-            autoForceDeploy: false,
-            ignoreArchiveIniFiles: false,
-            virtualModMode: false,
-            configEditorSpellCheck: false,
-            configEditorKeepOpen: true,
-            confirmBeforeDeleteMod: false,
-            confirmBeforeRemoveOldModOnUpdate: false,
-            updateModsInAllPresets: false,
-            logsPopoutReopenOnLaunch: true,
-            logsPopoutKeepOpen: false
-        };
-
-        const hostVal = (key, fallback = '') => {
-            const v = ms[key];
-            return v === undefined || v === null ? fallback : v;
-        };
-
-        const shouldApply = (el, previousHost, nextHost) => {
-            if (!el) return false;
-            if (document.activeElement === el) return false;
-            const prev = previousHost === undefined || previousHost === null ? null : previousHost;
-            const next = nextHost === undefined || nextHost === null ? null : nextHost;
-            if (el.type === 'checkbox') {
-                const current = !!el.checked;
-                const prevBool = prev === null ? null : !!prev;
-                if (prevBool !== null && current !== prevBool) return false;
-                return current !== !!next;
-            }
-            const current = String(el.value ?? '');
-            const prevStr = prev === null ? null : String(prev);
-            const nextStr = next === null ? '' : String(next);
-            if (prevStr !== null && current !== prevStr) return false;
-            return current !== nextStr;
-        };
-
-        Settings.PATHS.forEach(p => {
-            const el = document.getElementById(p.id);
-            const next = hostVal(p.key, '');
-            if (el && platformChanged && PLATFORM_PATH_KEYS.has(p.key)) {
-                el.value = String(next ?? '');
-            } else if (shouldApply(el, last[p.key], next)) {
-                el.value = next;
-            }
-        });
-
-        Settings.TOGGLES.forEach(p => {
-            const el = document.getElementById(p.id);
-            const next = ms[p.key] !== undefined ? ms[p.key] : toggleDefaults[p.key];
-            const prev = last[p.key] !== undefined ? last[p.key] : toggleDefaults[p.key];
-            if (shouldApply(el, prev, next)) el.checked = !!next;
-        });
-
-        const languageEl = document.getElementById('language-select');
-        const nextLang = hostVal('language', 'en-US');
-        if (shouldApply(languageEl, last.language, nextLang)) languageEl.value = nextLang;
-
-        const themeEl = document.getElementById('ui-theme-select');
-        const nextTheme = hostVal('uiTheme', DEFAULT_UI_THEME);
-        if (shouldApply(themeEl, last.uiTheme, nextTheme)) {
-            themeEl.value = nextTheme;
-        }
-
-        const placementEl = document.getElementById('import-mod-placement-select');
-        const nextPlacement = hostVal('importModPlacement', 'top');
-        if (shouldApply(placementEl, last.importModPlacement, nextPlacement)) placementEl.value = nextPlacement;
-
-        const archiveEl = document.getElementById('archive-key-select');
-        const nextArchive = hostVal('archiveKeyName', 'auto');
-        if (shouldApply(archiveEl, last.archiveKeyName, nextArchive)) archiveEl.value = nextArchive;
-
-        const nextFont = getConfigEditorFont(ms);
-        const prevFont = getConfigEditorFont(last);
-        const fontSizeEl = document.getElementById('config-editor-font-size');
-        if (shouldApply(fontSizeEl, prevFont.size, nextFont.size)) fontSizeEl.value = String(nextFont.size);
-        const fontFamilyEl = document.getElementById('config-editor-font-family');
-        if (shouldApply(fontFamilyEl, prevFont.family, nextFont.family)) fontFamilyEl.value = nextFont.family;
-
-        const nextNexus = !!ms.nexusLoggedIn;
-        const prevNexus = !!last.nexusLoggedIn;
-        if (nextNexus !== prevNexus || (document.querySelector('.settings-nexus-wrap') && !document.getElementById(nextNexus ? 'nexus-logout-btn' : 'nexus-login-btn'))) {
-            this._patchNexusConnection(nextNexus);
-        }
-
-        this._lastAppliedManagerSettings = { ...ms };
-        this._lastAppliedPlatform = data.platform;
-        this._lastAppliedSteamBranch = data.steamBranch;
     }
 
     static nexusControlsHtml(hasNexus) {
@@ -476,138 +591,187 @@ export class Settings {
                         <i data-lucide="check-circle"></i>
                         ${t('nexus_connection')}
                     </span>
-                    <button type="button" class="btn secondary nexus-logout-icon" id="nexus-logout-btn" title="${escapeAttr(t('nexus_logout'))}" aria-label="${escapeAttr(t('nexus_logout'))}">
+                    <button type="button" class="btn secondary nexus-logout-icon" data-action="nexus-logout" title="${escapeAttr(t('nexus_logout'))}" aria-label="${escapeAttr(t('nexus_logout'))}">
                         <i data-lucide="log-out"></i>
                     </button>
                 </div>`
-            : `<button type="button" class="btn primary nexus-login-btn" id="nexus-login-btn">
+            : `<button type="button" class="btn primary nexus-login-btn" data-action="nexus-login">
                     <i data-lucide="log-in"></i>
                     <span>${t('nexus_login')}</span>
                 </button>`;
     }
 
-    _patchNexusConnection(hasNexus) {
+    /* ---- Moving around and updating the page in place ---- */
+
+    _updateSaveButton() {
+        const button = document.getElementById('save-settings');
+        if (!button) return;
+        button.innerHTML = this._saveButtonHtml(this._managerSettings());
+        window.lucide?.createIcons();
+    }
+
+    _paint({ keepScroll = false } = {}) {
+        const main = document.querySelector('.st-page .st-main');
+        if (!main) return;
+        const ms = this._managerSettings();
+        const top = main.scrollTop;
+        document.querySelector('.st-title').innerHTML = this._titleHtml(ms);
+        document.querySelector('.st-tree').innerHTML = this._menuHtml(ms);
+        main.innerHTML = this._contentHtml(ms);
+        main.scrollTop = keepScroll ? top : 0;
+        document.querySelector('.st-search [data-clear-search]').hidden = !this.searchQuery;
+        this._mountContent(!keepScroll);
+        this._updateSaveButton();
+    }
+
+    _mountContent(isNewView) {
+        this.mountKeybindEditors();
+        this.mountBackupHandlers();
+        const usesBackups = document.querySelector('.st-main :is(#backups-list, [data-action="delete-all-backups"])');
+        if (usesBackups && (!this._backupsLoaded || (isNewView && !this.searchQuery))) this.requestBackupsList();
+    }
+
+    setSearch(query) {
+        this.searchQuery = query.trim();
+        this.searchClosedPages.clear();
+        const input = document.getElementById('settings-search');
+        if (input && input.value.trim() !== this.searchQuery) input.value = this.searchQuery;
+        this._paint();
+    }
+
+    openPage(tab, sub = '', jumpTo = '') {
+        this.openFindView(sub ? `${tab}/${sub}` : tab);
+        this._newBackups.clear();
+        this._backupBaseline = null;
+        const input = document.getElementById('settings-search');
+        if (input) input.value = '';
+        this._paint();
+
+        const main = document.querySelector('.st-main');
+        const target = jumpTo && main?.querySelector(`[data-section="${jumpTo}"]`);
+        if (target && target !== main.firstElementChild) {
+            main.scrollTop = target.getBoundingClientRect().top - main.getBoundingClientRect().top;
+        }
+    }
+
+    // What the page is showing, as one value the app-wide Ctrl+F search can read and put back.
+    get findView() {
+        const view = this.activeSub ? `${this.activeTab}/${this.activeSub}` : this.activeTab;
+        return this.searchQuery ? `${view}?${this.searchQuery}` : view;
+    }
+
+    set findView(value) {
+        const [, view, query = ''] = /^([^?]*)(?:\?(.*))?$/s.exec(value);
+        [this.activeTab, this.activeSub = ''] = view.split('/');
+        this.searchQuery = query;
+    }
+
+    // An open sub-option is listed in place of its full page, so nothing is counted twice.
+    findViewTabs() {
+        return PAGES.flatMap(page => page.id === this.activeTab && this.activeSub && !this.searchQuery
+            ? menuOf(page).map(([id, labelKey]) => ({ value: `${page.id}/${id}`, labelKey }))
+            : [{ value: page.id, labelKey: page.labelKey }]);
+    }
+
+    openFindView(value) {
+        this.findView = value;
+        this.openPages.add(this.activeTab);
+        if (this.activeTab !== 'advanced') this.closeBackupPreviewModal(true);
+    }
+
+    updateValues(data) {
+        if (window.app?.currentSection !== 'settings' || !data) return;
+        const ms = data.managerSettings || {};
+        const platformChanged = this._syncDraft(data);
+        this._applyLiveOverrides();
+
+        document.querySelectorAll('.st-page [data-key]').forEach(el => {
+            const typing = el === document.activeElement && el.matches('input[type="text"], input[type="number"]');
+            if (!typing || platformChanged) this._setControl(el, ms);
+        });
+
+        const hasNexus = !!ms.nexusLoggedIn;
         const wrap = document.querySelector('.settings-nexus-wrap');
-        if (!wrap) return;
-        const t = (k) => window._t(k);
-        wrap.innerHTML = Settings.nexusControlsHtml(hasNexus);
-        wrap.title = hasNexus ? t('nexus_connected_desc') : t('nexus_login_sso_hint');
-        document.getElementById('nexus-login-btn')?.addEventListener('click', () => {
-            window.chrome.webview.postMessage({ type: 'NEXUS_LOGIN' });
-        });
-        document.getElementById('nexus-logout-btn')?.addEventListener('click', () => {
-            localStorage.removeItem('nexusBannerDismissed');
-            window.chrome.webview.postMessage({ type: 'NEXUS_LOGOUT' });
-        });
-        if (window.lucide) window.lucide.createIcons();
+        if (wrap && !wrap.querySelector(`[data-action="${hasNexus ? 'nexus-logout' : 'nexus-login'}"]`)) {
+            wrap.innerHTML = Settings.nexusControlsHtml(hasNexus);
+            wrap.title = window._t(hasNexus ? 'nexus_connected_desc' : 'nexus_login_sso_hint');
+            if (this.searchQuery) this._paint({ keepScroll: true });
+        }
+        this._updateSaveButton();
+    }
+
+    _setControl(el, ms) {
+        const key = el.dataset.key;
+        const value = key === 'uiTheme' ? this._themeState(ms).id : this._value(key, ms);
+        if (el.type === 'checkbox') el.checked = !!value;
+        else if (el.value !== String(value)) el.value = String(value);
     }
 
     onMount(data) {
-        if (data?.managerSettings) {
-            this._lastAppliedManagerSettings = { ...data.managerSettings };
-        }
-        if (data) {
-            this._lastAppliedPlatform = data.platform;
-            this._lastAppliedSteamBranch = data.steamBranch;
-        }
+        this._syncDraft(data);
+        this._applyLiveOverrides();
 
-        document.querySelectorAll('[data-settings-tab]').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                const target = e.currentTarget;
-                const tab = target && target.getAttribute('data-settings-tab');
-                if (!tab) return;
-                e.preventDefault();
-                e.stopPropagation();
-                if (tab !== 'advanced') this.closeBackupPreviewModal(true);
-                this.activeTab = tab;
-                if (window.app && typeof window.app.replaceCurrentSectionContent === 'function') {
-                    window.app.replaceCurrentSectionContent();
-                }
-            });
+        const root = document.querySelector('.st-page');
+        if (!root) return;
+
+        root.addEventListener('click', (e) => {
+            const button = e.target.closest('button');
+            if (!button) return;
+            const { page, sub, jump, togglePage, browse, picker, action } = button.dataset;
+
+            if (togglePage) {
+                const set = this.searchQuery ? this.searchClosedPages : this.openPages;
+                if (!set.delete(togglePage)) set.add(togglePage);
+                this._paint({ keepScroll: true });
+                document.querySelector(`.st-tog[data-toggle-page="${togglePage}"]`)?.focus();
+            } else if (page) {
+                const fromMenu = !!button.closest('.st-nav');
+                this.openPage(page, sub, jump);
+                if (fromMenu) document.querySelector(`.st-nav [data-page="${page}"]${sub ? `[data-sub="${sub}"]` : ''}`)?.focus();
+            } else if ('clearSearch' in button.dataset) {
+                this.setSearch('');
+                document.getElementById('settings-search')?.focus();
+            } else if (browse) {
+                window.chrome.webview.postMessage({
+                    type: picker === 'file' ? 'BROWSE_EXECUTABLE' : 'BROWSE_FOLDER',
+                    target: browse,
+                    path: this.getCurrentPathForTarget(browse)
+                });
+            } else if (action) {
+                this.runAction(action);
+            } else if (button.id === 'save-settings') {
+                this.saveSettings();
+            }
         });
 
-        document.querySelectorAll('.browse-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const target = btn.getAttribute('data-target') || '';
-                const picker = btn.getAttribute('data-picker') || 'folder';
-                const path = this.getCurrentPathForTarget(target);
-                if (picker === 'file') {
-                    window.chrome.webview.postMessage({ type: 'BROWSE_EXECUTABLE', target, path });
-                } else {
-                    window.chrome.webview.postMessage({ type: 'BROWSE_FOLDER', target, path });
-                }
-            });
+        root.addEventListener('input', (e) => {
+            const el = e.target;
+            const key = el.dataset.key;
+            if (el.id === 'settings-search') this.setSearch(el.value);
+            else if (key && el.type === 'text') this._edit(key, el.value);
+            else if (key && el.type === 'number' && el.value !== '') this._edit(key, clampConfigEditorFontSize(el.value));
         });
 
-        document.getElementById('ui-theme-select')?.addEventListener('change', (e) => {
-            applyUiTheme(e.target?.value);
+        root.addEventListener('change', (e) => {
+            const el = e.target;
+            const key = el.dataset.key;
+            if (!key) return;
+            if (el.type === 'checkbox') this._edit(key, el.checked);
+            else if (key === 'configEditorFontFamily') this._edit(key, normalizeConfigEditorFontFamily(el.value));
+            else if (el.matches('select')) this._edit(key, el.value);
+            const ms = this._managerSettings();
+            root.querySelectorAll(`[data-key="${key}"]`).forEach(other => this._setControl(other, ms));
         });
 
-        const LIVE_PREVIEW_KEYS = ['uiAnimations', 'hideKofi', 'platformBadgeGlow'];
-        const applyLiveToggle = (key, checked) => {
-            if (LIVE_PREVIEW_KEYS.includes(key) && window.app) {
-                window.app._liveSettingOverrides = { ...(window.app._liveSettingOverrides || {}), [key]: checked };
-                window.app.applyLiveUiSettings();
-                return;
-            }
-            if (window.app?.realData?.managerSettings) {
-                window.app.realData.managerSettings[key] = checked;
-            }
-            // This toggle must take effect right away, not only after Save Changes.
-            if (key === 'ignoreArchiveIniFiles') {
-                window.chrome.webview.postMessage({ type: 'UPDATE_SETTING', key, value: checked });
-            }
-        };
-        Settings.TOGGLES.forEach(p => {
-            const el = document.getElementById(p.id);
-            if (!el) return;
-            el.addEventListener('change', () => applyLiveToggle(p.key, el.checked));
+        document.getElementById('settings-search')?.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape' || !e.target.value) return;
+            e.preventDefault();
+            e.stopPropagation();
+            this.setSearch('');
         });
 
         this._mountSettingsThemeActionsMenu();
-
-        document.getElementById('save-settings')?.addEventListener('click', () => {
-            const settings = {
-                language: document.getElementById('language-select')?.value ?? 'en-US',
-                uiTheme: document.getElementById('ui-theme-select')?.value ?? DEFAULT_UI_THEME
-            };
-            Settings.PATHS.forEach(p => { const el = document.getElementById(p.id); if (el) settings[p.key] = el.value; });
-            Settings.TOGGLES.forEach(p => { const el = document.getElementById(p.id); if (el) settings[p.key] = el.checked; });
-            settings.importModPlacement = document.getElementById('import-mod-placement-select')?.value ?? 'top';
-            settings.archiveKeyName = document.getElementById('archive-key-select')?.value ?? 'auto';
-            const fontSizeEl = document.getElementById('config-editor-font-size');
-            const fontFamilyEl = document.getElementById('config-editor-font-family');
-            if (fontSizeEl) {
-                settings.configEditorFontSize = clampConfigEditorFontSize(fontSizeEl.value);
-                fontSizeEl.value = String(settings.configEditorFontSize);
-            }
-            if (fontFamilyEl) settings.configEditorFontFamily = normalizeConfigEditorFontFamily(fontFamilyEl.value);
-            settings.keybinds = this._keybindDraft || getKeybinds(window.app?.realData?.managerSettings);
-            saveKeybindsLocal(settings.keybinds);
-            window.chrome.webview.postMessage({ type: 'SAVE_MANAGER_SETTINGS', settings });
-            if (window.app) {
-                const ms = window.app.realData?.managerSettings;
-                if (ms) Object.assign(ms, window.app._liveSettingOverrides || {});
-                window.app._liveSettingOverrides = {};
-                window.app.applyLiveUiSettings();
-            }
-        });
-
-        this.mountKeybindEditors();
-
-        if (this.activeTab === 'advanced') {
-            this.mountAdvancedPanelHandlers();
-        }
-
-        document.getElementById('nexus-login-btn')?.addEventListener('click', () => {
-            window.chrome.webview.postMessage({ type: 'NEXUS_LOGIN' });
-        });
-
-        document.getElementById('nexus-logout-btn')?.addEventListener('click', () => {
-            localStorage.removeItem('nexusBannerDismissed');
-            window.chrome.webview.postMessage({ type: 'NEXUS_LOGOUT' });
-        });
-
+        this._mountContent(true);
     }
 
     mountKeybindEditors() {
@@ -617,38 +781,33 @@ export class Settings {
         }
         window.__keybindCapturing = false;
 
-        const panel = document.querySelector('.settings-keybinds-block');
-        if (!panel) return;
+        const panel = document.querySelector('.st-main');
+        const buttons = [...(panel?.querySelectorAll('[data-keybind-id]') || [])];
+        if (!buttons.length) return;
 
-        if (!this._keybindDraft) {
-            this._keybindDraft = getKeybinds(window.app?.realData?.managerSettings);
-        }
+        if (!this._keybindDraft) this._keybindDraft = getKeybinds(this._managerSettings());
 
         this._keybindCaptureAbort = new AbortController();
         const { signal } = this._keybindCaptureAbort;
 
         const stopCapture = () => {
             window.__keybindCapturing = false;
-            panel.querySelectorAll('.keybind-assign-btn').forEach(btn => {
+            buttons.forEach(btn => {
                 btn.classList.remove('listening');
-                const id = btn.getAttribute('data-keybind-id');
-                const chord = this._keybindDraft?.[id];
-                const kbd = btn.querySelector('.keybind-chord-display');
-                if (kbd && chord) kbd.textContent = chord;
+                btn.textContent = this._keybindDraft[btn.dataset.keybindId] || '';
             });
         };
 
-        panel.querySelectorAll('.keybind-assign-btn').forEach(btn => {
+        buttons.forEach(btn => {
             btn.addEventListener('click', () => {
+                stopCapture();
                 window.__keybindCapturing = true;
-                panel.querySelectorAll('.keybind-assign-btn').forEach(b => b.classList.remove('listening'));
                 btn.classList.add('listening');
-                const kbd = btn.querySelector('.keybind-chord-display');
-                if (kbd) kbd.textContent = window._t('keybind_press_keys');
+                btn.textContent = window._t('keybind_press_keys');
             }, { signal });
         });
 
-        const onCaptureKeydown = (e) => {
+        document.addEventListener('keydown', (e) => {
             if (!window.__keybindCapturing) return;
             e.preventDefault();
             e.stopPropagation();
@@ -659,12 +818,8 @@ export class Settings {
             }
 
             const chord = formatChordFromEvent(e);
-            if (!chord) return;
-
-            const activeBtn = panel.querySelector('.keybind-assign-btn.listening');
-            if (!activeBtn) return;
-            const id = activeBtn.getAttribute('data-keybind-id');
-            if (!id) return;
+            const id = buttons.find(btn => btn.classList.contains('listening'))?.dataset.keybindId;
+            if (!chord || !id) return;
 
             const conflict = findKeybindConflict(this._keybindDraft, id, chord);
             if (conflict) {
@@ -678,24 +833,19 @@ export class Settings {
             this._keybindDraft = { ...this._keybindDraft, [id]: chord };
             saveKeybindsLocal(this._keybindDraft);
             stopCapture();
-        };
-
-        document.addEventListener('keydown', onCaptureKeydown, { signal, capture: true });
+            this._updateSaveButton();
+        }, { signal, capture: true });
 
         document.getElementById('btn-reset-keybinds')?.addEventListener('click', () => {
             this._keybindDraft = { ...DEFAULT_KEYBINDS };
             saveKeybindsLocal(this._keybindDraft);
-            if (window.app?.replaceCurrentSectionContent) {
-                window.app.replaceCurrentSectionContent();
-            }
+            this._paint({ keepScroll: true });
         }, { signal });
     }
 
     getCurrentPathForTarget(target) {
-        const pathInfo = Settings.PATHS.find(p => p.target === target);
-        if (!pathInfo) return '';
-        const input = document.getElementById(pathInfo.id);
-        return input ? input.value : '';
+        const item = PATH_ITEMS.find(p => p.target === target);
+        return item ? String(this._value(item.key, this._managerSettings())) : '';
     }
 
     postToHost(type, extra = {}) {
@@ -711,30 +861,13 @@ export class Settings {
         return window.transferModsAcrossPlatforms?.(direction);
     }
 
-    mountAdvancedPanelHandlers() {
-        const panel = document.getElementById('settings-advanced-panel');
-        if (!panel) return;
-
-        panel.addEventListener('click', (e) => {
-            const actionEl = e.target.closest('[data-action]');
-            if (actionEl) {
-                this.runAdvancedMaintenanceAction(actionEl.getAttribute('data-action'));
-                return;
-            }
-
-            if (e.target.closest('#btn-refresh-backups')) {
-                this.requestBackupsList();
-            }
-        });
-
-        this.mountAdvancedMaintenanceMenu();
-        this.mountBackupHandlers();
-        this.requestBackupsList();
+    isNewBackup(backup) {
+        return Date.now() - (this._newBackups.get(backup.id) ?? -Infinity) < NEW_BACKUP_MS;
     }
 
     getFilteredBackups() {
         const all = this.backups || [];
-        let list = all;
+        let list = [...all.filter(b => this.isNewBackup(b)), ...all.filter(b => !this.isNewBackup(b))];
         if (this.backupListFilter) {
             list = list.filter(b => b.type === this.backupListFilter);
         }
@@ -806,29 +939,18 @@ export class Settings {
         }
         const rows = filtered.map(b => {
             const selected = this.backupPreviewId === b.id;
+            const isNew = this.isNewBackup(b);
+            const date = escapeHtml(this.formatBackupDate(b.created));
             return `
-                <tr class="backup-row${selected ? ' is-selected' : ''}" data-backup-id="${escapeAttr(b.id)}" data-backup-type="${escapeAttr(b.type)}">
+                <tr class="backup-row${selected ? ' is-selected' : ''}${isNew ? ' st-new' : ''}" data-backup-id="${escapeAttr(b.id)}" data-backup-type="${escapeAttr(b.type)}">
                     <td><span class="backup-type-badge">${escapeHtml(this.backupTypeLabel(b.type))}</span></td>
                     <td class="backup-name-cell" title="${escapeAttr(b.label)}">${escapeHtml(this.formatBackupLabel(b))}</td>
-                    <td class="backup-date-cell text-muted">${escapeHtml(this.formatBackupDate(b.created))}</td>
-                    <td class="backup-files-cell text-muted">${b.fileCount}</td>
+                    <td class="text-muted" title="${date}">${isNew ? `<span class="st-hit">${escapeHtml(window._t('settings_just_now'))}</span>` : date}</td>
+                    <td class="text-muted">${b.fileCount}</td>
                     <td class="backup-actions-cell">
-                        <button type="button" class="btn-icon btn-restore-backup" data-id="${escapeAttr(b.id)}" data-backup-type="${escapeAttr(b.type)}" title="${escapeAttr(window._t('restore'))}">
-                            <i data-lucide="rotate-ccw"></i>
-                        </button>
-                        <div class="mods-actions-menu-wrap backup-actions-menu-wrap">
-                            <button type="button" class="btn-icon backup-actions-trigger" aria-haspopup="true" title="${escapeAttr(window._t('actions'))}">
-                                <i data-lucide="more-horizontal"></i>
-                            </button>
-                            <div class="mods-actions-dropdown" hidden>
-                                <button type="button" class="mods-actions-item btn-preview-backup" data-id="${escapeAttr(b.id)}">
-                                    <i data-lucide="eye"></i><span>${window._t('preview')}</span>
-                                </button>
-                                <button type="button" class="mods-actions-item danger btn-delete-backup" data-id="${escapeAttr(b.id)}">
-                                    <i data-lucide="trash-2"></i><span>${window._t('delete')}</span>
-                                </button>
-                            </div>
-                        </div>
+                        <button type="button" class="st-btn small btn-preview-backup" data-id="${escapeAttr(b.id)}" title="${escapeAttr(window._t('preview'))}" aria-label="${escapeAttr(window._t('preview'))}"><i data-lucide="eye"></i></button>
+                        <button type="button" class="st-btn small btn-restore-backup" data-id="${escapeAttr(b.id)}" data-backup-type="${escapeAttr(b.type)}"><i data-lucide="rotate-ccw"></i>${escapeHtml(window._t('restore'))}</button>
+                        <button type="button" class="st-btn small danger btn-delete-backup" data-id="${escapeAttr(b.id)}" title="${escapeAttr(window._t('delete'))}" aria-label="${escapeAttr(window._t('delete'))}"><i data-lucide="trash-2"></i></button>
                     </td>
                 </tr>
             `;
@@ -841,7 +963,7 @@ export class Settings {
                         <th>${window._t('backup_col_name')}</th>
                         <th>${window._t('backup_col_date')}</th>
                         <th>${window._t('backup_col_files')}</th>
-                        <th class="backup-actions-col"></th>
+                        <th></th>
                     </tr>
                 </thead>
                 <tbody>${rows}</tbody>
@@ -1015,46 +1137,22 @@ export class Settings {
             if (!ok) return;
             window.chrome?.webview?.postMessage({ type: 'DELETE_USER_THEME', id });
         }, { signal });
-
-        document.getElementById('btn-theme-creator')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this._closeSettingsThemeActionsMenu();
-            window.chrome?.webview?.postMessage({ type: 'OPEN_THEME_CREATOR' });
-        }, { signal });
-
-        document.getElementById('btn-import-theme')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this._closeSettingsThemeActionsMenu();
-            window.chrome?.webview?.postMessage({ type: 'IMPORT_USER_THEME' });
-        }, { signal });
-
-        document.getElementById('btn-open-themes-folder')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this._closeSettingsThemeActionsMenu();
-            window.chrome?.webview?.postMessage({ type: 'OPEN_THEMES_FOLDER' });
-        }, { signal });
-
-        document.getElementById('btn-reload-themes')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            this._closeSettingsThemeActionsMenu();
-            window.chrome?.webview?.postMessage({ type: 'RELOAD_USER_THEMES' });
-        }, { signal });
     }
 
-    runAdvancedMaintenanceAction(action) {
-        this.closeAdvancedMaintenanceMenu();
+    runAction(action) {
+        this._closeSettingsThemeActionsMenu();
         switch (action) {
             case 'backup-all':
-                this.postToHost('BACKUP_ALL');
+                this.startBackup('BACKUP_ALL');
                 break;
             case 'backup-ini':
-                this.postToHost('BACKUP_INI');
+                this.startBackup('BACKUP_INI');
                 break;
             case 'backup-mods':
-                this.postToHost('BACKUP_MODS');
+                this.startBackup('BACKUP_MODS');
                 break;
             case 'backup-configs':
-                this.postToHost('BACKUP_CONFIGS');
+                this.startBackup('BACKUP_CONFIGS');
                 break;
             case 'delete-all-backups':
                 void this.handleDeleteAllBackupsClick();
@@ -1069,92 +1167,53 @@ export class Settings {
                 void this.handleTransferMods('from-other');
                 break;
             case 'reset-config':
-                this.postToHost('RESET_CONFIG');
+                void this.handleResetConfigClick();
+                break;
+            case 'theme-creator':
+                this.postToHost('OPEN_THEME_CREATOR');
+                break;
+            case 'theme-import':
+                this.postToHost('IMPORT_USER_THEME');
+                break;
+            case 'theme-folder':
+                this.postToHost('OPEN_THEMES_FOLDER');
+                break;
+            case 'theme-reload':
+                this.postToHost('RELOAD_USER_THEMES');
+                break;
+            case 'nexus-login':
+                this.postToHost('NEXUS_LOGIN');
+                break;
+            case 'nexus-logout':
+                localStorage.removeItem('nexusBannerDismissed');
+                this.postToHost('NEXUS_LOGOUT');
                 break;
             default:
                 break;
         }
     }
 
-    mountAdvancedMaintenanceMenu() {
-        const trigger = document.querySelector('.advanced-maintenance-actions-trigger');
-        const dropdown = document.querySelector('.advanced-maintenance-dropdown');
-        if (!trigger || !dropdown) return;
-
-        trigger.onclick = (e) => {
-            e.stopPropagation();
-            const open = dropdown.hidden;
-            this.closeAdvancedMaintenanceMenu();
-            this.closeBackupActionMenus();
-            if (!open) return;
-            this.positionAdvancedMaintenanceMenu(trigger, dropdown);
-            trigger.setAttribute('aria-expanded', 'true');
-            if (window.lucide) window.lucide.createIcons();
-        };
-
-        dropdown.onclick = (e) => {
-            const actionEl = e.target.closest('[data-action]');
-            if (!actionEl || !dropdown.contains(actionEl)) return;
-            e.stopPropagation();
-            this.runAdvancedMaintenanceAction(actionEl.getAttribute('data-action'));
-        };
-
-        if (!this._advancedMenuCloseBound) {
-            this._advancedMenuCloseBound = true;
-            document.addEventListener('click', (e) => {
-                if (!e.target.closest('.advanced-maintenance-menu-wrap') &&
-                    !e.target.closest('.advanced-maintenance-dropdown')) {
-                    this.closeAdvancedMaintenanceMenu();
-                }
-            });
-            window.addEventListener('resize', () => this.closeAdvancedMaintenanceMenu());
-        }
+    // Backups that were not in the list before this point are shown first, marked as new.
+    startBackup(type) {
+        if (this.searchQuery) this.openPage('advanced', 'backups');
+        this.backupListFilter = null;
+        this.backupSearchQuery = '';
+        this._newBackups.clear();
+        this._backupBaseline = this._backupsLoaded ? new Set(this.backups.map(b => b.id)) : 'next-list';
+        if (!this._backupsLoaded) this.requestBackupsList();
+        this.updateBackupsListUI();
+        this.postToHost(type);
     }
 
-    positionAdvancedMaintenanceMenu(trigger, menu) {
-        const wrap = trigger.closest('.advanced-maintenance-menu-wrap');
-        if (menu.parentElement !== document.body) document.body.appendChild(menu);
-        menu.classList.add('mods-actions-dropdown--fixed');
-        menu.hidden = false;
-
-        const edge = 8;
-        const gap = 6;
-        const rect = trigger.getBoundingClientRect();
-        const spaceBelow = window.innerHeight - rect.bottom - gap - edge;
-        const spaceAbove = rect.top - gap - edge;
-        const openUp = spaceBelow < 160 && spaceAbove > spaceBelow;
-        const maxH = Math.max(120, Math.floor(openUp ? spaceAbove : spaceBelow));
-        menu.style.maxHeight = `${maxH}px`;
-        menu.style.visibility = 'hidden';
-        const menuW = menu.offsetWidth || 220;
-        const menuH = Math.min(menu.scrollHeight || maxH, maxH);
-        menu.style.visibility = '';
-
-        let left = rect.right - menuW;
-        if (left < edge) left = edge;
-        if (left + menuW > window.innerWidth - edge) left = window.innerWidth - menuW - edge;
-        const top = openUp ? rect.top - gap - menuH : rect.bottom + gap;
-
-        menu.style.top = `${Math.round(top)}px`;
-        menu.style.left = `${Math.round(left)}px`;
-        menu.style.right = 'auto';
-        menu._advancedMenuWrap = wrap;
-    }
-
-    closeAdvancedMaintenanceMenu() {
-        const dropdown = document.querySelector('.advanced-maintenance-dropdown');
-        const trigger = document.querySelector('.advanced-maintenance-actions-trigger');
-        if (dropdown) {
-            dropdown.hidden = true;
-            dropdown.classList.remove('mods-actions-dropdown--fixed');
-            dropdown.style.top = '';
-            dropdown.style.left = '';
-            dropdown.style.right = '';
-            dropdown.style.maxHeight = '';
-            const wrap = dropdown._advancedMenuWrap || document.querySelector('.advanced-maintenance-menu-wrap');
-            if (wrap && dropdown.parentElement !== wrap) wrap.appendChild(dropdown);
-        }
-        if (trigger) trigger.setAttribute('aria-expanded', 'false');
+    async handleResetConfigClick() {
+        const ok = await window.appConfirm({
+            title: window._t('reset_config'),
+            message: window._t('reset_config_confirm'),
+            okText: window._t('reset_config'),
+            cancelText: window._t('cancel'),
+            danger: true
+        });
+        if (ok) this.postToHost('RESET_CONFIG');
     }
 
     updateBackupsListUI() {
@@ -1166,7 +1225,6 @@ export class Settings {
             this.refreshBackupPreviewModal();
         }
         this.mountBackupHandlers();
-        this.mountAdvancedMaintenanceMenu();
         if (window.lucide) window.lucide.createIcons();
     }
 
@@ -1195,36 +1253,6 @@ export class Settings {
         this.closeBackupPreviewModal(true);
     }
 
-    positionBackupActionsMenu(trigger, menu) {
-        if (!trigger || !menu) return;
-        menu.classList.add('backup-actions-dropdown--fixed');
-        menu.hidden = false;
-        const prevVis = menu.style.visibility;
-        menu.style.visibility = 'hidden';
-        const menuW = menu.offsetWidth || 172;
-        const menuH = menu.offsetHeight || 88;
-        menu.style.visibility = prevVis || '';
-
-        const r = trigger.getBoundingClientRect();
-        let top = r.bottom + 6;
-        let left = r.right - menuW;
-        if (top + menuH > window.innerHeight - 8) top = Math.max(8, r.top - menuH - 6);
-        if (left < 8) left = 8;
-        if (left + menuW > window.innerWidth - 8) left = window.innerWidth - menuW - 8;
-
-        menu.style.top = `${Math.round(top)}px`;
-        menu.style.left = `${Math.round(left)}px`;
-    }
-
-    closeBackupActionMenus() {
-        document.querySelectorAll('.backups-table-wrap .mods-actions-dropdown').forEach(d => {
-            d.hidden = true;
-            d.classList.remove('backup-actions-dropdown--fixed');
-            d.style.top = '';
-            d.style.left = '';
-        });
-    }
-
     async handleDeleteAllBackupsClick() {
         const count = (this.backups || []).length;
         if (count === 0) {
@@ -1249,6 +1277,13 @@ export class Settings {
 
     handleBackupsList(payload) {
         this.backups = Array.isArray(payload?.backups) ? payload.backups : [];
+        this._backupsLoaded = true;
+        if (this._backupBaseline === 'next-list') {
+            this._backupBaseline = new Set(this.backups.map(b => b.id));
+        } else if (this._backupBaseline) {
+            const isNew = (b) => !this._backupBaseline.has(b.id) && !this._newBackups.has(b.id);
+            this.backups.filter(isNew).forEach(b => this._newBackups.set(b.id, Date.now()));
+        }
         this.updateBackupsListUI();
     }
 
@@ -1305,9 +1340,8 @@ export class Settings {
         const listWrap = document.getElementById('backups-list');
         if (listWrap && !listWrap.dataset.rowClickBound) {
             listWrap.dataset.rowClickBound = '1';
-            listWrap.addEventListener('scroll', () => this.closeBackupActionMenus(), { passive: true });
             listWrap.addEventListener('click', (e) => {
-                if (e.target.closest('button, a, .mods-actions-menu-wrap')) return;
+                if (e.target.closest('button')) return;
                 const row = e.target.closest('tr.backup-row');
                 if (!row) return;
                 const id = row.getAttribute('data-backup-id');
@@ -1315,31 +1349,9 @@ export class Settings {
             });
         }
 
-        document.querySelectorAll('.backup-actions-trigger').forEach(btn => {
-            btn.onclick = (e) => {
-                e.stopPropagation();
-                const wrap = btn.closest('.backup-actions-menu-wrap');
-                const menu = wrap?.querySelector('.mods-actions-dropdown');
-                if (!menu) return;
-                const willOpen = menu.hidden;
-                this.closeBackupActionMenus();
-                if (willOpen) this.positionBackupActionsMenu(btn, menu);
-            };
-        });
-
-        if (!this._backupMenuCloseBound) {
-            this._backupMenuCloseBound = true;
-            document.addEventListener('click', (e) => {
-                if (!e.target.closest('.backup-actions-menu-wrap')) {
-                    this.closeBackupActionMenus();
-                }
-            });
-        }
-
         document.querySelectorAll('.btn-preview-backup').forEach(btn => {
             btn.onclick = (e) => {
                 e.stopPropagation();
-                this.closeBackupActionMenus();
                 const id = btn.getAttribute('data-id');
                 if (id) this.toggleBackupPreview(id);
             };
@@ -1347,7 +1359,6 @@ export class Settings {
         document.querySelectorAll('.btn-delete-backup').forEach(btn => {
             btn.onclick = async (e) => {
                 e.stopPropagation();
-                this.closeBackupActionMenus();
                 const id = btn.getAttribute('data-id');
                 if (!id) return;
                 const ok = await window.appConfirm({

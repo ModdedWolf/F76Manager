@@ -243,7 +243,8 @@ namespace F76ManagerApp.Managers
             string? savedStringsPath,
             string? resolvedGamePath,
             Func<string, bool>? directoryExists = null,
-            Func<string?, GamePlatform?>? detectPlatform = null)
+            Func<string?, GamePlatform?>? detectPlatform = null,
+            string? liveGamePath = null)
         {
             string candidate = (savedStringsPath ?? "").Trim();
             string gp = (resolvedGamePath ?? "").Trim();
@@ -263,10 +264,12 @@ namespace F76ManagerApp.Managers
             if (targetPlatform == GamePlatform.Steam && !targetPts && LooksLikePtsGamePath(candidate))
                 return fallback;
 
+            // Live's strings folder is never reused for PTS. Any other folder the player picked is kept.
             if (targetPlatform == GamePlatform.Steam && targetPts &&
                 !LooksLikePtsGamePath(candidate) &&
                 !string.IsNullOrEmpty(gp) &&
-                !IsPathUnderFolder(candidate, gp))
+                !IsPathUnderFolder(candidate, gp) &&
+                (string.IsNullOrWhiteSpace(liveGamePath) || IsPathUnderFolder(candidate, liveGamePath)))
             {
                 return fallback;
             }

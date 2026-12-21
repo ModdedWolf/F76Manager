@@ -10,14 +10,16 @@ namespace F76ManagerApp.Managers.Esp
 {
     public sealed class EspLook
     {
-        public string Mode { get; set; } = "fill"; // fill | outline | rim | bright
+        public string Mode { get; set; } = "fill"; // fill | outline | rim | hologram | bright | none | original
         public float R { get; set; } = 0.1f;
         public float G { get; set; } = 1f;
         public float B { get; set; } = 0.25f;
         public float Alpha { get; set; } = 0.55f;
         public float Strength { get; set; } = 1f;
         public bool ThroughWalls { get; set; } = true;
-        public string Marker { get; set; } = "none"; // none | beam | arrow | icon | letter
+        /// <summary>How fast a hologram moves and flickers. 1 is the speed of the game's own holograms.</summary>
+        public float HologramSpeed { get; set; } = EspNifWriter.DefaultHologramSpeed;
+        public string Marker { get; set; } = "none"; // none | beam | arrow | icon | letter | original
         /// <summary>Marker size scale (0.5–4). Values under 0.5 are treated as the default 1.5 (legacy gap fractions).</summary>
         public float MarkerHeight { get; set; } = 1.5f;
         /// <summary>Gap from body top to arrow tip in game units (0–512, default 32).</summary>
@@ -41,6 +43,19 @@ namespace F76ManagerApp.Managers.Esp
         public float MarkerRotRoll { get; set; }
         public float MarkerRotYaw { get; set; }
         public string? Icon { get; set; }
+        /// <summary>Marker color. Empty uses the glow color, or the mod's own colors for an imported marker.</summary>
+        public float? MarkerR { get; set; }
+        public float? MarkerG { get; set; }
+        public float? MarkerB { get; set; }
+        /// <summary>Which saved import the "original" glow and marker come from.</summary>
+        public string? MarkerSource { get; set; }
+        /// <summary>What the import brought along, so the editor knows what to offer.</summary>
+        public bool OriginalGlow { get; set; }
+        public bool OriginalMarker { get; set; }
+
+        [JsonIgnore]
+        internal (float R, float G, float B)? MarkerColor =>
+            MarkerR is { } r && MarkerG is { } g && MarkerB is { } b ? (r, g, b) : null;
     }
 
     public sealed class EspSelectionItem
@@ -71,6 +86,8 @@ namespace F76ManagerApp.Managers.Esp
         public List<string> MissingMeshes { get; set; } = new();
         public string ArchiveKind { get; set; } = EspBuilder.ImportKindMeshes;
         public string? DetectedColor { get; set; }
+        /// <summary>Entries and looks found in an imported BA2.</summary>
+        public List<EspImportedPick> Picks { get; set; } = new();
     }
 
     /// <summary>Per-mesh outcome from <see cref="EspBuilder.ProcessMesh"/> (build + audit).</summary>
@@ -124,7 +141,7 @@ namespace F76ManagerApp.Managers.Esp
                 if (request == null || request.Items == null || request.Items.Count == 0)
                     return Fail(result, "Nothing selected.");
 
-                string safeName = SanitizeModName(request.Name);
+                string safeName = SafeArchiveName(request.Name);
                 string modFileName = safeName.StartsWith("ESP_", StringComparison.OrdinalIgnoreCase)
                     ? safeName + ".ba2"
                     : "ESP_" + safeName + ".ba2";
@@ -321,7 +338,7 @@ namespace F76ManagerApp.Managers.Esp
             string work = "";
             try
             {
-                string safeName = SanitizeModName(string.IsNullOrWhiteSpace(name) ? "StealthOutline" : name);
+                string safeName = SafeArchiveName(string.IsNullOrWhiteSpace(name) ? "ESP" : name);
                 string modFileName = safeName.StartsWith("ESP_", StringComparison.OrdinalIgnoreCase)
                     ? safeName + ".ba2"
                     : "ESP_" + safeName + ".ba2";
@@ -406,24 +423,10 @@ namespace F76ManagerApp.Managers.Esp
         }
 
         public const string ImportKindMeshes = "meshes";
-        public const string ImportKindStealthShader = "stealthShader";
         public const string ImportKindUnsupported = "unsupported";
-        public const string StealthShaderEntry = "shadersfx/shaders012.fxp";
-        public const string StealthShaderArchiveName = "SeventySix - Shaders.ba2";
 
-        public static string ClassifyImportArchive(IEnumerable<string> entryPaths)
-        {
-            bool hasShader = false;
-            foreach (var raw in entryPaths)
-            {
-                var p = (raw ?? "").Replace('\\', '/').TrimStart('/');
-                if (p.EndsWith(".nif", StringComparison.OrdinalIgnoreCase))
-                    return ImportKindMeshes;
-                if (string.Equals(p, StealthShaderEntry, StringComparison.OrdinalIgnoreCase))
-                    hasShader = true;
-            }
-            return hasShader ? ImportKindStealthShader : ImportKindUnsupported;
-        }
+        public static string ClassifyImportArchive(IEnumerable<string> entryPaths) =>
+            entryPaths.Any(p => (p ?? "").EndsWith(".nif", StringComparison.OrdinalIgnoreCase)) ? ImportKindMeshes : ImportKindUnsupported;
 
         public static EspBuildResult ImportBa2Selection(string ba2Path, EspCatalog catalog)
         {
@@ -433,10 +436,8 @@ namespace F76ManagerApp.Managers.Esp
                 var listed = BA2Utility.ListEntries(ba2Path);
                 var entryPaths = listed.Entries.Select(e => e.Path).ToList();
                 result.ArchiveKind = ClassifyImportArchive(entryPaths);
-                if (result.ArchiveKind == ImportKindStealthShader)
-                    return result;
                 if (result.ArchiveKind == ImportKindUnsupported)
-                    return Fail(result, "This BA2 has no item meshes (.nif) and is not a stealth shader replacement, so ESP cannot import it.");
+                    return Fail(result, "This BA2 has no item meshes (.nif), so ESP cannot import it.");
 
                 var meshPaths = entryPaths
                     .Select(p => p.Replace('\\', '/').ToLowerInvariant())
@@ -454,6 +455,7 @@ namespace F76ManagerApp.Managers.Esp
                 }
                 result.Warnings = matched.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 result.MissingMeshes = unmatched;
+                result.Picks = EspModReader.ReadArchive(ba2Path, entryPaths, catalog);
                 result.DetectedColor = TryDetectBa2Color(ba2Path, entryPaths);
                 return result;
             }
@@ -538,7 +540,7 @@ namespace F76ManagerApp.Managers.Esp
 
             bool bright = string.Equals(outcome.Mode, "bright", StringComparison.OrdinalIgnoreCase);
             var mats = EspNifWriter.ListMaterialPaths(nifBytes);
-            if (mats.Count == 0)
+            if (mats.Count == 0 && outcome.Mode is not ("none" or EspModReader.Original))
             {
                 outcome.Skipped = true;
                 outcome.SkipReason = "no material path on a shader";
@@ -555,8 +557,30 @@ namespace F76ManagerApp.Managers.Esp
             }
 
             string marker = (look.Marker ?? "none").Trim().ToLowerInvariant();
+            bool markerOnly = outcome.Mode is "none" or EspModReader.Original;
+            bool keepGlow = outcome.Mode == EspModReader.Original;
+            EspImportedMarkers? import = null;
+            EspImportedMesh? imported = null;
+            if (keepGlow || marker == EspModReader.Original)
+            {
+                import = EspImportedMarkers.Load(look.MarkerSource);
+                imported = import?.ForMesh(meshPath);
+                if (import == null)
+                    outcome.Warnings.Add($"{meshPath}: the imported look is gone. Edit the original mod again to bring it back.");
+                // This mesh was not in the mod, so there is nothing to keep.
+                if (keepGlow && imported == null) keepGlow = markerOnly = false;
+                if (keepGlow && imported!.Glow.Count == 0) keepGlow = false;
+                if (marker == EspModReader.Original && imported is not { Groups.Count: > 0 }) marker = "none";
+            }
+            if (markerOnly && !keepGlow && marker == "none")
+            {
+                outcome.Skipped = true;
+                outcome.SkipReason = "no glow or marker picked";
+                return outcome;
+            }
             bool outline = string.Equals(outcome.Mode, "outline", StringComparison.OrdinalIgnoreCase);
             bool rim = string.Equals(outcome.Mode, "rim", StringComparison.OrdinalIgnoreCase);
+            bool hologram = outcome.Mode == "hologram";
 
             // Actor meshes: Outline edge strips crash Fallout 76 on skinned /
             // BSSubIndexTriShape bodies. All Enemies uses Rim-style byte copies —
@@ -575,7 +599,7 @@ namespace F76ManagerApp.Managers.Esp
 
             // Modular robot limbs/armor must not grow an esp_marker — only the
             // head/torso host carries the arrow.
-            if (marker is not "none" && actorMesh &&
+            if (marker is not ("none" or EspModReader.Original) && actorMesh &&
                 !EspCatalogBuilder.IsActorMarkerHostMesh(meshPath))
             {
                 marker = "none";
@@ -596,7 +620,12 @@ namespace F76ManagerApp.Managers.Esp
                         out attachFrame, out var frameWarn))
                 {
                     // Attachable part with unresolved chain — skip marker, keep glow.
-                    if (!string.IsNullOrWhiteSpace(frameWarn) &&
+                    if (marker == EspModReader.Original)
+                    {
+                        // Its place is already relative to this part.
+                        attachFrame = EspAttachFrame.Xform.Identity;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(frameWarn) &&
                         EspCatalogBuilder.IsActorMarkerHostMesh(meshPath) &&
                         meshPath.Contains("/parts/", StringComparison.OrdinalIgnoreCase))
                     {
@@ -619,9 +648,9 @@ namespace F76ManagerApp.Managers.Esp
             }
 
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var mat in mats)
+            foreach (var mat in markerOnly ? new List<string>() : mats)
             {
-                if (!TryWriteGlowMaterial(work, paintLook, mat, writtenGlow, out var glowNifPath, out bool fellBack, out var glowError))
+                if (!TryWriteGlowMaterial(work, paintLook, mat, actorMesh, writtenGlow, out var glowNifPath, out bool fellBack, out var glowError))
                 {
                     outcome.Warnings.Add($"{meshPath}: {glowError ?? "glow material failed"}");
                     continue;
@@ -630,7 +659,7 @@ namespace F76ManagerApp.Managers.Esp
                 map[mat] = glowNifPath;
             }
 
-            if (map.Count == 0)
+            if (map.Count == 0 && !markerOnly)
             {
                 outcome.Skipped = true;
                 outcome.SkipReason = "no glow materials written";
@@ -645,6 +674,26 @@ namespace F76ManagerApp.Managers.Esp
                     outcome.Warnings.Add($"{meshPath}: {markerError ?? "marker material failed"}");
                     marker = "none";
                     markerMat = null;
+                }
+            }
+
+            List<List<EspNifWriter.MarkerShape>>? importedShapes = null;
+            List<EspNifWriter.MarkerShape>? importedGlow = null;
+            if (import != null && imported != null)
+            {
+                bool? walls = look.ThroughWalls != imported.ThroughWalls ? look.ThroughWalls : null;
+                if (marker == EspModReader.Original)
+                    importedShapes = imported.Groups
+                        .Select(g => WriteImportedMaterials(work, import, g.Shapes, writtenGlow, look.MarkerColor, walls))
+                        .ToList();
+                if (keepGlow)
+                {
+                    static bool Same(float a, float b) => Math.Abs(a - b) < 0.004f;
+                    bool sameColor = Same(look.R, imported.R) && Same(look.G, imported.G) && Same(look.B, imported.B);
+                    importedGlow = WriteImportedMaterials(work, import, imported.Glow, writtenGlow,
+                        sameColor ? null : (look.R, look.G, look.B), walls,
+                        Same(look.Alpha, imported.Alpha) ? null : look.Alpha,
+                        Same(look.Strength, imported.Strength) ? null : look.Strength);
                 }
             }
 
@@ -668,7 +717,14 @@ namespace F76ManagerApp.Managers.Esp
                 assembledTopZ: assembledTopZ,
                 assembledMinZ: assembledMinZ,
                 assembledAnchorX: assembledAnchorX,
-                assembledAnchorY: assembledAnchorY);
+                assembledAnchorY: assembledAnchorY,
+                markerOnly: markerOnly,
+                importedMarkers: imported,
+                importedShapes: importedShapes,
+                importedGlow: importedGlow,
+                importedLook: paintLook,
+                hologramScale: hologram ? HologramScale(paintLook) : null,
+                hologramSpeed: paintLook.HologramSpeed);
             if (edited.Error != null)
             {
                 outcome.Skipped = true;
@@ -744,10 +800,20 @@ namespace F76ManagerApp.Managers.Esp
             return EspMeshResolver.TryReadMaterial(materialPath, out bytes, out _);
         }
 
+        private static float HologramScale(EspLook look) =>
+            Math.Clamp(EspMaterialWriter.HologramColorScale * (look.Strength <= 0 ? 1f : look.Strength), 0.3f, 8f);
+
+        /// <summary>
+        /// Opacity an item keeps on surfaces that face the player. Without it a flat item,
+        /// like a plant seen from above, has no edge left to glow and disappears up close.
+        /// </summary>
+        internal const float ItemFacingOpacity = 0.35f;
+
         private static bool TryWriteGlowMaterial(
             string work,
             EspLook look,
             string sourceMaterial,
+            bool actorMesh,
             HashSet<string> writtenGlow,
             out string nifPath,
             out bool fellBack,
@@ -758,6 +824,9 @@ namespace F76ManagerApp.Managers.Esp
             error = null;
             bool outline = string.Equals(look.Mode, "outline", StringComparison.OrdinalIgnoreCase);
             bool rim = string.Equals(look.Mode, "rim", StringComparison.OrdinalIgnoreCase);
+            bool hologram = string.Equals(look.Mode, "hologram", StringComparison.OrdinalIgnoreCase);
+            // Creature bodies always show an edge, so their rim keeps its clear center.
+            float facingOpacity = hologram || (rim && !actorMesh) ? ItemFacingOpacity : 0f;
             byte[]? source = null;
             if (TryReadJobMaterial(sourceMaterial, out var sourceBytes))
                 source = sourceBytes;
@@ -771,6 +840,11 @@ namespace F76ManagerApp.Managers.Esp
             if (outline)
             {
                 textureKey = "outline-flatwhite|" + EspMaterialWriter.FlatWhiteDiffuse;
+            }
+            else if (hologram)
+            {
+                textureKey = EspMaterialWriter.HologramDiffuse;
+                fellBack = false; // the item's own textures are not used
             }
             else if (source != null && EspMaterialWriter.TryReadSourceTextures(source, out var slots, out _))
             {
@@ -787,11 +861,12 @@ namespace F76ManagerApp.Managers.Esp
                 look.ThroughWalls ? "1" : "0",
                 textureKey,
                 outline ? "flat|diffuse-only|alpha1|normal-blend|scale1|flatwhite"
-                    : rim ? "rim|diffuse-only|falloff|additive|twosided"
+                    : rim ? "rim|diffuse-only|falloff|additive|twosided|facing" + facingOpacity.ToString("0.###")
+                    : hologram ? "hologram|diffuse-only|falloff|twosided"
                     : "full");
             uint crc = Crc32.Compute(Encoding.UTF8.GetBytes(lookKey));
             // Rim uses r_ prefix so packs never collide with Solid g_ materials.
-            string prefix = rim ? "r_" : "g_";
+            string prefix = rim ? "r_" : hologram ? "h_" : "g_";
             string rel = "materials/f76manager/esp/" + prefix + crc.ToString("x8") + ".bgem";
             nifPath = rel.Replace('/', '\\');
 
@@ -811,21 +886,23 @@ namespace F76ManagerApp.Managers.Esp
                 G = look.G,
                 B = look.B,
                 Alpha = alpha,
-                ColorScale = Math.Clamp(strength,
+                ColorScale = hologram ? HologramScale(look) : Math.Clamp(strength,
                     outline ? 0.5f : rim ? 1f : 0.15f,
                     outline ? 2f : rim ? 6f : 8f),
                 ThroughWalls = look.ThroughWalls,
-                Falloff = rim,
+                Falloff = rim || hologram,
                 FalloffColor = false,
-                FalloffStartAngle = 0.3f,
-                FalloffStopAngle = 0f,
-                FalloffStartOpacity = 0f,
+                FalloffStartAngle = hologram ? 0.574f : 0.3f,
+                FalloffStopAngle = hologram ? -1f : 0f,
+                FalloffStartOpacity = facingOpacity,
                 FalloffStopOpacity = 1f,
-                TwoSided = outline || rim,
-                FlatColor = outline,
-                DiffuseOnly = outline || rim,
+                TwoSided = outline || rim || hologram,
+                FlatColor = outline || hologram,
+                DiffuseOnly = outline || rim || hologram,
                 Additive = rim,
-                DiffusePath = outline ? EspMaterialWriter.FlatWhiteDiffuse : null
+                DiffusePath = outline ? EspMaterialWriter.FlatWhiteDiffuse
+                    : hologram ? EspMaterialWriter.HologramDiffuse
+                    : null
             };
 
             if (!EspMaterialWriter.TryCreateItemGlowBgem(source, opt, out var painted, out error))
@@ -846,6 +923,59 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
+        /// <summary>
+        /// Write the materials another mod's shapes use. Only what the user changed
+        /// is touched; a null value keeps the mod's own setting.
+        /// </summary>
+        private static List<EspNifWriter.MarkerShape> WriteImportedMaterials(
+            string work, EspImportedMarkers import, List<EspImportedShape> source, HashSet<string> written,
+            (float R, float G, float B)? color, bool? throughWalls, float? alpha = null, float? strength = null)
+        {
+            void WriteFile(string rel, byte[] bytes)
+            {
+                if (!written.Add(rel)) return;
+                string disk = Path.Combine(work, rel.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(disk)!);
+                File.WriteAllBytes(disk, bytes);
+            }
+
+            var shapes = new List<EspNifWriter.MarkerShape>();
+            foreach (var shape in source)
+            {
+                if (shape.InlineShader != null)
+                {
+                    shapes.Add(new EspNifWriter.MarkerShape
+                    {
+                        Source = shape,
+                        Inline = EspNifWriter.RetintInlineEffect(shape.InlineShader, color, throughWalls, alpha, strength)
+                    });
+                    continue;
+                }
+                if (shape.MaterialBytes == null)
+                {
+                    shapes.Add(new EspNifWriter.MarkerShape { Source = shape, Material = shape.Material ?? "" });
+                    continue;
+                }
+
+                byte[] bytes = EspMaterialWriter.RetintImported(shape.MaterialBytes, color, throughWalls, alpha, strength);
+                string ext = shape.ShaderType == "BSLightingShaderProperty" ? ".bgsm" : ".bgem";
+                string rel = "materials/f76manager/esp/i_" + Crc32.Compute(bytes).ToString("x8") + ext;
+                WriteFile(rel, bytes);
+                if (import.Files.Count > 0 &&
+                    EspMaterialWriter.TryReadSourceTextures(bytes, out var slots, out _))
+                {
+                    foreach (var slot in slots)
+                    {
+                        string texture = slot.Replace('\\', '/').TrimStart('/').ToLowerInvariant();
+                        if (!texture.StartsWith("textures/", StringComparison.Ordinal)) texture = "textures/" + texture;
+                        if (import.Files.TryGetValue(texture, out var dds)) WriteFile(texture, dds);
+                    }
+                }
+                shapes.Add(new EspNifWriter.MarkerShape { Source = shape, Material = rel });
+            }
+            return shapes;
+        }
+
         private static bool TryWriteMarkerMaterial(
             string work,
             EspLook look,
@@ -856,11 +986,12 @@ namespace F76ManagerApp.Managers.Esp
             nifPath = "";
             error = null;
             // PintSize blue.bgem recipe: unlit additive RGB. Strength stays on the body look.
+            var (r, g, b) = look.MarkerColor ?? (look.R, look.G, look.B);
             string lookKey = string.Join("|",
                 "marker-add",
-                look.R.ToString("0.###"),
-                look.G.ToString("0.###"),
-                look.B.ToString("0.###"),
+                r.ToString("0.###"),
+                g.ToString("0.###"),
+                b.ToString("0.###"),
                 look.ThroughWalls ? "1" : "0");
             uint crc = Crc32.Compute(Encoding.UTF8.GetBytes(lookKey));
             string rel = "materials/f76manager/esp/m_" + crc.ToString("x8") + ".bgem";
@@ -871,9 +1002,9 @@ namespace F76ManagerApp.Managers.Esp
 
             var opt = new EspMaterialWriter.GlowOptions
             {
-                R = look.R,
-                G = look.G,
-                B = look.B,
+                R = r,
+                G = g,
+                B = b,
                 ThroughWalls = look.ThroughWalls
             };
             byte[] painted = EspMaterialWriter.CreateMarkerBgem(opt);
@@ -925,6 +1056,7 @@ namespace F76ManagerApp.Managers.Esp
             Alpha = look.Alpha,
             Strength = look.Strength,
             ThroughWalls = look.ThroughWalls,
+            HologramSpeed = look.HologramSpeed,
             Marker = look.Marker,
             MarkerHeight = look.MarkerHeight,
             MarkerGap = look.MarkerGap,
@@ -939,7 +1071,13 @@ namespace F76ManagerApp.Managers.Esp
             MarkerRotPitch = look.MarkerRotPitch,
             MarkerRotRoll = look.MarkerRotRoll,
             MarkerRotYaw = look.MarkerRotYaw,
-            Icon = look.Icon
+            Icon = look.Icon,
+            MarkerR = look.MarkerR,
+            MarkerG = look.MarkerG,
+            MarkerB = look.MarkerB,
+            MarkerSource = look.MarkerSource,
+            OriginalGlow = look.OriginalGlow,
+            OriginalMarker = look.OriginalMarker
         };
 
         /// <summary>
@@ -1175,9 +1313,16 @@ namespace F76ManagerApp.Managers.Esp
             return string.IsNullOrWhiteSpace(s) ? "Custom" : s;
         }
 
+        private static string SafeArchiveName(string name)
+        {
+            string s = SanitizeModName(name);
+            if (ArchiveNaming.IsSafe(s)) return s;
+            return ArchiveNaming.ToSafeBaseName(s.StartsWith("ESP_", StringComparison.OrdinalIgnoreCase) ? s : "ESP_" + s);
+        }
+
         public static string MakeEspFileName(string name)
         {
-            string safeName = SanitizeModName(string.IsNullOrWhiteSpace(name) ? "Custom" : name);
+            string safeName = SafeArchiveName(string.IsNullOrWhiteSpace(name) ? "Custom" : name);
             return safeName.StartsWith("ESP_", StringComparison.OrdinalIgnoreCase)
                 ? safeName + ".ba2"
                 : "ESP_" + safeName + ".ba2";

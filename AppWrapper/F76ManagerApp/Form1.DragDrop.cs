@@ -180,6 +180,17 @@ public partial class Form1
         _lastDropSignatureAtUtc = now;
 
         LogActivity($"[PROCESS] {source} dropped {files.Length} items.");
+        if (_animStudioOpen)
+        {
+            string? animDrop = files.FirstOrDefault(f =>
+                File.Exists(f) && F76ManagerApp.Managers.AnimationImporter.SupportedExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()));
+            if (!string.IsNullOrWhiteSpace(animDrop))
+            {
+                LogActivity($"[ANIM] Routing dropped animation file '{animDrop}' to Animation Studio.");
+                SendMessageToWeb(System.Text.Json.JsonSerializer.Serialize(new { type = "ANIM_STUDIO_DROPPED_FILE", filePath = animDrop }));
+                return;
+            }
+        }
         string? dropTarget = _modFileDropTarget;
         if (!string.IsNullOrWhiteSpace(dropTarget))
         {
