@@ -329,8 +329,6 @@ namespace F76ManagerApp.Managers
 
         private static void WriteInverseMatrix3x4(float[] dest, int offset, Qs qs)
         {
-            // World linear is R * diag(s). Columns are R's axes scaled by s.
-            // Inverse linear is diag(1/s) * R^T, i.e. column components / s^2.
             float sx = MathF.Abs(qs.Sx) < 1e-8f ? 1f : qs.Sx;
             float sy = MathF.Abs(qs.Sy) < 1e-8f ? 1f : qs.Sy;
             float sz = MathF.Abs(qs.Sz) < 1e-8f ? 1f : qs.Sz;
@@ -618,11 +616,8 @@ namespace F76ManagerApp.Managers
             List<string> roots = ActorRoots(normalized);
             if (roots.Count == 0) return null;
 
-            // A rig named after the clip's subfolder wins: animations/robobrain/ -> skeletonrobobrain.hkx,
-            // turret/animations/military/ -> skeletonturretmilitary.hkx, .../mounted/ -> turretmountedskeleton.hkx.
             string subRig = ClipSubRig(normalized);
 
-            // Havok skeletons first: clips address bones by their index in the .hkx.
             foreach (string actorRoot in roots)
             {
                 if (subRig.Length > 0)
@@ -654,12 +649,10 @@ namespace F76ManagerApp.Managers
                 {
                     SkeletonData skel = TryLoadSkeletonPath(candidate, context, logger);
                     if (skel == null) continue;
-                    // Scorched and other human variants ship only a .nif skeleton and animate on the human rig.
                     SkeletonData human = TryLoadSkeletonPath("meshes/actors/character/characterassets/skeleton.hkx", context, logger);
                     if (human != null && human.Names.Count > 0)
                     {
                         var nifNames = new HashSet<string>(skel.Names, StringComparer.OrdinalIgnoreCase);
-                        // Weapon helper bones only exist on the player rig.
                         var body = human.Names.Where(n => !n.StartsWith("Weapon", StringComparison.OrdinalIgnoreCase)).ToList();
                         int shared = body.Count(n => nifNames.Contains(n));
                         if (body.Count > 0 && shared >= body.Count * 0.9f) return human;
@@ -673,12 +666,6 @@ namespace F76ManagerApp.Managers
         private static bool IsActorGroupFolder(string segment) =>
             segment == "atx" || (segment.Length > 3 && segment.StartsWith("dlc", StringComparison.Ordinal) && segment.Substring(3).All(char.IsDigit));
 
-        /// <summary>
-        /// Folders that may hold an animation's skeleton and body, most specific first:
-        /// DLC/ATX creatures (actors/dlc03/angler/), first-person rigs (actors/character/_1stperson/),
-        /// then the base creature (actors/deathclaw/) and finally a parent creature
-        /// for variants without a rig of their own (supermutant_rustking -> supermutant).
-        /// </summary>
         internal static List<string> ActorRoots(string path)
         {
             var roots = new List<string>();
@@ -691,7 +678,6 @@ namespace F76ManagerApp.Managers
             string[] seg = lower.Substring(at + marker.Length).Split('/');
             if (seg.Length < 2 || seg[0].Length == 0) return roots;
 
-            // Folders above the clip's "animations" folder, e.g. [dlc01, character, _1stperson] or [turret, rigbqturret].
             int animIndex = Array.IndexOf(seg, "animations");
             int depth = animIndex > 0 ? animIndex : 1;
             bool group = IsActorGroupFolder(seg[0]) && depth > 1;
@@ -706,7 +692,6 @@ namespace F76ManagerApp.Managers
             if (group)
                 for (int end = depth; end >= 2; end--) Add(1, end);
 
-            // Variants such as supermutant_rustking or supermutantshield borrow the base creature's rig.
             string parent = ParentCreature(group ? seg[1] : seg[0]);
             if (!string.IsNullOrEmpty(parent))
             {
@@ -716,7 +701,6 @@ namespace F76ManagerApp.Managers
             return roots;
         }
 
-        /// <summary>The folder right under "animations" when the clip sits in one (robobrain, military, mounted).</summary>
         internal static string ClipSubRig(string path)
         {
             string lower = (path ?? "").Replace('\\', '/').ToLowerInvariant();
@@ -735,7 +719,6 @@ namespace F76ManagerApp.Managers
         internal static string ParentCreature(string creature)
         {
             creature = (creature ?? "").ToLowerInvariant();
-            // Rigs these creatures share in the game data.
             if (creature == "viciousdog") return "dogmeat";
             if (creature == "robotdog") return "dogpet";
             if (creature == "gulper") return "deathclaw";

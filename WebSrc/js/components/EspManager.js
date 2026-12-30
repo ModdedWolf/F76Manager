@@ -75,7 +75,6 @@ const LOOK_MODES = [
   { id: 'none', key: 'esp_marker_none', label: 'None' }
 ];
 
-/** Keeps the glow or marker an imported mod already had. */
 const ORIGINAL = { id: 'original', key: 'esp_original', label: 'Original' };
 
 const MARKERS = [
@@ -92,13 +91,10 @@ const MARKER_SCALE_DEFAULT = 1.5;
 const MARKER_GAP_MIN = 0;
 const MARKER_GAP_MAX = 512;
 const MARKER_GAP_DEFAULT = 32;
-// 1 is the speed of the game's own holograms. Same limits as EspNifWriter.Hologram.cs.
 const HOLOGRAM_SPEED_MIN = 0.1;
 const HOLOGRAM_SPEED_MAX = 2;
 const HOLOGRAM_SPEED_DEFAULT = 0.5;
 
-// Same rule as ItemFacingOpacity in EspBuilder.cs: items keep some rim glow on
-// surfaces that face you, creatures keep a clear center.
 function rimFacingOpacity(meshPath) {
   return /^meshes[\\/]actors[\\/]/i.test(String(meshPath || '')) ? 0 : 0.35;
 }
@@ -109,7 +105,6 @@ function normalizeHologramSpeed(value) {
   return Math.max(HOLOGRAM_SPEED_MIN, Math.min(HOLOGRAM_SPEED_MAX, n));
 }
 
-/** Marker size scale. Legacy gap fractions under 0.5 become the default 1.5. */
 function normalizeMarkerScale(value) {
   const n = Number(value);
   if (!Number.isFinite(n) || n < MARKER_SCALE_MIN) return MARKER_SCALE_DEFAULT;
@@ -667,7 +662,6 @@ export class EspManager {
             this.look = { ...this.look, r, g, b };
           }
           const picks = data.picks || [];
-          // The order matters: the last entry using a mesh decides how it is built.
           for (const id of [...picks.map((pick) => pick.entryId), ...ids]) this._selectEntry(id, true);
           for (const pick of picks) {
             const sel = this.selected.get(pick.entryId);
@@ -715,7 +709,6 @@ export class EspManager {
     if (base) {
       this.buildName = sanitizeModBase(base);
     }
-    // Start clean: the last opened item and its look belong to another mod.
     this.selected.clear();
     this.look = defaultLook();
     this._clearDetails();
@@ -1300,7 +1293,6 @@ export class EspManager {
     return { ...out, ...normalizeMarkerOffset(look) };
   }
 
-  /** Effective look for any entry (per-pick fields override the editor defaults). */
   _entryLook(entryId) {
     const sel = entryId ? this.selected.get(entryId) : null;
     const base = { ...defaultLook(), ...this.look };
@@ -1322,16 +1314,10 @@ export class EspManager {
     };
   }
 
-  /** Active look for the selected entry (per-pick fields override the editor defaults). */
   _activeLook() {
     return this._entryLook(this.selectedEntryId);
   }
 
-  /**
-   * Single write path for look edits: update only the selected pick (leaving the
-   * default look for other entries untouched unless explicitly requested), then
-   * refresh the list and preview in place.
-   */
   _updateLook(patch, opts = {}) {
     if (!patch || typeof patch !== 'object') return;
     const next = { ...patch };
@@ -1481,11 +1467,9 @@ export class EspManager {
         const pickCat = this._pickCategory(sel, id);
         if (!applyAll && pickCat !== cat) continue;
       }
-      // Keep each pick's height and letter text; copy shared look fields only.
       const prev = sel.look || {};
       sel.look = {
         ...src,
-        // An imported mod's own glow and marker stay available on its entries.
         ...(prev.markerSource ? {
           markerSource: prev.markerSource,
           originalGlow: prev.originalGlow,
@@ -1510,7 +1494,6 @@ export class EspManager {
     this._status(t('esp_look_applied', 'Look applied to {0} picks in this list', n), 'success');
   }
 
-  /** Close the opened item so nothing from it shows for the next mod. */
   _clearDetails() {
     this.selectedEntryId = '';
     this.detailEntry = null;
@@ -1518,7 +1501,7 @@ export class EspManager {
     this._previewMeshPath = '';
     this._previewError = '';
     this._previewRequestKey = '';
-    this._previewRequest += 1; // ignore a mesh that is still loading
+    this._previewRequest += 1;
     this._pendingOpenMarkerEditor = false;
     this._pendingShowFirstPick = false;
     this._patchDetails();
@@ -1537,7 +1520,7 @@ export class EspManager {
     }
     this._previewMesh = null;
     this._previewError = '';
-    this._previewRequest += 1; // ignore the previous item's mesh if it is still loading
+    this._previewRequest += 1;
     this._patchDetails();
     window.chrome?.webview?.postMessage?.({ type: 'ESP_ENTRY', id });
   }
@@ -1625,7 +1608,6 @@ export class EspManager {
     return picksRow + allRow + rows;
   }
 
-  /** The two search filters only mean something while there is search text. */
   _activeNameFilter() {
     if (this._isPicksView()) return 'all';
     const searchOnly = this.nameFilter === 'name' || this.nameFilter === 'exact';
@@ -1646,7 +1628,6 @@ export class EspManager {
     }
     return options.map(([id, label]) => {
       const count = this.filterCounts?.[id];
-      // The list title already shows the count of the filter in use.
       const text = id === active || count == null ? label : `${label} (${count.toLocaleString()})`;
       return `<option value="${id}" ${id === active ? 'selected' : ''}>${this._escape(text)}</option>`;
     }).join('');
@@ -1694,7 +1675,6 @@ export class EspManager {
         if (catLabel) metaBits.push(catLabel);
       }
       if (shared) metaBits.push(t('esp_shares_mesh', 'Shares Mesh'));
-      // Entries with the same name are only told apart by their internal name.
       if (nameCounts.get(e.name) > 1 && e.editorId && e.editorId !== e.name) metaBits.push(e.editorId);
       const look = on ? this._entryLook(e.id) : null;
       const swatchHex = look ? this._lookHex(look) : '';
@@ -1860,7 +1840,6 @@ export class EspManager {
   }
 
   _requestPreviewMesh(entry) {
-    // Prefer a marker-host part (head/torso) when present.
     const picked = this.selected.get(entry?.id || entry?.Id || this.selectedEntryId)?.partIds;
     const all = entry?.parts || [];
     const used = picked ? all.filter((p) => picked.has(p.id || p.Id)) : [];
@@ -2021,14 +2000,12 @@ export class EspManager {
     window.addEventListener('keydown', this._editorKeyHandler);
   }
 
-  /** The color that stands for a look: the marker's when there is no glow. */
   _lookHex(look) {
     return look.mode === 'none' && look.markerR != null
       ? this._toHex(look.markerR, look.markerG, look.markerB)
       : this._toHex(look.r, look.g, look.b);
   }
 
-  /** Marker color, falling back to what it shows when none was picked. */
   _markerHex(look) {
     if (look.markerR != null) return this._toHex(look.markerR, look.markerG, look.markerB);
     const own = look.marker === 'original' && this._previewMesh?.markers?.original?.color;
@@ -2210,7 +2187,6 @@ export class EspManager {
       }
     };
 
-    // Bright can't show through walls. Leaving it brings the earlier setting back.
     let wallsBeforeBright = this._draftLook.mode === 'bright' ? true : !!this._draftLook.throughWalls;
     overlay.querySelectorAll('[data-ed-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2399,7 +2375,6 @@ export class EspManager {
     if (delta.markerGapDelta) {
       let gapDelta = delta.markerGapDelta;
       let oz = Number(d.markerOffsetZ) || 0;
-      // Raising height first fills any negative Z overflow from dragging below the top.
       if (gapDelta > 0 && oz < 0) {
         const absorb = Math.min(gapDelta, -oz);
         oz += absorb;
@@ -2708,7 +2683,6 @@ export class EspManager {
   }
 
   _syncSearchClear() {
-    // Keep clear button always accessible like Mods, Configs, BA2 Studio, and Animation Studio.
   }
 
   _status(text, tone = 'info') {

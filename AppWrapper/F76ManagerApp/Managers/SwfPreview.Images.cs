@@ -36,7 +36,7 @@ namespace F76ManagerApp.Managers
             if (data.Length < 6) return;
             int id = data[0] | (data[1] << 8);
             int alphaOffset = (int)ReadU32(data, 2);
-            int header = jpeg4 ? 8 : 6; // JPEG4 also has UI16 deblock
+            int header = jpeg4 ? 8 : 6;
             if (jpeg4 && data.Length < 8) return;
             int imageStart = header;
             int imageLen = Math.Min(alphaOffset, data.Length - imageStart);
@@ -52,7 +52,7 @@ namespace F76ManagerApp.Managers
                 {
                     alpha = ZlibInflate(data, alphaStart, data.Length - alphaStart);
                 }
-                catch { /* keep opaque */ }
+                catch {  }
             }
 
             if (alpha != null && alpha.Length > 0)
@@ -95,11 +95,11 @@ namespace F76ManagerApp.Managers
             byte[]? rgba = null;
             try
             {
-                if (format == 3) // 8-bit colormap
+                if (format == 3)
                     rgba = DecodeLosslessColormap(inflated, width, height, withAlpha);
-                else if (format == 4 && !withAlpha) // 15-bit RGB
+                else if (format == 4 && !withAlpha)
                     rgba = DecodeLossless15(inflated, width, height);
-                else if (format == 5) // 24-bit RGB or 32-bit ARGB
+                else if (format == 5)
                     rgba = withAlpha
                         ? DecodeLossless32(inflated, width, height)
                         : DecodeLossless24(inflated, width, height);
@@ -177,7 +177,6 @@ namespace F76ManagerApp.Managers
 
         private static byte[] DecodeLossless24(byte[] data, int width, int height)
         {
-            // Stored as 32-bit 0RGB
             var rgba = new byte[width * height * 4];
             int needed = width * height * 4;
             for (int i = 0, p = 0; p + 3 < data.Length && i < needed; i += 4, p += 4)
@@ -192,7 +191,6 @@ namespace F76ManagerApp.Managers
 
         private static byte[] DecodeLossless32(byte[] data, int width, int height)
         {
-            // ARGB
             var rgba = new byte[width * height * 4];
             int needed = width * height * 4;
             for (int i = 0, p = 0; p + 3 < data.Length && i < needed; i += 4, p += 4)
@@ -222,7 +220,6 @@ namespace F76ManagerApp.Managers
                 byte[] bytes = image;
                 if (jpegTables != null && jpegTables.Length > 0 && DetectImageFormat(image) == "JPEG")
                 {
-                    // DefineBits: stitch JPEGTables + image data (skip SOI/EOI overlap)
                     bytes = StitchJpeg(jpegTables, image);
                 }
 
@@ -246,7 +243,6 @@ namespace F76ManagerApp.Managers
                         {
                             int si = x * 4;
                             int di = (y * width + x) * 4;
-                            // BGRA -> RGBA
                             rgba[di] = row[si + 2];
                             rgba[di + 1] = row[si + 1];
                             rgba[di + 2] = row[si];
@@ -268,7 +264,6 @@ namespace F76ManagerApp.Managers
 
         private static byte[] StitchJpeg(byte[] tables, byte[] image)
         {
-            // Remove EOI from tables and SOI from image when present
             int tableLen = tables.Length;
             if (tableLen >= 2 && tables[tableLen - 2] == 0xFF && tables[tableLen - 1] == 0xD9)
                 tableLen -= 2;
@@ -554,9 +549,6 @@ namespace F76ManagerApp.Managers
             return crc ^ 0xFFFFFFFFu;
         }
 
-        /// <summary>
-        /// SWF ZWS LZMA: 5-byte properties + payload.
-        /// </summary>
         private static byte[] LzmaDecode(byte[] props, Stream compressed, long uncompressedSize)
         {
             var decoder = new Decoder();

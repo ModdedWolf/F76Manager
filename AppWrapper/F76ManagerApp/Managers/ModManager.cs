@@ -85,10 +85,6 @@ public partial class ModManager
         return GameRootInjectorBaseNames.Contains(Path.GetFileName(fileName), StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>
-    /// True for a game-root DLL mod row key: <c>GameRoot/x.dll</c> or <c>Disabled/GameRoot/x.dll</c>
-    /// with any DLL name (dxgi.dll / d3d11.dll injectors included).
-    /// </summary>
     internal static bool IsGameRootModListPath(string? path)
     {
         string n = (path ?? "").Replace("\\", "/").Trim().TrimStart('/');
@@ -101,7 +97,6 @@ public partial class ModManager
                Path.GetExtension(rest).Equals(".dll", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>True for any file entry that lives beside Fallout76.exe (DLL or companion config).</summary>
     internal static bool IsGameRootListEntry(string? path)
     {
         string n = (path ?? "").Replace("\\", "/").Trim().TrimStart('/');
@@ -112,11 +107,6 @@ public partial class ModManager
     private static string GetGameRootEntryFileName(string? entry) =>
         Path.GetFileName((entry ?? "").Replace("\\", "/"));
 
-    /// <summary>
-    /// Where a disabled game-root file is kept. dxgi.dll / d3d11.dll keep their original
-    /// flat Disabled Mods location; everything else goes under Disabled Mods\GameRoot so
-    /// names cannot clash with Data mods and companion configs are not listed as config mods.
-    /// </summary>
     internal static string GetDisabledGameRootFilePath(string? fileName)
     {
         string fn = Path.GetFileName(fileName ?? "");
@@ -128,7 +118,6 @@ public partial class ModManager
     private string GetEnabledGameRootDir() =>
         VirtualModMode ? AppPaths.ManagedStagingGameRootPath : AppPaths.GameInstallRoot;
 
-    /// <summary>File names (primary first) that belong to a game-root DLL mod.</summary>
     private static List<string> GetGameRootModFileNames(ModMetadata? meta, string? primaryName)
     {
         var names = new List<string>();
@@ -167,10 +156,6 @@ public partial class ModManager
         return false;
     }
 
-    /// <summary>
-    /// File names that metadata tracks as game-root files (DLLs and companions).
-    /// With <paramref name="enabledOnly"/>, only enabled mods (key <c>GameRoot/x.dll</c>) count.
-    /// </summary>
     private static HashSet<string> CollectTrackedGameRootFileNames(
         Dictionary<string, ModMetadata>? metadata,
         bool enabledOnly = false)
@@ -239,7 +224,6 @@ public partial class ModManager
 
         if (metadata == null) yield break;
 
-        // Any other game-root DLL mod is discovered through its metadata entry.
         var seen = new HashSet<string>(GameRootInjectorBaseNames, StringComparer.OrdinalIgnoreCase);
         foreach (string key in metadata.Keys.ToList())
         {
@@ -258,10 +242,6 @@ public partial class ModManager
         }
     }
 
-    /// <summary>
-    /// Moves every file of a game-root DLL mod (the DLL plus companion files listed in
-    /// <paramref name="meta"/>) between the game folder (or managed staging GameRoot) and Disabled Mods.
-    /// </summary>
     private bool TryMoveGameRootMod(ModMetadata? meta, string primaryName, bool enable, out string error)
     {
         error = string.Empty;
@@ -329,10 +309,6 @@ public partial class ModManager
         }
     }
 
-    /// <summary>
-    /// Deletes every on-disk copy of a game-root file entry (<c>GameRoot/x</c> or <c>Disabled/GameRoot/x</c>):
-    /// game folder, managed staging GameRoot and Disabled Mods. Returns true when a file was deleted.
-    /// </summary>
     private bool TryDeleteGameRootModFile(string entry, string logTag)
     {
         string name = GetGameRootEntryFileName(entry);
@@ -375,15 +351,9 @@ public partial class ModManager
         }
         catch
         {
-            // Best effort only.
         }
     }
 
-    /// <summary>
-    /// Installs a game-root DLL mod: the DLL plus any companion files (configs, extra DLLs)
-    /// go beside Fallout76.exe (or the managed staging GameRoot in Virtual Mod Mode).
-    /// Returns the mod's metadata key, or null when nothing was installed.
-    /// </summary>
     private string? InstallGameRootMod(
         string primarySourcePath,
         string primaryName,
@@ -408,8 +378,6 @@ public partial class ModManager
             }
         }
 
-        // Never overwrite a DLL that is already in the game folder but not managed by us:
-        // it may be a game file or a manual install.
         string installRoot = AppPaths.GameInstallRoot;
         if (!string.IsNullOrEmpty(installRoot))
         {
@@ -453,7 +421,6 @@ public partial class ModManager
             bool otherExists = !string.IsNullOrEmpty(other) && File.Exists(other) &&
                                !string.Equals(Path.GetFullPath(other), Path.GetFullPath(dest), StringComparison.OrdinalIgnoreCase);
 
-            // Keep the user's existing settings: bring a config from the other side over before merging.
             if (isConfig && otherExists && !File.Exists(dest))
             {
                 File.Move(other, dest);
@@ -526,10 +493,6 @@ public partial class ModManager
         return key;
     }
 
-    /// <summary>
-    /// Re-keys a game-root DLL mod between <c>GameRoot/x</c> and <c>Disabled/GameRoot/x</c>,
-    /// re-prefixing every game-root entry in its file list.
-    /// </summary>
     private void MigrateInjectorMetadataKey(Dictionary<string, ModMetadata> metadata, string baseName, bool nowEnabled)
     {
         string enabledKey = $"GameRoot/{baseName}";
@@ -982,8 +945,6 @@ public partial class ModManager
                 if (!matchedDirect && !matchedFile)
                     continue;
 
-                // Avoid creating a duplicate when dest already tracks this archive under a different prefix
-                // (e.g. "Bundles/Griddy.ba2" vs "Griddy.ba2" or "Disabled/Foo.ba2" vs "Foo.ba2").
                 string targetKey = key;
                 if (!dest.ContainsKey(targetKey))
                 {
@@ -997,7 +958,6 @@ public partial class ModManager
                     }
                 }
 
-                // Remove any stale "Disabled/<key>" duplicate in dest if we just copied the enabled file.
                 string disabledKey = "Disabled/" + key.TrimStart('/');
                 if (!string.Equals(disabledKey, targetKey, StringComparison.OrdinalIgnoreCase) && dest.ContainsKey(disabledKey))
                     dest.Remove(disabledKey);
@@ -1161,22 +1121,9 @@ public partial class ModManager
         return mode is "bottom" or "random" ? mode : "top";
     }
 
-    /// <summary>
-    /// Puts these mods at the front of the list. Mods that already have an order shift down.
-    /// Mods still at <see cref="UnassignedLoadOrder"/> stay at the bottom.
-    /// Prefer <see cref="PlaceImportedMods"/> when the user placement setting is available.
-    /// </summary>
     public void InsertModsAtTopOfLoadOrder(IEnumerable<string> keys)
         => PlaceImportedMods(keys, "top");
 
-    /// <summary>
-    /// Places newly imported mods as one contiguous block. Keys that already have a
-    /// <see cref="ModMetadata.LoadOrder"/> keep their slot (overwrite / replace stays put).
-    /// <paramref name="placement"/> is top, bottom, or random.
-    /// <paramref name="addedToList"/> places them even if they have an order: a creation that was off is
-    /// not in the list, but keeps the number of its last spot.
-    /// </summary>
-    /// <returns>True when a mod was given a new spot.</returns>
     public bool PlaceImportedMods(IEnumerable<string> keys, string? placement = "top", bool addedToList = false)
     {
         if (keys == null) return false;
@@ -1231,7 +1178,6 @@ public partial class ModManager
         return true;
     }
 
-    /// <summary>Creations are only shown in the Mods list while they are on.</summary>
     public bool IsCreationInList(string originalName)
     {
         var metadata = LoadMetadata();
@@ -1239,9 +1185,6 @@ public partial class ModManager
             metadata.TryGetValue(ResolveMetadataKey(metadata, k), out var m) && m?.IsEnabled == true);
     }
 
-    /// <summary>
-    /// List keys for a creation and its texture partner. Empty when <paramref name="originalName"/> is not a bundle.
-    /// </summary>
     public List<string> GetBundlePresetKeys(string originalName)
     {
         var keys = new List<string>();
@@ -1296,6 +1239,7 @@ public partial class ModManager
             public long? NexusFileId { get; set; }
             public string NexusFileVersion { get; set; } = "";
             public long? NexusFileUploaded { get; set; }
+            public string NexusPageName { get; set; } = "";
         }
 
 
@@ -1342,6 +1286,7 @@ public partial class ModManager
             result.NexusFileVersion = source.NexusFileVersion;
         if (!result.NexusFileUploaded.HasValue && source.NexusFileUploaded.HasValue)
             result.NexusFileUploaded = source.NexusFileUploaded;
+        if (string.IsNullOrWhiteSpace(result.NexusPageName)) result.NexusPageName = source.NexusPageName;
         if ((string.IsNullOrWhiteSpace(result.Category) || result.Category == "General") &&
             !string.IsNullOrWhiteSpace(source.Category) && source.Category != "General")
         {
@@ -1616,6 +1561,7 @@ public partial class ModManager
             if (meta.NexusFileId.HasValue) existing.NexusFileId = meta.NexusFileId;
             if (!string.IsNullOrWhiteSpace(meta.NexusFileVersion)) existing.NexusFileVersion = meta.NexusFileVersion;
             if (meta.NexusFileUploaded.HasValue) existing.NexusFileUploaded = meta.NexusFileUploaded;
+            if (!string.IsNullOrWhiteSpace(meta.NexusPageName)) existing.NexusPageName = meta.NexusPageName;
             if (meta.Category != "General") existing.Category = meta.Category;
             if (meta.Details != null) existing.Details = meta.Details;
             existing.IsEnabled = meta.IsEnabled;
@@ -2042,10 +1988,6 @@ public partial class ModManager
             meta.Files = new List<string>(source.Files);
     }
 
-    /// <summary>
-    /// Builds the files array shown in the mod list / "Files in this mod" UI.
-    /// Omits vanilla game-root DLLs so shipped libraries are not listed as mod contents.
-    /// </summary>
     private List<string> FilterModListDisplayFiles(IEnumerable<string>? files)
     {
         return (files ?? Enumerable.Empty<string>())
@@ -3019,10 +2961,6 @@ public partial class ModManager
     private static bool IsManagedFlatExtension(string ext) =>
         ManagedFlatExtensions.Contains(ext ?? "");
 
-    /// <summary>
-    /// True for plugin DLLs that belong under Data\XSCAL (e.g. XSCAL/Plugins/Foo.dll).
-    /// Game-root injectors (dxgi.dll / d3d11.dll) and other DLLs are not included.
-    /// </summary>
     private static bool IsXscalPluginDll(string? relativePath)
     {
         string norm = NormalizeStaticRel(relativePath);
@@ -3115,7 +3053,6 @@ public partial class ModManager
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        // A lone top-level *file* (e.g. an archive holding only XSFE.dll) is not a wrapper folder.
         bool topSegmentIsFile = topSegments.Count == 1 &&
             rels.Any(t => string.Equals(t.RelativePath, topSegments[0], StringComparison.OrdinalIgnoreCase));
 
@@ -3216,29 +3153,17 @@ public partial class ModManager
         ".ini", ".toml", ".json"
     };
 
-    /// <summary>
-    /// Result of splitting an extracted mod tree into a game-folder DLL mod and everything else.
-    /// </summary>
     internal sealed class GameRootSplit
     {
         public string? PrimaryAbsolutePath { get; set; }
         public string? PrimaryName { get; set; }
-        /// <summary>Files installed beside the primary DLL (configs, extra non-injector DLLs).</summary>
         public List<(string AbsolutePath, string FileName)> Companions { get; } = new();
-        /// <summary>Extra dxgi.dll / d3d11.dll in the same archive; each gets its own row.</summary>
         public List<(string AbsolutePath, string FileName)> ExtraInjectors { get; } = new();
-        /// <summary>Files that keep going through the normal Data import.</summary>
         public List<(string AbsolutePath, string RelativePath)> Rest { get; } = new();
-        /// <summary>Files ignored because they are not mod files (readme-style text, images, ...).</summary>
         public List<string> Skipped { get; } = new();
         public bool HasGameRootMod => !string.IsNullOrEmpty(PrimaryName);
     }
 
-    /// <summary>
-    /// Root-level DLLs in a mod archive belong beside Fallout76.exe. When the archive holds nothing
-    /// else that installs into Data, every root-level config goes with the DLL; otherwise only configs
-    /// named after one of the DLLs do (e.g. XSFE.ini next to XSFE.dll).
-    /// </summary>
     internal static GameRootSplit SplitGameRootFiles(IEnumerable<(string AbsolutePath, string RelativePath)> normalized)
     {
         var split = new GameRootSplit();
@@ -3304,7 +3229,6 @@ public partial class ModManager
         return split;
     }
 
-    /// <summary>Installs the game-folder part of <paramref name="split"/>. Returns true when anything was installed.</summary>
     private bool InstallGameRootSplit(
         string displayName,
         GameRootSplit split,
@@ -3903,7 +3827,6 @@ public partial class ModManager
     {
         var normalized = CollectNormalizedExtractedFiles(tempDir, out var emptyDirectories);
 
-        // DLLs at the archive root (plus their configs) install beside Fallout76.exe.
         var gameRootSplit = SplitGameRootFiles(normalized);
         if (gameRootSplit.HasGameRootMod)
         {
@@ -3974,7 +3897,6 @@ public partial class ModManager
         List<string> importedKeys,
         ImportProgressContext progress)
     {
-        // XSCAL plugin DLLs need their Data-relative path preserved; install as a loose pack.
         if (normalized.Any(t => IsXscalPluginDll(t.RelativePath)))
         {
             InstallLoosePackage(displayArchiveName, normalized, metadata, importedKeys, progress, emptyDirectories);
@@ -4101,7 +4023,6 @@ public partial class ModManager
             return false;
 
         string displayName = Path.GetFileName(directoryPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        // Dropping the XSCAL folder itself yields Plugins/... paths; restore the Data prefix.
         if (displayName.Equals("XSCAL", StringComparison.OrdinalIgnoreCase))
             PrefixRelativePaths(ref normalized, ref emptyDirectories, "XSCAL");
 
@@ -4340,7 +4261,7 @@ public partial class ModManager
         ImportFromExtractedTree(tempDir, displayArchiveName, metadata, importedKeys, progress);
     }
 
-    public List<string> ImportMod()
+    public List<string> PickModFiles()
     {
         using (var ofd = new OpenFileDialog
                {
@@ -4353,7 +4274,7 @@ public partial class ModManager
             {
                 var fNames = ofd.FileNames;
                 _logger($"[DEBUG] OpenFileDialog returned {fNames.Length} files: {string.Join(" | ", fNames)}");
-                return ImportFiles(fNames.ToList());
+                return fNames.ToList();
             }
         }
         return new List<string>();
@@ -4494,7 +4415,6 @@ public partial class ModManager
                         })
                         .ToList();
 
-                    // Nested XSCAL trees need a loose install so the Data-relative path is kept.
                     var xscalLoose = Directory.GetFiles(file, "*.*", SearchOption.AllDirectories)
                         .Select(f =>
                         {
@@ -4970,6 +4890,7 @@ public partial class ModManager
                 metadata.Remove(removeKey);
                 
                 meta.Name = displayName ?? Path.GetFileNameWithoutExtension(newName);
+                meta.NexusPageName = "";
                 meta.Details = details ?? "";
                 meta.Files = new List<string> { newName };
                 meta.Files.AddRange(companionMoves.Select(m => m.NewKey));
@@ -5298,8 +5219,6 @@ public partial class ModManager
 
         foreach (var f in filesToDelete)
         {
-            // Game-folder DLL mod files only ever live beside Fallout76.exe, in managed staging
-            // GameRoot or in Disabled Mods; never touch same-named files in Data.
             if (IsGameRootListEntry(f))
             {
                 if (TryDeleteGameRootModFile(f, "[DELETE]"))
@@ -5460,10 +5379,6 @@ public partial class ModManager
         SyncArchiveListToCustomIni();
     }
 
-    /// <summary>
-    /// Removes only game Data deploy copies of a BA2 Studio creation.
-    /// Leaves the archive in Release/Bundles (Creations storage).
-    /// </summary>
     public void RemoveStagedCreationDeployCopies(string bundleKeyOrFile)
     {
         string fileName = Path.GetFileName((bundleKeyOrFile ?? "").Replace("\\", "/").Trim());
@@ -5481,7 +5396,6 @@ public partial class ModManager
             try
             {
                 if (!File.Exists(path)) continue;
-                // Never delete from the manager's own Bundles folder.
                 bool inCreationStorage = false;
                 foreach (var dir in AppPaths.CreationBundleDirectories())
                 {
@@ -5938,7 +5852,8 @@ public partial class ModManager
                     meta.Name.Equals(fileBase, StringComparison.OrdinalIgnoreCase) ||
                     (multiFile && meta.Name.Equals(displayName, StringComparison.OrdinalIgnoreCase)))
                 {
-                    meta.Name = rowName;
+                    meta.NexusPageName = rowName;
+                    meta.Name = UseNexusPageNames || !ArchiveNaming.IsArchive(key) ? rowName : fileBase;
                 }
             }
             if (!string.IsNullOrWhiteSpace(displayAuthor) && !displayAuthor.Equals("Unknown", StringComparison.OrdinalIgnoreCase))
@@ -6036,7 +5951,6 @@ public partial class ModManager
             }
         }
 
-        // Keep config files (Data configs and configs beside game-folder DLLs): the new import merges into them.
         oldTracked.RemoveWhere(k =>
             IsConfigListKey(k) ||
             (IsGameRootListEntry(k) && ConfigFileMerger.IsLooseConfigExtension(Path.GetExtension(k))));
@@ -6096,7 +6010,11 @@ public partial class ModManager
                     meta.LoadOrder = baseLoadOrder + assignedSlot;
                 if (!oldWasLoosePack &&
                     !string.IsNullOrWhiteSpace(oldMeta.Name) && !oldMeta.Name.Equals("Unknown Mod", StringComparison.OrdinalIgnoreCase))
-                    meta.Name = oldMeta.Name;
+                {
+                    bool showedFileName = !UseNexusPageNames && ArchiveNaming.IsArchive(key) &&
+                                          oldMeta.Name.Equals(Path.GetFileNameWithoutExtension(oldKey), StringComparison.OrdinalIgnoreCase);
+                    meta.Name = showedFileName ? Path.GetFileNameWithoutExtension(key) : oldMeta.Name;
+                }
                 if (!string.IsNullOrWhiteSpace(oldMeta.Author) && !oldMeta.Author.Equals("Unknown", StringComparison.OrdinalIgnoreCase))
                     meta.Author = oldMeta.Author;
                 if (!string.IsNullOrWhiteSpace(oldMeta.Category) && !oldMeta.Category.Equals("General", StringComparison.OrdinalIgnoreCase))
@@ -6155,10 +6073,6 @@ public partial class ModManager
         return finalKeys;
     }
 
-    /// <summary>
-    /// After a replace writes <paramref name="slotCount"/> consecutive orders starting at
-    /// <paramref name="baseLoadOrder"/>, push later mods down so the block fits.
-    /// </summary>
     private static void ShiftLoadOrdersAfterReplace(
         Dictionary<string, ModMetadata> metadata,
         int baseLoadOrder,

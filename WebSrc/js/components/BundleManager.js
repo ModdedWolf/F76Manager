@@ -593,8 +593,6 @@ export class BundleManager {
                 const webview = window.chrome?.webview;
                 if (webview && typeof webview.postMessageWithAdditionalObjects === 'function') {
                     try {
-                        // WebView2 does not expose File.path; hand the File
-                        // objects to the host so it can read the real paths.
                         const sources = [];
                         for (const src of this.collectBa2Sources()) {
                             sources.push({ kind: 'ba2', ref: src.modRef });
@@ -967,7 +965,6 @@ export class BundleManager {
         const keepAsMod = !!options?.keepAsMod;
         const mods = this.data?.mods || window.app?.realData?.mods || [];
         const mod = mods.find(m => m?.originalName === originalName);
-        // For mod-list edits, only stage this row's own BA2 files so partners stay separate.
         const files = (mod?.files?.length ? mod.files : [originalName])
             .filter(f => /\.ba2$/i.test(String(f || '')));
         if (files.length === 0) return;
@@ -998,7 +995,6 @@ export class BundleManager {
         this.refresh();
     }
 
-    /** Stage a rooted .ba2 path (e.g. Settings/esp/output) and inspect it like a drop. */
     openExternalBa2(fullPath) {
         const path = String(fullPath || '').trim();
         if (!path || !/\.ba2$/i.test(path)) return false;
@@ -1332,17 +1328,14 @@ export class BundleManager {
         showBundleStatus('success', window._t('bundle_overlay_result', added, replaced, archiveName));
     }
 
-    /** How the app refers to the open BA2 or workspace folder. */
     getInspectedSourceRef() {
         return this.inspectedFolderPath || this.toHostArchiveRef(this.inspectedBa2Path);
     }
 
-    /** True when an existing file was swapped for another one. Files added to a BA2 do not count. */
     isReplacedFile(archiveKey, path) {
         return Boolean(this.getReplacement(archiveKey, path)) && !this.isOverlayAddition(archiveKey, path);
     }
 
-    /** Sounds in the open BA2 or folder that can be replaced, optionally only those inside one folder. */
     getSoundPaths(folderPath = '') {
         const archiveKey = this.getArchiveSelectionKey();
         if (!archiveKey) return [];
@@ -1389,11 +1382,6 @@ export class BundleManager {
         showBundleStatus(type, text);
     }
 
-    /**
-     * Opens the sound replacer for one file, one folder, or the whole archive.
-     * Replaced files always stay ticked, so sounds that were already swapped are kept out of the
-     * ticked and folder choices and get their own one. Otherwise the next swap would overwrite them.
-     */
     openSoundReplacer({ filePath = '', folderPath = '', mode = 'silent' } = {}) {
         this._closeFileEntryContextMenu();
         this._closeBundleActionsMenu();
@@ -1421,7 +1409,6 @@ export class BundleManager {
         }
         if (isReplaceableSound(file)) {
             const fileScope = { id: 'file', label: nameOf(file), paths: [file] };
-            // The previewed sound only goes first when the user has not ticked or swapped anything else.
             if (filePath || (ticked.length === all.length && !isReplaced(file))) scopes.unshift(fileScope);
             else scopes.push(fileScope);
         }
@@ -1854,10 +1841,6 @@ export class BundleManager {
         return resolved.toLowerCase().replace(/\\/g, '/');
     }
 
-    /**
-     * The game folder is only known once the host answers, which can be after an archive was opened.
-     * Archive keys contain that folder, so anything stored under the short name has to move with it.
-     */
     setGameDataPath(dataPath) {
         if (dataPath === this.gameDataPath) return;
         this.gameDataPath = dataPath;
@@ -1865,7 +1848,6 @@ export class BundleManager {
         let moved = false;
         for (const store of stores) {
             for (const [key, value] of [...store]) {
-                // Network folder keys are already full paths.
                 if (key.startsWith('//')) continue;
                 const nextKey = this.normalizeArchiveKey(key);
                 if (nextKey === key) continue;
@@ -1877,7 +1859,6 @@ export class BundleManager {
         if (!moved) return;
         this.previewCache.clear();
         this.previewCacheKey = '';
-        // An open menu or sound window still holds the old key.
         this._closeFileEntryContextMenu();
         if (this.soundReplacer?.archiveKey && !this.soundReplacer.archiveKey.startsWith('//')) {
             this.soundReplacer.archiveKey = this.normalizeArchiveKey(this.soundReplacer.archiveKey);
@@ -2469,7 +2450,7 @@ export class BundleManager {
         }
         const el = document.getElementById('ba2-preview-audio');
         if (el) {
-            try { el.pause(); el.removeAttribute('src'); el.load(); } catch (_) { /* noop */ }
+            try { el.pause(); el.removeAttribute('src'); el.load(); } catch (_) {  }
         }
         if (this._audioBlobUrl) {
             URL.revokeObjectURL(this._audioBlobUrl);
@@ -2554,7 +2535,7 @@ export class BundleManager {
 
         const togglePlay = () => {
             if (audio.paused || audio.ended) {
-                audio.play().catch(() => { /* source not ready yet */ });
+                audio.play().catch(() => {  });
             } else {
                 audio.pause();
             }
@@ -2690,7 +2671,7 @@ export class BundleManager {
     playIfAutoplay(audio) {
         if (!this._audioAutoplay) return;
         this._audioAutoplay = false;
-        audio.play().catch(() => { /* autoplay blocked or not ready */ });
+        audio.play().catch(() => {  });
     }
 
     async mountAudioPlayer() {
@@ -2716,7 +2697,6 @@ export class BundleManager {
             current.src = this._audioBlobUrl;
             this.playIfAutoplay(current);
         } catch (_) {
-            // Blob fetch failed; let the player stream from the host URL.
             if (requestId === this.previewRequestId && document.body.contains(el)) {
                 this.bindAudioControls(el);
                 el.src = url;
@@ -2812,8 +2792,6 @@ export class BundleManager {
             }
         }
         const target = this.getPreviewReadTarget(path);
-        // Loose files change on disk. Replaying the last decode is what kept the old emote
-        // on screen until the app was restarted.
         const liveDisk = target.mode === 'folder';
         if (liveDisk) this.previewCache.delete(modelCacheKey);
         const cached = liveDisk ? null : this.previewCache.get(modelCacheKey);
@@ -2888,7 +2866,6 @@ export class BundleManager {
         if (!this.isCreating) return;
         if (data.archive === this.getArchiveSelectionKey()) {
             this.afterSelectionChange();
-            // Only re-preview when the save came from the other window; local saves stay put.
             if (!handled && this.previewPath === norm && !this._textView?.isDirty()) {
                 this.previewFile(norm, { force: true });
             }
@@ -3427,7 +3404,6 @@ export class BundleManager {
             this.gameBa2List = Array.isArray(data.files) ? data.files : [];
             if (data.dataPath) this.setGameDataPath(data.dataPath);
             this.syncInspectorWithStaged();
-            // Empty create workspace already shows the empty state; rewriting it again flashes.
             const nothingStaged = this.selectedMods.size === 0
                 && this.externalFiles.size === 0
                 && this.selectedFolders.size === 0
@@ -4528,7 +4504,6 @@ export class BundleManager {
             this.isCreating = false;
             this.exitEditMode();
             this.isPickingInternal = false;
-            // Leave isolated folders on disk until CreateBundle finishes copying; startup cleans leftovers.
             this.discardAllIsolatedFolders({ deleteOnDisk: false });
             this.selectedMods.clear();
             this.externalFiles.clear();
@@ -4577,12 +4552,10 @@ export class BundleManager {
             .map(b => [String(b.originalName || ''), BundleRenderer.renderBundleRow(b)]));
     }
 
-    /** Update only the rows that changed, so the list keeps its scroll position. False when it has to be rebuilt. */
     _patchCreationRows(data) {
         const tbody = document.getElementById('bundles-list-body');
         const bundles = BundleRenderer.getBundles(this, data);
         if (!tbody || !this._creationRowHtml || bundles.length === 0) return false;
-        // Rows can't move under a drag. It catches up when the drag ends.
         if (this._bundlesDnd.isReordering && this._bundlesDnd.draggedRow?.isConnected) {
             this._bundlesDnd.pendingUpdate = true;
             return true;
@@ -4617,7 +4590,6 @@ export class BundleManager {
                 row = fresh;
                 changed = true;
             }
-            // A click flips the box right away, even when the change was refused.
             const box = row.querySelector('.mod-select');
             if (box) box.checked = bundle.status === 'enabled';
 

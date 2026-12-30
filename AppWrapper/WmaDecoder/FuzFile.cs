@@ -1,6 +1,3 @@
-// Bethesda FUZE (.fuz) container: "FUZE" + uint32 version + uint32 lipSize,
-// followed by lip-sync data and then an xWMA (RIFF/XWMA) stream to EOF.
-// (Layout verified against real game files; there is no xwm-size field.)
 using System.Buffers.Binary;
 using System.Text;
 
@@ -44,7 +41,6 @@ public static class FuzFile
         return audio;
     }
 
-    /// <summary>Decode a whole .fuz file to interleaved PCM16.</summary>
     public static AudioDecodeResult Decode(byte[] data, out int lipBytes)
     {
         lipBytes = 0;

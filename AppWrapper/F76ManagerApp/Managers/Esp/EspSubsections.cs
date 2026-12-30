@@ -11,11 +11,6 @@ namespace F76ManagerApp.Managers.Esp
         public int Count { get; init; }
     }
 
-    /// <summary>
-    /// Classifies ESP catalog entries into helpful per-category subsections
-    /// (e.g. World Objects -> Treasure / Dig Spots, Activators, Keys, Containers, etc.)
-    /// without requiring a catalog rescan.
-    /// </summary>
     public static class EspSubsections
     {
         public static (string Id, string Label) Classify(EspEntry entry)
@@ -67,7 +62,6 @@ namespace F76ManagerApp.Managers.Esp
                     counts[id] = (label, 1, id == "other" ? 999 : counts.Count);
             }
 
-            // Only show subsections when a category actually splits into 2+ groups.
             if (counts.Count < 2) return new List<EspSubsection>();
 
             return counts

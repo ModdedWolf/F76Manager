@@ -139,10 +139,6 @@ public class GameRootDllImportTests : IDisposable
 [CollectionDefinition("AppPathsGlobalState", DisableParallelization = true)]
 public class AppPathsGlobalStateCollection { }
 
-/// <summary>
-/// End-to-end import → list → toggle → delete of a game-folder DLL mod against a temporary game folder.
-/// AppPaths is global state, so this runs on its own.
-/// </summary>
 [Collection("AppPathsGlobalState")]
 public class GameRootDllModLifecycleTests : IDisposable
 {
@@ -242,7 +238,6 @@ public class GameRootDllModLifecycleTests : IDisposable
             Assert.True(File.Exists(Path.Combine(_gameDir, dll)));
             Assert.True(File.Exists(Path.Combine(_gameDir, ini)));
 
-            // A same-named Data config must survive deleting the DLL mod.
             File.WriteAllText(Path.Combine(_dataDir, ini), "[Data]\n");
             mm.DeleteMod($"GameRoot/{dll}");
 

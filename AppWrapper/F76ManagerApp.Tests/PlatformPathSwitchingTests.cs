@@ -94,7 +94,6 @@ public class PlatformPathSwitchingTests
 
         Assert.Equal(@"E:\XboxGames\Fallout 76\Content", ResolveXbox(""));
         Assert.Equal(@"E:\XboxGames\Fallout 76\Content", ResolveXbox(@"D:\Steam\steamapps\common\Fallout76"));
-        // Stale C:\XboxGames default from older settings should heal to the detected E:\ install.
         Assert.Equal(@"E:\XboxGames\Fallout 76\Content", ResolveXbox(@"C:\XboxGames\Fallout 76\Content"));
     }
 

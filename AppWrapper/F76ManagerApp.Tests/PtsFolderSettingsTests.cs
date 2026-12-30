@@ -9,7 +9,6 @@ using Xunit;
 
 namespace F76ManagerApp.Tests;
 
-/// <summary>Settings → Installation Paths: the Live and PTS folders each keep their own value.</summary>
 [Collection("Game paths")]
 public class PtsFolderSettingsTests : IDisposable
 {
@@ -25,7 +24,6 @@ public class PtsFolderSettingsTests : IDisposable
         _live = Install("Live", "Fallout76.exe");
         _pts = Install(Path.Combine("Odd Place", "Second Copy"), "Fallout76.exe");
 
-        // The window itself is not opened; only its settings code runs.
         _app = (Form1)RuntimeHelpers.GetUninitializedObject(typeof(Form1));
         typeof(Form).GetConstructor(Type.EmptyTypes)!.Invoke(_app, null);
         foreach (var field in typeof(Form1).GetFields(BindingFlags.Instance | BindingFlags.NonPublic))

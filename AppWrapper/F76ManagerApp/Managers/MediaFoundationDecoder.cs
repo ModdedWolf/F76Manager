@@ -3,10 +3,6 @@ using System.Runtime.InteropServices;
 
 namespace F76ManagerApp.Managers
 {
-    /// <summary>
-    /// Decodes a sound file to PCM16 with the codecs that ship with Windows (MP3, M4A/AAC, WMA,
-    /// FLAC, OGG and the less common WAV types), so no ffmpeg has to be bundled.
-    /// </summary>
     internal static class MediaFoundationDecoder
     {
         private const int MfVersion = 0x00020070;
@@ -108,7 +104,6 @@ namespace F76ManagerApp.Managers
         [DllImport("mfreadwrite.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
         private static extern int MFCreateSourceReaderFromURL(string url, IntPtr attributes, out IMFSourceReader reader);
 
-        // Only the methods used here are declared properly. The placeholders keep the COM slot order.
         [ComImport, Guid("44ae0fa8-ea31-4109-8d2e-4cae4997c555"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IMFMediaType
         {

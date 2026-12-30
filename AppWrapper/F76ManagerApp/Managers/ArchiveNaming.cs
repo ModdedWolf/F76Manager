@@ -5,10 +5,6 @@ using System.Text.RegularExpressions;
 
 namespace F76ManagerApp.Managers;
 
-/// <summary>
-/// The game only loads archives listed in Custom.ini by a plain ASCII file name. Archives with any other
-/// name are stored under a safe file name while the typed name is kept as the mod's display name.
-/// </summary>
 public static class ArchiveNaming
 {
     private static readonly Regex SuffixPattern = new(@"^(?<stem>.*?)(?<suffix> - [A-Za-z0-9_ ]+)$", RegexOptions.Compiled);
@@ -19,10 +15,6 @@ public static class ArchiveNaming
     public static bool IsSafe(string? name) =>
         (name ?? "").All(c => c >= 0x20 && c < 0x7F);
 
-    /// <summary>
-    /// Returns the name unchanged when the game can load it. Otherwise returns a stable ASCII name; the same
-    /// input always gives the same result, and " - Textures" style endings are kept so paired archives still match.
-    /// </summary>
     public static string ToSafeBaseName(string? baseName)
     {
         string name = (baseName ?? "").Trim();

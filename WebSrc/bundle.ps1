@@ -21,7 +21,6 @@ function Get-EsbuildExe {
     }
 
     New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
-    # Platform binaries ship on npm, not GitHub release assets.
     $tgzUrl = "https://registry.npmjs.org/@esbuild/win32-x64/-/win32-x64-$esbuildVersion.tgz"
     $tgzPath = Join-Path $cacheDir "win32-x64.tgz"
     $extractDir = Join-Path $cacheDir "extract"
@@ -70,7 +69,6 @@ function Invoke-Esbuild {
         $esbuildArgs += "--minify"
     }
 
-    # Call operator keeps spaced paths as single args (Start-Process does not).
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
@@ -91,7 +89,6 @@ function Invoke-Esbuild {
         Write-Error "esbuild failed for $(Split-Path $Entry -Leaf)$detail"
     }
 
-    # The output may be briefly locked by antivirus, the editor or a running app.
     $copied = $false
     for ($attempt = 1; $attempt -le 20 -and -not $copied; $attempt++) {
         try {

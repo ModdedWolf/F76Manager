@@ -221,9 +221,6 @@ namespace F76ManagerApp.Managers
                 $"matrix({a},{b},{c},{d},{e},{f})");
         }
 
-        /// <summary>
-        /// Best-effort shape path with solid fill color. Returns null when the shape cannot be read.
-        /// </summary>
         private static ShapeDraw? TryShapeToSvg(ShapeRecord shape)
         {
             try
@@ -254,7 +251,7 @@ namespace F76ManagerApp.Managers
                         int stateMoveTo = br.ReadUB(1);
                         if (stateNewStyles == 0 && stateLineStyle == 0 && stateFillStyle1 == 0
                             && stateFillStyle0 == 0 && stateMoveTo == 0)
-                            break; // EndShape
+                            break;
 
                         if (stateMoveTo != 0)
                         {
@@ -378,7 +375,7 @@ namespace F76ManagerApp.Managers
             color = null;
             opacity = 1f;
             int type = br.ReadUI8();
-            if (type == 0x00) // solid
+            if (type == 0x00)
             {
                 int r = br.ReadUI8();
                 int g = br.ReadUI8();
@@ -388,7 +385,7 @@ namespace F76ManagerApp.Managers
                 opacity = Math.Clamp(a / 255f, 0.05f, 1f);
                 return true;
             }
-            if (type is 0x10 or 0x12 or 0x13) // gradient
+            if (type is 0x10 or 0x12 or 0x13)
             {
                 var dummy = new PlaceRecord();
                 ReadMatrix(br, dummy);
@@ -409,10 +406,10 @@ namespace F76ManagerApp.Managers
                         opacity = Math.Clamp(a / 255f, 0.05f, 1f);
                     }
                 }
-                if (type == 0x13) br.ReadSI16(); // focal point
+                if (type == 0x13) br.ReadSI16();
                 return true;
             }
-            if (type is 0x40 or 0x41 or 0x42 or 0x43) // bitmap
+            if (type is 0x40 or 0x41 or 0x42 or 0x43)
             {
                 br.ReadUI16();
                 var dummy = new PlaceRecord();
@@ -426,19 +423,19 @@ namespace F76ManagerApp.Managers
 
         private static bool SkipLineStyle(BitReader br, int shapeKind)
         {
-            if (shapeKind == 83) // DefineShape4 LINESTYLE2
+            if (shapeKind == 83)
             {
-                br.ReadUI16(); // width
-                br.ReadUB(2); // startCap
+                br.ReadUI16();
+                br.ReadUB(2);
                 int join = br.ReadUB(2);
                 bool hasFill = br.ReadBit();
-                br.ReadBit(); // noHScale
-                br.ReadBit(); // noVScale
-                br.ReadBit(); // pixelHinting
-                br.ReadUB(5); // reserved
-                br.ReadBit(); // noClose
-                br.ReadUB(2); // endCap
-                if (join == 2) br.ReadUI16(); // miter
+                br.ReadBit();
+                br.ReadBit();
+                br.ReadBit();
+                br.ReadUB(5);
+                br.ReadBit();
+                br.ReadUB(2);
+                if (join == 2) br.ReadUI16();
                 if (hasFill)
                 {
                     if (!ReadFillStyle(br, shapeKind, out _, out _)) return false;
@@ -450,7 +447,7 @@ namespace F76ManagerApp.Managers
                 return true;
             }
 
-            br.ReadUI16(); // width
+            br.ReadUI16();
             br.ReadUI8(); br.ReadUI8(); br.ReadUI8();
             if (shapeKind is 32 or 83) br.ReadUI8();
             return true;

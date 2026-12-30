@@ -168,7 +168,6 @@ namespace F76ManagerApp.Managers
                 foreach (AbcTrait trait in inst.Traits)
                     AppendTrait(sb, abc, trait, bodyByMethod, isStatic: false);
 
-                // constructor
                 if (!isInterface)
                 {
                     sb.Append("    public function ").Append(SimpleName(className)).Append("()");
@@ -181,7 +180,6 @@ namespace F76ManagerApp.Managers
                     else sb.AppendLine(" {}");
                 }
 
-                // static initializer as comment if present
                 if (bodyByMethod.TryGetValue(cls.Cinit, out AbcMethodBody? cinit) && cinit.Code.Length > 0)
                 {
                     sb.AppendLine("    // static initializer");
@@ -194,7 +192,6 @@ namespace F76ManagerApp.Managers
                 result.Add(new ScriptInfo { Name = className, Text = sb.ToString() });
             }
 
-            // Script-level traits (package code)
             for (int s = 0; s < abc.Scripts.Count; s++)
             {
                 AbcScript script = abc.Scripts[s];
@@ -205,7 +202,7 @@ namespace F76ManagerApp.Managers
                 foreach (AbcTrait trait in script.Traits)
                 {
                     int kind = trait.Kind & 0x0F;
-                    if (kind == 4) continue; // Class traits already emitted
+                    if (kind == 4) continue;
                     AppendTrait(sb, abc, trait, bodyByMethod, isStatic: false);
                 }
                 if (bodyByMethod.TryGetValue(script.Init, out AbcMethodBody? initBody) && initBody.Code.Length > 0)
@@ -229,9 +226,6 @@ namespace F76ManagerApp.Managers
             return result;
         }
 
-        /// <summary>
-        /// Put game/HUD classes first; demote embedded fonts; label Flash/Scaleform shared libraries.
-        /// </summary>
         private static void OrderScripts(List<ScriptInfo> scripts, IEnumerable<string> symbolNames)
         {
             var symbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -275,7 +269,6 @@ namespace F76ManagerApp.Managers
                 return false;
             }
 
-            // 0 symbol-linked game, 1 other game, 2 libraries, 3 fonts, 4 anonymous scripts
             int Rank(ScriptInfo s)
             {
                 if (IsFont(s)) return 3;
@@ -313,8 +306,8 @@ namespace F76ManagerApp.Managers
 
             switch (kind)
             {
-                case 0: // Slot
-                case 6: // Const
+                case 0:
+                case 6:
                     {
                         string kw = kind == 6 ? "const" : "var";
                         string type = MultinameToString(abc, trait.TypeName);
@@ -325,9 +318,9 @@ namespace F76ManagerApp.Managers
                         sb.AppendLine(";");
                         break;
                     }
-                case 1: // Method
-                case 2: // Getter
-                case 3: // Setter
+                case 1:
+                case 2:
+                case 3:
                     {
                         string prefix = kind == 2 ? "get " : kind == 3 ? "set " : "";
                         AbcMethod? method = trait.MethodIndex >= 0 && trait.MethodIndex < abc.Methods.Count
@@ -346,7 +339,7 @@ namespace F76ManagerApp.Managers
                                 sb.Append(pname);
                                 if (!string.IsNullOrEmpty(ptype)) sb.Append(':').Append(ptype);
                             }
-                            if ((method.Flags & 0x04) != 0) // NEED_REST
+                            if ((method.Flags & 0x04) != 0)
                             {
                                 if (method.ParamTypes.Count > 0) sb.Append(", ");
                                 sb.Append("...rest");
@@ -367,9 +360,9 @@ namespace F76ManagerApp.Managers
                         else sb.AppendLine(";");
                         break;
                     }
-                case 4: // Class
+                case 4:
                     break;
-                case 5: // Function
+                case 5:
                     {
                         sb.Append("    ").Append(mods).Append("function ").Append(name).Append("()");
                         if (bodies.TryGetValue(trait.FunctionIndex, out AbcMethodBody? body))
@@ -411,12 +404,12 @@ namespace F76ManagerApp.Managers
             AbcMultiname mn = abc.Multinames[index];
             return mn.Kind switch
             {
-                0x07 or 0x0D => Qualify(abc, mn.NsIndex, mn.NameIndex), // QName / QNameA
-                0x0F or 0x10 => StringAt(abc, mn.NameIndex), // RTQName
-                0x11 or 0x12 => "*", // RTQNameL
-                0x09 or 0x0E => StringAt(abc, mn.NameIndex), // Multiname
-                0x1B or 0x1C => "*", // MultinameL
-                0x1D => TypeName(abc, mn), // Generic
+                0x07 or 0x0D => Qualify(abc, mn.NsIndex, mn.NameIndex),
+                0x0F or 0x10 => StringAt(abc, mn.NameIndex),
+                0x11 or 0x12 => "*",
+                0x09 or 0x0E => StringAt(abc, mn.NameIndex),
+                0x1B or 0x1C => "*",
+                0x1D => TypeName(abc, mn),
                 _ => StringAt(abc, mn.NameIndex)
             };
         }
@@ -480,7 +473,6 @@ namespace F76ManagerApp.Managers
                 Major = r.ReadU16()
             };
 
-            // ints
             int n = r.ReadU30();
             for (int i = 1; i < n; i++) abc.Ints.Add(r.ReadS32());
             n = r.ReadU30();
@@ -513,13 +505,13 @@ namespace F76ManagerApp.Managers
                 for (int p = 0; p < pcount; p++) m.ParamTypes.Add(r.ReadU30());
                 m.NameIndex = r.ReadU30();
                 m.Flags = r.ReadU8();
-                if ((m.Flags & 0x08) != 0) // HAS_OPTIONAL
+                if ((m.Flags & 0x08) != 0)
                 {
                     int opt = r.ReadU30();
                     for (int o = 0; o < opt; o++)
                         m.Options.Add((r.ReadU30(), r.ReadU8()));
                 }
-                if ((m.Flags & 0x80) != 0) // HAS_PARAM_NAMES
+                if ((m.Flags & 0x80) != 0)
                 {
                     for (int p = 0; p < pcount; p++) m.ParamNames.Add(r.ReadU30());
                 }
@@ -663,7 +655,7 @@ namespace F76ManagerApp.Managers
                         t.FunctionIndex = r.ReadU30();
                         break;
                 }
-                if ((t.Attr & 0x04) != 0) // metadata
+                if ((t.Attr & 0x04) != 0)
                 {
                     int md = r.ReadU30();
                     for (int m = 0; m < md; m++) t.Metadata.Add(r.ReadU30());

@@ -987,13 +987,11 @@ public partial class ModManager
         return remove;
     }
 
-    /// <summary>The creation files the last mod list scan found, or null before the first scan.</summary>
     internal string? ListedCreationFiles
     {
         get { lock (_modsListCacheLock) return _listedCreationFiles; }
     }
 
-    /// <summary>The creation files on disk right now, in the same form as <see cref="ListedCreationFiles"/>.</summary>
     internal static string CurrentCreationFiles() => JoinCreationFileNames(ReadCreationFileNames());
 
     private static HashSet<string> ReadCreationFileNames()

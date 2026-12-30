@@ -6,7 +6,6 @@ using F76ManagerApp.Managers;
 using F76ManagerApp.Managers.Esp;
 using Xunit;
 
-/// <summary>Edit in ESP on mods made with other tools.</summary>
 public class EspModReaderTests : IDisposable
 {
     private const string BodyMaterial = "materials/setdressing/test.bgsm";
@@ -103,12 +102,12 @@ public class EspModReaderTests : IDisposable
         const uint zTest = 1740048692, twoSided = 759557230;
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
-        w.Write(-1); w.Write(0); w.Write(-1); // name, extra data, controller
+        w.Write(-1); w.Write(0); w.Write(-1);
         w.Write(1u); w.Write(0u); w.Write(twoSided);
-        w.Write(0f); w.Write(0f); w.Write(1f); w.Write(1f); // uv
-        w.Write(0); w.Write(0); // no texture, clamp
-        for (int i = 0; i < 5; i++) w.Write(1f); // falloff, refraction
-        w.Write(44f); w.Write(22f); w.Write(0f); w.Write(0.75f); w.Write(1f); // color, scale
+        w.Write(0f); w.Write(0f); w.Write(1f); w.Write(1f);
+        w.Write(0); w.Write(0);
+        for (int i = 0; i < 5; i++) w.Write(1f);
+        w.Write(44f); w.Write(22f); w.Write(0f); w.Write(0.75f); w.Write(1f);
         w.Write(100f);
         byte[] block = ms.ToArray();
 
@@ -139,12 +138,11 @@ public class EspModReaderTests : IDisposable
             _ => Vanilla(), _ => null));
 
         Assert.Equal("MASK", pick.EntryId);
-        Assert.Equal(new[] { "go" }, pick.PartIds); // the other part is not in the BA2
+        Assert.Equal(new[] { "go" }, pick.PartIds);
         Assert.False(string.IsNullOrEmpty(pick.Look!.MarkerSource));
         Assert.True(pick.Look.OriginalMarker);
         Assert.True(pick.Look.MarkerSpin);
 
-        // A group that turns the other way keeps doing so.
         var import = EspImportedMarkers.Load(pick.Look.MarkerSource)!;
         import.ForMesh(Mesh)!.Groups[0].SpinSeconds = -2.5f;
         pick.Look.MarkerSource = import.Save();

@@ -19,8 +19,6 @@ public class SoundAndCompressionTests : IDisposable
         try { Directory.Delete(_root, true); } catch { }
     }
 
-    // ---- Compression ----
-
     [Theory]
     [InlineData("0", "None")]
     [InlineData("none", "None")]
@@ -69,8 +67,6 @@ public class SoundAndCompressionTests : IDisposable
         Assert.True(PackedSize("9", type) < rawSize);
         Assert.True(PackedSize("1", type) < rawSize);
     }
-
-    // ---- Sounds ----
 
     private static PcmSound Tone(double hz, double seconds, int rate, int channels, double gain = 0.5)
     {
@@ -221,7 +217,6 @@ public class SoundAndCompressionTests : IDisposable
     [Fact]
     public void Boosting_a_loud_sound_limits_the_peaks_without_crackle()
     {
-        // Half a second quiet, half a second at full volume, then quiet again.
         var loud = Tone(440, 1.5, 44100, 1);
         double top = loud.Samples.Max(s => Math.Abs((int)s));
         double Level(int i) => i >= 22050 && i < 44100 ? 32700 : 3000;
@@ -232,7 +227,6 @@ public class SoundAndCompressionTests : IDisposable
         Assert.Equal(3, Rms(boosted[..20000]) / Rms(loud.Samples[..20000]), 2);
         Assert.InRange(Rms(boosted[64000..]) / Rms(loud.Samples[64000..]), 2.9, 3.01);
 
-        // A clean limited tone is still the same tone, only at another level. Clipping would leave a remainder.
         short[] a = boosted[30000..40000], b = loud.Samples[30000..40000];
         double scale = a.Zip(b, (x, y) => (double)x * y).Sum() / b.Sum(y => (double)y * y);
         double error = Math.Sqrt(a.Zip(b, (x, y) => Math.Pow(x - y * scale, 2)).Average());
@@ -288,7 +282,6 @@ public class SoundAndCompressionTests : IDisposable
             File.WriteAllBytes(file, original);
         }
 
-        // The same reader the app uses for sounds in a workspace folder.
         var read = typeof(F76ManagerApp.Form1).GetMethod("ReadPreviewFolderFile",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
         SoundReplacer.Result Swap(double hz, params string[] targets)

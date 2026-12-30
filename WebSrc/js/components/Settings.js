@@ -30,8 +30,6 @@ const toggle = (key, id, labelKey) => ({ type: 'toggle', key, id, labelKey, desc
 const path = (key, id, labelKey, descKey, target, picker = 'folder') => ({ type: 'path', key, id, labelKey, descKey, target, picker });
 const action = (name, labelKey, descKey, icon, extra = {}) => ({ type: 'action', name, labelKey, descKey, icon, ...extra });
 
-// Each page is one entry in the left menu. `flat` pages have no sub-options. `menu` groups
-// several sections under one sub-option; without it every section is its own sub-option.
 const PAGES = [
     {
         id: 'preferences', labelKey: 'manager_preferences', icon: 'sliders-horizontal',
@@ -52,6 +50,7 @@ const PAGES = [
                     labelKey: 'import_mod_placement_label', descKey: 'import_mod_placement_desc',
                     options: () => ['top', 'bottom', 'random'].map(v => [v, window._t(`import_mod_placement_${v}`)])
                 },
+                toggle('useNexusPageNames', 'nexus-page-names-toggle', 'use_nexus_page_names'),
                 toggle('ignoreArchiveIniFiles', 'ignore-archive-ini-toggle', 'ignore_archive_ini'),
                 toggle('autoForceDeploy', 'auto-force-toggle', 'auto_conflict_override'),
                 toggle('confirmBeforeDeleteMod', 'confirm-delete-mod-toggle', 'confirm_before_delete_mod')
@@ -106,6 +105,14 @@ const PAGES = [
         ]
     },
     {
+        id: 'nxm', labelKey: 'nxm_proxy', icon: 'waypoints', flat: true,
+        sections: [
+            { id: 'nxm-proxy', labelKey: 'nxm_proxy', items: [toggle('nxmProxyEnabled', 'nxm-proxy-toggle', 'nxm_proxy_enable')] },
+            { id: 'nxm-apps', labelKey: 'nxm_apps', needs: 'nxmProxyEnabled', items: [{ type: 'nxm-apps', labelKey: 'nxm_apps', descKey: 'nxm_apps_desc' }] },
+            { id: 'nxm-games', labelKey: 'nxm_games', needs: 'nxmProxyEnabled', items: [{ type: 'nxm-games', labelKey: 'nxm_games', descKey: 'nxm_games_desc' }] }
+        ]
+    },
+    {
         id: 'keybinds', labelKey: 'shortcuts_hint_title', icon: 'keyboard', flat: true,
         sections: [
             { id: 'keys', labelKey: 'shortcuts_hint_title', items: KEYBIND_DEFINITIONS.map(d => ({ type: 'keybind', bind: d.id, labelKey: d.labelKey })) }
@@ -137,7 +144,6 @@ const PAGES = [
     }
 ];
 
-// The top bar is always on screen. It is listed here so the search box can find it too.
 const TOP_BAR = {
     id: 'top', labelKey: 'settings_top_bar',
     sections: [
@@ -169,18 +175,22 @@ const HOST_DEFAULTS = {
     configEditorSpellCheck: false,
     configEditorKeepOpen: true,
     confirmBeforeDeleteMod: false,
+    useNexusPageNames: true,
     confirmBeforeRemoveOldModOnUpdate: false,
     updateModsInAllPresets: false,
     logsPopoutReopenOnLaunch: true,
     logsPopoutKeepOpen: false,
     importModPlacement: 'top',
-    archiveKeyName: 'auto'
+    archiveKeyName: 'auto',
+    nxmProxyEnabled: true,
+    nxmProxy: { apps: [], games: [], everythingElse: '' }
 };
+
+const TABLE_TYPES = ['backups', 'nxm-apps', 'nxm-games'];
 
 const ALL_ITEMS = [TOP_BAR, ...PAGES].flatMap(page =>
     page.sections.flatMap(section => section.items.map(item => ({ item, section, page }))));
 const PATH_ITEMS = ALL_ITEMS.map(x => x.item).filter(item => item.type === 'path');
-// These show the Steam or Xbox folders, whichever is active. The PTS folders are always the same.
 const PLATFORM_PATH_KEYS = new Set(['gamePath', 'documentsPath', 'localAppDataPath', 'stringsPath']);
 const LIVE_PREVIEW_KEYS = ['uiAnimations', 'hideKofi', 'platformBadgeGlow'];
 const NEW_BACKUP_MS = 5 * 60 * 1000;
@@ -193,6 +203,7 @@ const desc = (key) => {
     const text = key ? window._t(key) : '';
     return text && text !== key ? text : '';
 };
+const same = (a, b) => a === b || (typeof a === 'object' && JSON.stringify(a) === JSON.stringify(b));
 const icon = (name) => `<i data-lucide="${name}"></i>`;
 const optionsHtml = (options, value) => options.map(([v, text]) =>
     `<option value="${escapeAttr(v)}" ${v === value ? 'selected' : ''}>${escapeHtml(text)}</option>`).join('');
@@ -219,8 +230,6 @@ export class Settings {
         this._keybindCaptureAbort = null;
     }
 
-    /* ---- Values: what the host has saved, plus edits that are not saved yet ---- */
-
     _managerSettings() {
         return window.app?.realData?.managerSettings || {};
     }
@@ -235,7 +244,6 @@ export class Settings {
         return key in this._draft ? this._draft[key] : this._hostValue(key, ms);
     }
 
-    // A picked theme is applied right away, so the applied theme is the unsaved value.
     _themeState(ms) {
         const options = getThemeOptionsForSettings(ms, { followApplied: true });
         const id = options.find(o => o.selected)?.id || '';
@@ -255,7 +263,6 @@ export class Settings {
             + (this._themeState(ms).unsaved ? 1 : 0);
     }
 
-    // Drops edits the host has now saved, or replaced with a picked folder or another platform.
     _syncDraft(data) {
         const ms = data?.managerSettings || {};
         const last = this._lastAppliedManagerSettings;
@@ -266,7 +273,7 @@ export class Settings {
             const picked = last && PATH_ITEMS.some(p => p.key === key) && this._hostValue(key, last) !== host;
             const otherPlatform = platformChanged && PLATFORM_PATH_KEYS.has(key);
             const saved = this._savedDraft && this._savedDraft[key] === value;
-            if (value === host || picked || otherPlatform || saved) delete this._draft[key];
+            if (same(value, host) || picked || otherPlatform || saved) delete this._draft[key];
         }
 
         this._savedDraft = null;
@@ -287,10 +294,9 @@ export class Settings {
         if (key === 'uiTheme') {
             applyUiTheme(value);
         } else if (key === 'ignoreArchiveIniFiles') {
-            // This toggle must take effect right away, not only after Save Changes.
             ms[key] = value;
             window.chrome.webview.postMessage({ type: 'UPDATE_SETTING', key, value });
-        } else if (value === this._hostValue(key, ms)) {
+        } else if (same(value, this._hostValue(key, ms))) {
             delete this._draft[key];
         } else {
             this._draft[key] = value;
@@ -301,7 +307,6 @@ export class Settings {
 
     saveSettings() {
         const ms = this._managerSettings();
-        // Only changed settings are sent; the host leaves everything else as it is.
         const settings = { ...this._draft };
         const theme = this._themeState(ms);
         if (theme.unsaved) settings.uiTheme = theme.id;
@@ -315,8 +320,6 @@ export class Settings {
             window.app.applyLiveUiSettings();
         }
     }
-
-    /* ---- Search ---- */
 
     _searchWords() {
         return this.searchQuery.toLowerCase().split(/\s+/).filter(Boolean);
@@ -345,7 +348,6 @@ export class Settings {
             });
     }
 
-    // Lower is better: a word in the setting's name beats a match anywhere else.
     _searchRank(text) {
         const words = this._searchWords();
         const name = ` ${text.label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')}`;
@@ -359,8 +361,6 @@ export class Settings {
         const re = new RegExp(`(${words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'ig');
         return String(value).split(re).map((part, i) => i % 2 ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part)).join('');
     }
-
-    /* ---- HTML ---- */
 
     _controlHtml(item, ms) {
         const name = escapeAttr(label(item.labelKey));
@@ -406,8 +406,10 @@ export class Settings {
                     <div id="backups-list" class="backups-table-wrap">${this.renderBackupsTable()}</div>
                 </div>`;
         }
+        if (item.type === 'nxm-apps' && !this.searchQuery) return this._nxmAppsHtml(ms);
+        if (item.type === 'nxm-games' && !this.searchQuery) return this._nxmGamesHtml(ms);
         const text = this._itemText(item, ms);
-        const control = item.type === 'backups'
+        const control = TABLE_TYPES.includes(item.type)
             ? `<button type="button" class="st-btn" data-page="${page.id}" data-sub="${subOf(page, section)}" data-jump="${section.id}">${escapeHtml(window._t('open'))}${icon('arrow-right')}</button>`
             : this._controlHtml(item, ms);
         return `
@@ -418,6 +420,146 @@ export class Settings {
                 </div>
                 ${control}
             </div>`;
+    }
+
+    _nxmAppsHtml(ms) {
+        const missing = new Set(ms?.nxmProxyMissing || []);
+        const saved = new Map(this._hostValue('nxmProxy', ms).apps.map(a => [a.id, a.location]));
+        const rows = this._value('nxmProxy', ms).apps.map(app => `
+            <div class="st-nxm st-nxm-app" data-nxm-app="${escapeAttr(app.id)}">
+                <input type="text" data-nxm-field="name" value="${escapeAttr(app.name)}" aria-label="${escapeAttr(window._t('nxm_app_name'))}" spellcheck="false" autocomplete="off">
+                <input type="text" data-nxm-field="location" value="${escapeAttr(app.location)}" title="${escapeAttr(app.location)}" aria-label="${escapeAttr(window._t('nxm_app_location'))}" spellcheck="false" autocomplete="off">
+                <button type="button" class="st-btn" data-nxm-do="browse">${icon('file-search')}${escapeHtml(window._t('settings_browse'))}</button>
+                ${this._nxmRemoveHtml()}
+                ${missing.has(app.id) && saved.get(app.id) === app.location ? `<div class="st-nxm-warn">${escapeHtml(window._t('nxm_app_missing'))}</div>` : ''}
+            </div>`).join('');
+        return `
+            <div class="st-nxm-note st-desc">${escapeHtml(window._t('nxm_apps_desc'))}</div>
+            ${rows ? `<div class="st-nxm st-nxm-app st-nxm-head"><span>${escapeHtml(window._t('nxm_app_name'))}</span><span>${escapeHtml(window._t('nxm_app_location'))}</span></div>${rows}` : ''}
+            <div class="st-nxm-foot"><button type="button" class="st-btn" data-nxm-do="add-app">${icon('plus')}${escapeHtml(window._t('nxm_add_app'))}</button></div>`;
+    }
+
+    _nxmGamesHtml(ms) {
+        const { apps, games, everythingElse } = this._value('nxmProxy', ms);
+        const pick = (current) => `
+            <select class="st-select" data-nxm-field="app" aria-label="${escapeAttr(window._t('nxm_app'))}">
+                ${optionsHtml([...(apps.some(a => a.id === current) ? [] : [['', window._t('nxm_none')]]), ...apps.map(a => [a.id, a.name])], current)}
+            </select>`;
+        const rows = games.map((g, i) => `
+            <div class="st-nxm st-nxm-game" data-nxm-game="${i}">
+                <input type="text" data-nxm-field="game" list="nxm-game-list" value="${escapeAttr(this._nxmGameName(g))}" placeholder="${escapeAttr(window._t('nxm_game_placeholder'))}" aria-label="${escapeAttr(window._t('nxm_game'))}" spellcheck="false" autocomplete="off">
+                ${pick(g.app)}
+                ${this._nxmRemoveHtml()}
+            </div>`).join('');
+        return `
+            <div class="st-nxm-note st-desc">${escapeHtml(window._t('nxm_games_desc'))}</div>
+            <div class="st-nxm st-nxm-game st-nxm-head"><span>${escapeHtml(window._t('nxm_game'))}</span><span>${escapeHtml(window._t('nxm_app'))}</span></div>
+            <div class="st-nxm st-nxm-game"><b>Fallout 76</b><b>F76 Manager</b></div>
+            ${rows}
+            <div class="st-nxm st-nxm-game" data-nxm-game="else"><b>${escapeHtml(window._t('nxm_everything_else'))}</b>${pick(everythingElse)}</div>
+            <div class="st-nxm-foot"><button type="button" class="st-btn" data-nxm-do="add-game" ${apps.length ? '' : 'disabled'}>${icon('plus')}${escapeHtml(window._t('nxm_add_game'))}</button></div>`;
+    }
+
+    _nxmRemoveHtml() {
+        const text = escapeAttr(window._t('nxm_remove'));
+        return `<button type="button" class="st-btn danger" data-nxm-do="remove" title="${text}" aria-label="${text}">${icon('trash-2')}</button>`;
+    }
+
+    _nxmGameName(g) {
+        return g.name && g.name !== g.game ? g.name : this._nexusGames?.byId.get(g.game) || g.name || g.game;
+    }
+
+    _nxmGameFrom(text) {
+        const typed = text.trim().toLowerCase();
+        const address = /nexusmods\.com\/(?:games\/)?([a-z0-9]+)/.exec(typed);
+        const game = address ? address[1] : this._nexusGames?.byName.get(typed) || typed.replace(/[^a-z0-9]/g, '');
+        return { game, name: this._nexusGames?.byId.get(game) || (address ? game : text.trim()) };
+    }
+
+    _editNxm(change, repaint = true) {
+        const value = structuredClone(this._value('nxmProxy', this._managerSettings()));
+        change(value);
+        this._edit('nxmProxy', value);
+        if (repaint) this._paint({ keepScroll: true });
+    }
+
+    _nxmClick(button) {
+        const appId = button.closest('[data-nxm-app]')?.dataset.nxmApp;
+        const gameIndex = Number(button.closest('[data-nxm-game]')?.dataset.nxmGame);
+        switch (button.dataset.nxmDo) {
+            case 'add-app':
+            case 'browse': {
+                this._nxmPicking = appId || '';
+                const app = this._value('nxmProxy', this._managerSettings()).apps.find(a => a.id === appId);
+                this.postToHost('BROWSE_EXECUTABLE', { target: 'nxmApp', path: app?.location || '' });
+                break;
+            }
+            case 'add-game':
+                this._editNxm(v => v.games.push({ game: '', name: '', app: v.everythingElse || v.apps[0].id }));
+                [...document.querySelectorAll('[data-nxm-field="game"]')].pop()?.focus();
+                break;
+            case 'remove':
+                this._editNxm(v => {
+                    if (!appId) return v.games.splice(gameIndex, 1);
+                    v.apps = v.apps.filter(a => a.id !== appId);
+                    v.games = v.games.filter(g => g.app !== appId);
+                    if (v.everythingElse === appId) v.everythingElse = '';
+                });
+                break;
+        }
+    }
+
+    _nxmInput(el, done) {
+        const field = el.dataset.nxmField;
+        const appId = el.closest('[data-nxm-app]')?.dataset.nxmApp;
+        const gameIndex = el.closest('[data-nxm-game]')?.dataset.nxmGame;
+        this._editNxm(v => {
+            if (appId) v.apps.find(a => a.id === appId)[field] = el.value;
+            else if (gameIndex === 'else') v.everythingElse = el.value;
+            else if (field === 'app') v.games[gameIndex].app = el.value;
+            else Object.assign(v.games[gameIndex], this._nxmGameFrom(el.value));
+        }, false);
+        if (appId && field === 'name') {
+            document.querySelectorAll('[data-nxm-game] option').forEach(o => { if (o.value === appId) o.textContent = el.value; });
+        } else if (done && field === 'game' && el.value.trim()) {
+            el.value = this._nxmGameName(this._nxmGameFrom(el.value));
+        }
+    }
+
+    handleNxmAppPicked({ location, name }) {
+        this._editNxm(v => {
+            const app = v.apps.find(a => a.id === this._nxmPicking);
+            if (app) {
+                app.location = location;
+                return;
+            }
+            const id = Math.random().toString(36).slice(2, 10);
+            v.apps.push({ id, name, location });
+            v.everythingElse ||= id;
+        });
+    }
+
+    handleNexusGames({ games }) {
+        this._nexusGames = {
+            byId: new Map(games.map(([id, name]) => [id, name])),
+            byName: new Map(games.map(([id, name]) => [name.toLowerCase(), id]))
+        };
+        this._mountNxm();
+        const typing = document.activeElement?.matches('[data-nxm-field]');
+        if (!typing && document.querySelector('.st-main [data-nxm-game]')) this._paint({ keepScroll: true });
+    }
+
+    _mountNxm() {
+        if (!document.querySelector('.st-main [data-nxm-game]')) return;
+        if (!this._nexusGames) {
+            if (!this._nexusGamesAsked) this.postToHost('GET_NEXUS_GAMES');
+            this._nexusGamesAsked = true;
+        } else if (!document.getElementById('nxm-game-list')) {
+            const list = document.createElement('datalist');
+            list.id = 'nxm-game-list';
+            list.innerHTML = [...this._nexusGames.byId.values()].map(name => `<option value="${escapeAttr(name)}"></option>`).join('');
+            document.querySelector('.st-page').append(list);
+        }
     }
 
     _titleHtml(ms) {
@@ -470,7 +612,8 @@ export class Settings {
 
     _pageHtml(ms) {
         const page = pageById(this.activeTab);
-        const sections = this.activeSub ? page.sections.filter(s => subOf(page, s) === this.activeSub) : page.sections;
+        const sections = page.sections.filter(s =>
+            (!this.activeSub || subOf(page, s) === this.activeSub) && (!s.needs || this._value(s.needs, ms)));
         const html = sections.map(section => `
             <section class="st-group" data-section="${section.id}">
                 ${sections.length > 1 ? `<div class="st-group-head"><h3>${escapeHtml(label(section.labelKey))}</h3></div>` : ''}
@@ -601,8 +744,6 @@ export class Settings {
                 </button>`;
     }
 
-    /* ---- Moving around and updating the page in place ---- */
-
     _updateSaveButton() {
         const button = document.getElementById('save-settings');
         if (!button) return;
@@ -627,6 +768,8 @@ export class Settings {
     _mountContent(isNewView) {
         this.mountKeybindEditors();
         this.mountBackupHandlers();
+        this._mountNxm();
+        this._nxmPainted = this._value('nxmProxy', this._managerSettings());
         const usesBackups = document.querySelector('.st-main :is(#backups-list, [data-action="delete-all-backups"])');
         if (usesBackups && (!this._backupsLoaded || (isNewView && !this.searchQuery))) this.requestBackupsList();
     }
@@ -654,7 +797,6 @@ export class Settings {
         }
     }
 
-    // What the page is showing, as one value the app-wide Ctrl+F search can read and put back.
     get findView() {
         const view = this.activeSub ? `${this.activeTab}/${this.activeSub}` : this.activeTab;
         return this.searchQuery ? `${view}?${this.searchQuery}` : view;
@@ -666,7 +808,6 @@ export class Settings {
         this.searchQuery = query;
     }
 
-    // An open sub-option is listed in place of its full page, so nothing is counted twice.
     findViewTabs() {
         return PAGES.flatMap(page => page.id === this.activeTab && this.activeSub && !this.searchQuery
             ? menuOf(page).map(([id, labelKey]) => ({ value: `${page.id}/${id}`, labelKey }))
@@ -689,6 +830,10 @@ export class Settings {
             const typing = el === document.activeElement && el.matches('input[type="text"], input[type="number"]');
             if (!typing || platformChanged) this._setControl(el, ms);
         });
+
+        if (document.querySelector('.st-main [data-nxm-do]') && !(('nxmProxy' in this._draft) || same(this._nxmPainted, this._value('nxmProxy', ms)))) {
+            this._paint({ keepScroll: true });
+        }
 
         const hasNexus = !!ms.nexusLoggedIn;
         const wrap = document.querySelector('.settings-nexus-wrap');
@@ -719,7 +864,9 @@ export class Settings {
             if (!button) return;
             const { page, sub, jump, togglePage, browse, picker, action } = button.dataset;
 
-            if (togglePage) {
+            if (button.dataset.nxmDo) {
+                this._nxmClick(button);
+            } else if (togglePage) {
                 const set = this.searchQuery ? this.searchClosedPages : this.openPages;
                 if (!set.delete(togglePage)) set.add(togglePage);
                 this._paint({ keepScroll: true });
@@ -748,6 +895,7 @@ export class Settings {
             const el = e.target;
             const key = el.dataset.key;
             if (el.id === 'settings-search') this.setSearch(el.value);
+            else if (el.dataset.nxmField) this._nxmInput(el, false);
             else if (key && el.type === 'text') this._edit(key, el.value);
             else if (key && el.type === 'number' && el.value !== '') this._edit(key, clampConfigEditorFontSize(el.value));
         });
@@ -755,12 +903,14 @@ export class Settings {
         root.addEventListener('change', (e) => {
             const el = e.target;
             const key = el.dataset.key;
+            if (el.dataset.nxmField) this._nxmInput(el, true);
             if (!key) return;
             if (el.type === 'checkbox') this._edit(key, el.checked);
             else if (key === 'configEditorFontFamily') this._edit(key, normalizeConfigEditorFontFamily(el.value));
             else if (el.matches('select')) this._edit(key, el.value);
             const ms = this._managerSettings();
             root.querySelectorAll(`[data-key="${key}"]`).forEach(other => this._setControl(other, ms));
+            if (key === 'nxmProxyEnabled' && !this.searchQuery) this._paint({ keepScroll: true });
         });
 
         document.getElementById('settings-search')?.addEventListener('keydown', (e) => {
@@ -1193,7 +1343,6 @@ export class Settings {
         }
     }
 
-    // Backups that were not in the list before this point are shown first, marked as new.
     startBackup(type) {
         if (this.searchQuery) this.openPage('advanced', 'backups');
         this.backupListFilter = null;

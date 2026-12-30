@@ -8,11 +8,6 @@ using System.Text.Json;
 
 namespace F76ManagerApp.Managers
 {
-    /// <summary>
-    /// Imports external animation files (.hkx, .glb, .gltf, .bvh, .ueanim, .f76anim.json),
-    /// retargets them onto a target Fallout 76 skeleton, evaluates beginner-friendly keyframe poses,
-    /// and applies quick animation tweaks (speed, reverse, freeze frame, smooth loop).
-    /// </summary>
     public static partial class AnimationImporter
     {
         public static readonly string[] SupportedExtensions =
@@ -34,18 +29,16 @@ namespace F76ManagerApp.Managers
             public float Speed { get; set; } = 1f;
             public bool Reverse { get; set; }
             public bool Freeze { get; set; }
-            public float FreezeFraction { get; set; } // 0..1
+            public float FreezeFraction { get; set; }
             public bool SmoothLoop { get; set; }
         }
 
         public sealed class BonePoseDelta
         {
             public int BoneIndex { get; set; }
-            /// <summary>Local Euler delta in degrees (X=pitch, Y=roll/bank, Z=yaw).</summary>
             public float Rx { get; set; }
             public float Ry { get; set; }
             public float Rz { get; set; }
-            /// <summary>Optional local translation delta in Fallout units.</summary>
             public float Tx { get; set; }
             public float Ty { get; set; }
             public float Tz { get; set; }
@@ -54,7 +47,6 @@ namespace F76ManagerApp.Managers
         public sealed class KeyframePose
         {
             public float Time { get; set; }
-            /// <summary>Outgoing transition curve: "smooth" (default), "linear", "easeIn", "easeOut", or "step".</summary>
             public string Easing { get; set; } = "smooth";
             public List<BonePoseDelta> Bones { get; set; } = new List<BonePoseDelta>();
         }
@@ -68,7 +60,7 @@ namespace F76ManagerApp.Managers
                 "easein" or "ease-in" or "in" => t * t * t,
                 "easeout" or "ease-out" or "out" => 1f - MathF.Pow(1f - t, 3f),
                 "step" or "hold" => t >= 0.9999f ? 1f : 0f,
-                _ => t * t * (3f - 2f * t) // smoothstep
+                _ => t * t * (3f - 2f * t)
             };
         }
 
@@ -83,9 +75,6 @@ namespace F76ManagerApp.Managers
             public List<int> Bones { get; init; } = new List<int>();
         }
 
-        /// <summary>
-        /// Imports an animation file from disk and retargets it onto the target Fallout 76 skeleton.
-        /// </summary>
         public static ImportedClip ImportFile(
             string filePath,
             HkxAnimationReader.EditableClip target,
@@ -118,10 +107,6 @@ namespace F76ManagerApp.Managers
             }
         }
 
-        /// <summary>
-        /// Imports another HKX clip (Fallout 76 TAG0 or Fallout 4 hk_2014 packfile, from a BA2 or loose PC file)
-        /// and converts/retargets it cleanly onto the target Fallout 76 skeleton.
-        /// </summary>
         public static ImportedClip ImportHkxBytes(
             byte[] hkxBytes,
             string entryPath,
@@ -142,7 +127,6 @@ namespace F76ManagerApp.Managers
 
             string format = src.IsTagfile ? "Fallout 76 HKX" : "Fallout 4 / Havok HKX";
 
-            // Fast path: identical skeleton (or loose FO4/F76 HKX decoded directly onto target skeleton via track names/indices)
             bool identicalSkeleton = src.BoneNames.Count == target.BoneNames.Count;
             if (identicalSkeleton)
             {
@@ -178,7 +162,6 @@ namespace F76ManagerApp.Managers
                 };
             }
 
-            // Different skeleton (e.g. FO4 Deathclaw -> F76 DeathclawPet, or FO4 Human -> F76 Human/Creature)
             return RetargetClip(
                 src.BoneNames,
                 src.BoneParents,
@@ -191,9 +174,6 @@ namespace F76ManagerApp.Managers
                 sameEngineRig: true);
         }
 
-        /// <summary>
-        /// Applies quick tweaks (speed, reverse, freeze frame, smooth loop) to a sequence of bone frames.
-        /// </summary>
         public static (List<HkxAnimationReader.QsTransform[]> Frames, float Duration) ApplyTweaks(
             IReadOnlyList<HkxAnimationReader.QsTransform[]> sourceFrames,
             float sourceDuration,
@@ -243,9 +223,6 @@ namespace F76ManagerApp.Managers
             return (list, newDuration);
         }
 
-        /// <summary>
-        /// Evaluates keyframe poses into smooth 30 FPS local bone transforms.
-        /// </summary>
         public static (List<HkxAnimationReader.QsTransform[]> Frames, float Duration) EvaluateKeyframes(
             IReadOnlyList<HkxAnimationReader.QsTransform> basePose,
             IReadOnlyList<KeyframePose> keyframes,
@@ -364,9 +341,6 @@ namespace F76ManagerApp.Managers
             return (frames, duration);
         }
 
-        /// <summary>
-        /// Automatically detects beginner-friendly body part controls for ANY Fallout 76 skeleton.
-        /// </summary>
         public static List<BodyPartGroup> DetectBodyParts(IReadOnlyList<string> boneNames)
         {
             var groups = new List<BodyPartGroup>();
@@ -479,10 +453,6 @@ namespace F76ManagerApp.Managers
             return groups;
         }
 
-        // =========================================================================
-        // Studio Project JSON Importer (.f76anim.json)
-        // =========================================================================
-
         private static ImportedClip ImportStudioProject(string jsonText, HkxAnimationReader.EditableClip target)
         {
             using var doc = JsonDocument.Parse(jsonText);
@@ -562,10 +532,6 @@ namespace F76ManagerApp.Managers
                 BoneFrames = frames
             };
         }
-
-        // =========================================================================
-        // glTF 2.0 / GLB Importer (Mixamo, Blender, Sketchfab, Unity)
-        // =========================================================================
 
         private static ImportedClip ImportGltf(string filePath, HkxAnimationReader.EditableClip target, Action<string> logger)
         {
@@ -706,7 +672,6 @@ namespace F76ManagerApp.Managers
                 return result;
             }
 
-            // Read node names, parent hierarchy, and rest TRS (supporting both TRS and 4x4 matrix!)
             int nodeCount = nodesEl.GetArrayLength();
             var nodeNames = new List<string>(nodeCount);
             var nodeParents = Enumerable.Repeat(-1, nodeCount).ToList();
@@ -874,10 +839,6 @@ namespace F76ManagerApp.Managers
             qs.Rx = q[0]; qs.Ry = q[1]; qs.Rz = q[2]; qs.Rw = q[3];
         }
 
-        // =========================================================================
-        // BVH Motion Capture Importer (.bvh)
-        // =========================================================================
-
         private static ImportedClip ImportBvh(string filePath, HkxAnimationReader.EditableClip target, Action<string> logger)
         {
             string[] lines = File.ReadAllLines(filePath);
@@ -1022,10 +983,6 @@ namespace F76ManagerApp.Managers
             return RetargetClip(jointNames, jointParents, jointRest, srcFrames, duration, target, "BVH Motion Capture (Retargeted)", yUpToZUp: true, sameEngineRig: false);
         }
 
-        // =========================================================================
-        // Smart Bone Retargeter (Direct Fallout Rig Copy + World-Space Retargeting)
-        // =========================================================================
-
         private static ImportedClip RetargetClip(
             IReadOnlyList<string> srcNames,
             IReadOnlyList<int> srcParents,
@@ -1046,7 +1003,6 @@ namespace F76ManagerApp.Managers
             int matched = 0;
             int exactNameMatches = 0;
 
-            // Pass 1: exact (case-insensitive) match
             for (int t = 0; t < targetCount; t++)
             {
                 string tn = target.BoneNames[t];
@@ -1064,7 +1020,6 @@ namespace F76ManagerApp.Managers
                 }
             }
 
-            // Pass 2: normalized / canonical semantic match (Mixamo, Rigify, Unity, FO4 <-> F76)
             var srcCanonical = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int s = 0; s < srcCount; s++)
             {
@@ -1089,7 +1044,6 @@ namespace F76ManagerApp.Managers
             if (matched == 0)
                 return Fail("None of the bones in this file matched the target Fallout 76 skeleton.");
 
-            // Check if this is a compatible Fallout rig (e.g. FO4 Deathclaw <-> F76 Deathclaw/DeathclawPet, FO4 Human <-> F76 Human)
             int alignedRestCount = 0;
             for (int t = 0; t < targetCount; t++)
             {
@@ -1102,7 +1056,6 @@ namespace F76ManagerApp.Managers
             }
             bool directCompatibleFalloutRig = sameEngineRig && exactNameMatches >= Math.Min(12, targetCount / 2) && alignedRestCount >= matched * 0.65f;
 
-            // Always start from target.ReferencePose (neutral skeleton rest pose — NEVER a sitting/mid-action frame 0!)
             var dstRest = new HkxAnimationReader.QsTransform[targetCount];
             for (int t = 0; t < targetCount; t++)
                 dstRest[t] = t < target.ReferencePose.Count ? target.ReferencePose[t].Clone() : new HkxAnimationReader.QsTransform();
@@ -1111,7 +1064,6 @@ namespace F76ManagerApp.Managers
 
             if (directCompatibleFalloutRig)
             {
-                // Exact Fallout-to-Fallout transfer: copy local bone transforms directly for every matched bone!
                 for (int f = 0; f < srcFrames.Count; f++)
                 {
                     var frame = new HkxAnimationReader.QsTransform[targetCount];
@@ -1146,12 +1098,9 @@ namespace F76ManagerApp.Managers
                 };
             }
 
-            // World-space delta retargeting (axis-convention invariant for Mixamo GLB, Blender GLTF, BVH, & cross-species HKX!)
             float[][] srcRestWorld = ComputeWorldRotations(srcRest, srcParents);
             float[][] dstRestWorld = ComputeWorldRotations(dstRest, target.BoneParents);
 
-            // Orthogonal Y-up (+Y up, +Z fwd, +X left) -> Fallout Z-up (+Z up, +Y fwd, -X left) basis rotation:
-            // 180 deg around (0, 1, 1)/sqrt(2) => q_C = (0, 0.70710678, 0.70710678, 0)
             float[] qC = { 0f, 0.70710678f, 0.70710678f, 0f };
             float[] qCInv = ConjQuat(qC);
 
@@ -1179,7 +1128,6 @@ namespace F76ManagerApp.Managers
                     int s = targetToSrc[t];
                     if (s >= 0 && s < srcAnimWorld.Length && s < srcRestWorld.Length)
                     {
-                        // World-space delta in source space: dW = R_srcAnimWorld * inv(R_srcRestWorld)
                         float[] dW = MulQuat(srcAnimWorld[s], ConjQuat(srcRestWorld[s]));
                         if (yUpToZUp)
                             dW = MulQuat(MulQuat(qC, dW), qCInv);
@@ -1211,7 +1159,6 @@ namespace F76ManagerApp.Managers
                     }
                     else
                     {
-                        // Unmatched bone keeps its rest local orientation relative to its animated parent
                         dstWorld[t] = MulQuat(parentWorld, new[] { dst.Rx, dst.Ry, dst.Rz, dst.Rw });
                     }
                     frame[t] = dst;
@@ -1234,12 +1181,12 @@ namespace F76ManagerApp.Managers
         {
             int n = locals.Count;
             var world = new float[n][];
-            var state = new byte[n]; // 0=unvisited, 1=visiting, 2=done
+            var state = new byte[n];
 
             float[] Resolve(int i)
             {
                 if (state[i] == 2) return world[i];
-                if (state[i] == 1) return new[] { 0f, 0f, 0f, 1f }; // cycle guard
+                if (state[i] == 1) return new[] { 0f, 0f, 0f, 1f };
                 state[i] = 1;
                 var qLocal = NormalizeQuat(new[] { locals[i].Rx, locals[i].Ry, locals[i].Rz, locals[i].Rw });
                 int p = (parents != null && i < parents.Count) ? parents[i] : -1;
@@ -1323,10 +1270,6 @@ namespace F76ManagerApp.Managers
             if (s.StartsWith("tail")) return s;
             return s;
         }
-
-        // =========================================================================
-        // Math Helpers
-        // =========================================================================
 
         private static float[] SampleTrackVec3(float[] times, float[] values, bool isStep, float t)
         {

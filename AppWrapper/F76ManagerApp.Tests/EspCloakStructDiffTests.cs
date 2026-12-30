@@ -8,10 +8,6 @@ using F76ManagerApp.Managers.Esp;
 using Xunit;
 using Xunit.Abstractions;
 
-/// <summary>
-/// Offline structure dump: vanilla vs All Enemies reference vs our Outline/Rim.
-/// File names only from the reference — never copy its bytes into the repo.
-/// </summary>
 public class EspCloakStructDiffTests
 {
     private readonly ITestOutputHelper _o;
@@ -86,7 +82,6 @@ public class EspCloakStructDiffTests
                 sb.AppendLine();
             }
 
-            // Flags: things we add that the reference never does.
             sb.AppendLine("## Flags");
             foreach (var mesh in Meshes)
             {

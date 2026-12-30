@@ -171,10 +171,6 @@ namespace F76ManagerApp.Managers
         public static string PtsBundlesPath => Path.Combine(PtsRootFolder, "Bundles");
         public static string BundlesPath => IsPts ? PtsBundlesPath : LiveBundlesPath;
 
-        /// <summary>
-        /// Creations are one shared library. Live is where new bundles are saved.
-        /// PTS/Bundles is still scanned so a creation already stored there keeps showing.
-        /// </summary>
         public static IEnumerable<string> CreationBundleDirectories()
         {
             yield return LiveBundlesPath;

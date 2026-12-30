@@ -2961,8 +2961,6 @@ export class ModsManager {
                     this.modGroupsManager.applyOptimisticStatusesToMods(realData.mods, val);
                     this.data = realData;
                 }
-                // Send presets + active switch + apply in ONE atomic host message so
-                // intermediate UPDATE_DATA replies cannot bounce back to the previous preset.
                 this.modGroupsManager.applyActive(true);
                 this.refreshUI();
             };

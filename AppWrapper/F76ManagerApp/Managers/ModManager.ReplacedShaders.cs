@@ -1,6 +1,5 @@
 namespace F76ManagerApp.Managers;
 
-// Version 1.1.5 could copy a creation over the game's shader archive. That is gone, so the original goes back.
 public partial class ModManager
 {
     private const string GameShaderArchive = "SeventySix - Shaders.ba2";
@@ -21,7 +20,6 @@ public partial class ModManager
                 string backup = GetVanillaBackupFilePath(GameShaderArchive);
                 if (File.Exists(backup))
                 {
-                    // Copied beside it first, so a full disk or a locked file never leaves the game's file half written.
                     string temp = live + ".f76m-tmp";
                     try
                     {

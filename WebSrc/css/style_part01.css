@@ -130,6 +130,12 @@ body {
     line-height: normal;
 }
 
+@media (max-width: 1100px), (max-height: 720px) {
+    html {
+        font-size: 90%;
+    }
+}
+
 h1,
 h2,
 h3,
@@ -368,7 +374,6 @@ h3,
     flex-shrink: 0;
 }
 
-/* Reserve Lucide's 24px SVG box so labels don't shift when icons render. */
 .nav-item > i[data-lucide] {
     display: inline-block;
     width: 24px;
@@ -403,6 +408,74 @@ h3,
     height: 1px;
     background-color: var(--border-color);
     margin: 12px 12px;
+}
+
+.sidebar.collapsed .nav-item {
+    justify-content: center;
+    padding: 0;
+    gap: 0;
+}
+
+.sidebar.collapsed .nav-divider {
+    margin: 10px 6px;
+}
+
+.sidebar.collapsed .sidebar-nav {
+    scrollbar-width: none;
+}
+
+.sidebar.collapsed .endorsement-container {
+    align-items: center;
+}
+
+.sidebar.collapsed .endorsement-later {
+    margin-left: 0;
+    padding: 2px 0;
+    text-align: center;
+    white-space: normal;
+}
+
+@media (max-height: 640px) {
+    .sidebar-nav {
+        padding: 8px;
+        gap: 2px;
+        scrollbar-width: thin;
+    }
+
+    .nav-item {
+        height: 36px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+    }
+
+    .nav-divider,
+    .sidebar.collapsed .nav-divider {
+        margin-top: 6px;
+        margin-bottom: 6px;
+    }
+}
+
+@media (max-height: 500px) {
+    .nav-item {
+        height: 32px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+    }
+}
+
+@media (max-width: 1100px) {
+    .top-bar {
+        padding: 0 14px;
+    }
+
+    .top-bar-right {
+        flex: 0 1 auto;
+        gap: 10px;
+    }
+
+    .top-bar-right > * {
+        flex-shrink: 0;
+    }
 }
 
 .main-container {

@@ -643,6 +643,16 @@ export class App {
             return;
         }
 
+        if (data.type === 'NXM_APP_PICKED') {
+            this.sections.settings?.handleNxmAppPicked?.(data);
+            return;
+        }
+
+        if (data.type === 'NEXUS_GAMES') {
+            this.sections.settings?.handleNexusGames?.(data);
+            return;
+        }
+
         if (data.type === 'BACKUPS_LIST') {
             this.sections.settings?.handleBackupsList?.(data);
             return;
@@ -1209,6 +1219,29 @@ export class App {
                 refreshSharpLogos();
             });
         }
+
+        this.setupCompactSidebar();
+    }
+
+    setupCompactSidebar() {
+        if (!this.sidebar) return;
+        const compactQuery = window.matchMedia('(max-width: 1100px)');
+        const apply = () => {
+            const compact = compactQuery.matches;
+            if (this.sidebar.classList.contains('collapsed') === compact) return;
+            this.sidebar.classList.toggle('collapsed', compact);
+            refreshSharpLogos();
+        };
+        compactQuery.addEventListener('change', apply);
+        apply();
+
+        this.sidebar.addEventListener('mouseover', (e) => {
+            const item = e.target.closest?.('.nav-item');
+            if (!item) return;
+            const label = item.querySelector('.nav-label');
+            if (this.sidebar.classList.contains('collapsed') && label) item.title = label.textContent.trim();
+            else item.removeAttribute('title');
+        });
     }
 
     configEditorKeepOpen() {

@@ -433,6 +433,7 @@ public class NexusManager : IDisposable
     {
         try
         {
+            NxmProxy.KeepCurrentHandler();
             using (var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Classes\nxm"))
             {
                 key.SetValue("", "URL:F76Manager NXM Protocol");

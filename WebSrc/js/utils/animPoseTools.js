@@ -1,15 +1,3 @@
-/**
- * Posing helpers for Animation Studio: forward kinematics, drag-to-pose (IK),
- * natural joint limits, pose problem checks/fixes, the pose library and hand presets.
- *
- * A "pose" is a Map<boneIndex, {rx, ry, rz, tx, ty, tz}> of deltas (degrees / game units)
- * layered on top of a base pose (10 floats per bone: t xyz, q xyzw, s xyz).
- */
-
-// =============================================================================
-// Quaternion / vector math
-// =============================================================================
-
 export function normQuat(qx, qy, qz, qw) {
     const m = Math.hypot(qx, qy, qz, qw);
     if (m < 1e-10) return [0, 0, 0, 1];
@@ -50,7 +38,6 @@ function wrapDeg(d) {
     return v;
 }
 
-/** Inverse of eulerDegToQuat (q = Rz * Ry * Rx). Picks the equivalent angle set closest to `prev`. */
 export function quatToEulerDeg(q, prev = null) {
     const [x, y, z, w] = q;
     const r00 = 1 - 2 * (y * y + z * z);
@@ -62,7 +49,6 @@ export function quatToEulerDeg(q, prev = null) {
     const b = Math.asin(Math.max(-1, Math.min(1, -r20))) * r2d;
     let a, c;
     if (Math.abs(r20) > 0.99999) {
-        // Gimbal lock: with Z fixed at 0, R = Ry(b) * Rx(a).
         const r12 = 2 * (y * z - x * w);
         const r11 = 1 - 2 * (x * x + z * z);
         a = Math.atan2(-r12, r11) * r2d;
@@ -133,7 +119,6 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const len = (a) => Math.hypot(a[0], a[1], a[2]);
 const norm = (a) => { const l = len(a); return l > 1e-9 ? [a[0] / l, a[1] / l, a[2] / l] : [0, 0, 0]; };
-/** Component of a perpendicular to unit vector n. */
 const perp = (a, n) => sub(a, scl(n, dot(a, n)));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -142,7 +127,6 @@ function anyPerpendicular(n) {
     return norm(cross(n, c));
 }
 
-/** Shortest rotation taking unit vector `from` onto unit vector `to`. */
 export function arcQuat(from, to) {
     const d = dot(from, to);
     if (d < -0.99999) {
@@ -171,11 +155,9 @@ function matToQuat(m00, m01, m02, m10, m11, m12, m20, m21, m22) {
     return normQuat((m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s);
 }
 
-/** Rotation taking orthonormal frame (a1, b1, a1×b1) onto (a2, b2, a2×b2). */
 function frameToFrame(a1, b1, a2, b2) {
     const c1 = cross(a1, b1);
     const c2 = cross(a2, b2);
-    // R = F2 * F1^T, columns of F are the frame axes.
     const m = (r, c) => a2[r] * a1[c] + b2[r] * b1[c] + c2[r] * c1[c];
     return matToQuat(m(0, 0), m(0, 1), m(0, 2), m(1, 0), m(1, 1), m(1, 2), m(2, 0), m(2, 1), m(2, 2));
 }
@@ -183,10 +165,6 @@ function frameToFrame(a1, b1, a2, b2) {
 function quatAngleDeg(q) {
     return 2 * Math.acos(Math.min(1, Math.abs(q[3]))) * 180 / Math.PI;
 }
-
-// =============================================================================
-// Pose maps
-// =============================================================================
 
 export function zeroDelta() {
     return { rx: 0, ry: 0, rz: 0, tx: 0, ty: 0, tz: 0 };
@@ -207,7 +185,6 @@ function isZeroDelta(d) {
         && Math.abs(d.tx) < 0.05 && Math.abs(d.ty) < 0.05 && Math.abs(d.tz) < 0.05;
 }
 
-/** Blends two pose maps the way playback does (rotations slerped, moves lerped). */
 export function blendPoses(m0, m1, u) {
     const out = new Map();
     const bones = new Set([...(m0?.keys() || []), ...(m1?.keys() || [])]);
@@ -232,15 +209,6 @@ export function blendPoses(m0, m1, u) {
     return out;
 }
 
-// =============================================================================
-// Forward kinematics
-// =============================================================================
-
-/**
- * World pose for a base pose plus deltas. With m1/u the deltas are blended (slerp) the same way
- * playback and the HKX encoder do. Fills outPos (xyz per bone) and optionally outMat (3x4 per bone).
- * Returns per-bone world rotations and scales.
- */
 export function computeWorld(base, parents, m0, m1, u, outPos, outMat) {
     const count = parents.length;
     const wq = new Array(count);
@@ -301,7 +269,6 @@ function fk(rig, base, pose) {
 
 const P = (w, b) => [w.pos[b * 3], w.pos[b * 3 + 1], w.pos[b * 3 + 2]];
 
-/** Sets bone b's delta so its world rotation becomes Wq (parents taken from world w). */
 function setWorldRot(rig, base, pose, w, b, Wq) {
     const p = rig.parents[b];
     const o = b * 10;
@@ -315,15 +282,10 @@ function setWorldRot(rig, base, pose, w, b, Wq) {
     else pose.set(b, next);
 }
 
-/** Rotates bone b in world space by R (pre-multiplied). */
 function rotateBoneWorld(rig, base, pose, b, R) {
     const w = fk(rig, base, pose);
     setWorldRot(rig, base, pose, w, b, mulQuat(R, w.q[b]));
 }
-
-// =============================================================================
-// Rig description
-// =============================================================================
 
 const NON_BODY_RE = /weapon|camera|animobject|aimsource|camtarget|pipboy|ribhelper|twist|ikt|^root$|projectile|magazine/i;
 
@@ -335,7 +297,6 @@ const FINGER_KEYS = [
     { id: 'pinky', re: /pinky|little|finger5\d/i }
 ];
 
-/** Degrees a part may turn away from the base pose when natural limits are on. */
 const PART_LIMITS = {
     head: 80, neck: 55, spine: 50, chest: 40, jaw: 30,
     l_shoulder: 35, r_shoulder: 35,
@@ -356,10 +317,6 @@ function isAncestor(parents, anc, b) {
     return false;
 }
 
-/**
- * Builds the posing rig for a loaded target. Uses the ref (bind) pose and the clip's base pose
- * to learn body size, which way the character faces, and which way elbows/knees bend.
- */
 export function buildRig(target, baseTrs, refTrs) {
     const names = target.skeleton.names || [];
     const parents = target.skeleton.parents || [];
@@ -428,7 +385,6 @@ export function buildRig(target, baseTrs, refTrs) {
         if (!NON_BODY_RE.test(names[b] || '')) rig.bodyBones.push(b);
     }
 
-    // ---- Learn from the ref + base poses ----
     const empty = new Map();
     const wRef = fk(rig, refTrs, empty);
     const wBase = fk(rig, baseTrs, empty);
@@ -445,14 +401,12 @@ export function buildRig(target, baseTrs, refTrs) {
     const ra = rig.chains.r_arm?.root ?? rig.chains.r_leg?.root ?? -1;
     rig.shoulderWidth = la >= 0 && ra >= 0 ? len(sub(P(wRef, ra), P(wRef, la))) : rig.height * 0.25;
 
-    // Per-joint lowest allowed height, so feet don't sink below where they stand.
     rig.floorTol = rig.height * 0.012;
     rig.floorZ = new Map();
     for (const j of rig.feetJoints) {
         rig.floorZ.set(j, Math.min(wRef.pos[j * 3 + 2], wBase.pos[j * 3 + 2]));
     }
 
-    // Which way elbows/knees bend, in the upper bone's own frame.
     Object.values(rig.chains).forEach(ch => {
         let best = null;
         for (const w of [wBase, wRef]) {
@@ -465,7 +419,6 @@ export function buildRig(target, baseTrs, refTrs) {
         if (best.bend > 0.05) {
             hingeW = norm(cross(best.u1, best.u2));
         } else {
-            // Straight limb everywhere: knees bend the foot back, elbows bend the hand forward.
             const fwd = facing(rig, best.w).fwd;
             hingeW = norm(cross(best.u1, ch.kind === 'leg' ? scl(fwd, -1) : fwd));
             if (len(hingeW) < 0.5) hingeW = anyPerpendicular(best.u1);
@@ -473,7 +426,6 @@ export function buildRig(target, baseTrs, refTrs) {
         ch.hingeLocal = rotateVec(conjQuat(best.w.q[ch.root]), ...hingeW);
     });
 
-    // Finger curl axis per hand (hand frame), learned from the most curled pose.
     for (const side of ['l', 'r']) {
         const hand = rig.chains[`${side}_arm`]?.end ?? bone(`${side}_hand`);
         const list = rig.fingers[side];
@@ -507,7 +459,6 @@ export function buildRig(target, baseTrs, refTrs) {
     return rig;
 }
 
-/** Character's right/forward/up directions (Z is up). */
 function facing(rig, w) {
     const la = rig.chains.l_arm?.root ?? rig.chains.l_leg?.root ?? -1;
     const ra = rig.chains.r_arm?.root ?? rig.chains.r_leg?.root ?? -1;
@@ -518,24 +469,15 @@ function facing(rig, w) {
     return { right, up, fwd: cross(up, right) };
 }
 
-// =============================================================================
-// Limb IK (drag-to-pose)
-// =============================================================================
-
 function bendIsNatural(rig, w, ch) {
     const u1 = sub(P(w, ch.mid), P(w, ch.root));
     const u2 = sub(P(w, ch.end), P(w, ch.mid));
     const n1 = norm(u1), n2 = norm(u2);
-    if (Math.acos(clamp(dot(n1, n2), -1, 1)) < 0.14) return true; // basically straight
+    if (Math.acos(clamp(dot(n1, n2), -1, 1)) < 0.14) return true;
     const hLocal = rotateVec(conjQuat(w.q[ch.root]), ...norm(cross(n1, n2)));
     return dot(hLocal, ch.hingeLocal) > -0.1;
 }
 
-/**
- * Moves the end of a two-bone limb (hand/foot) to `target`, bending the elbow/knee the natural way.
- * opts.pole: world point the elbow/knee should point toward. opts.keepEndRotation: hand/foot keeps its
- * world angle. opts.anatomicalPole: ignore the current elbow side (used to fix backwards bends).
- */
 export function solveLimb(rig, base, pose, ch, target, opts = {}) {
     let w = fk(rig, base, pose);
     const S = P(w, ch.root), M = P(w, ch.mid), E = P(w, ch.end);
@@ -552,13 +494,12 @@ export function solveLimb(rig, base, pose, ch, target, opts = {}) {
     const u1 = norm(sub(M, S));
     let h0 = norm(perp(rotateVec(w.q[ch.root], ...ch.hingeLocal), u1));
     if (len(h0) < 0.5) h0 = anyPerpendicular(u1);
-    const anatomicalSide = cross(u1, h0); // where the elbow sticks out when bending naturally
+    const anatomicalSide = cross(u1, h0);
 
     let pole;
     if (opts.pole) {
         pole = sub(opts.pole, S);
     } else {
-        // Keep the elbow/knee pointing the same way relative to the limb, swung along with it.
         const uE = norm(sub(E, S));
         const side = perp(sub(M, S), uE);
         const useCurrent = !opts.anatomicalPole && len(side) > 0.08 * a && bendIsNatural(rig, w, ch);
@@ -577,11 +518,9 @@ export function solveLimb(rig, base, pose, ch, target, opts = {}) {
     hN = len(hN) > 1e-6 ? norm(hN) : norm(perp(h0, u1n));
     if (len(hN) < 0.5) hN = anyPerpendicular(u1n);
 
-    // Upper bone: aim at the new elbow and line its hinge up with the bend plane.
     const R1 = frameToFrame(u1, h0, u1n, hN);
     setWorldRot(rig, base, pose, w, ch.root, mulQuat(R1, w.q[ch.root]));
 
-    // Lower bone: aim the hand/foot at the target.
     for (let pass = 0; pass < 2; pass++) {
         w = fk(rig, base, pose);
         const Mi = P(w, ch.mid), Ei = P(w, ch.end);
@@ -596,7 +535,6 @@ export function solveLimb(rig, base, pose, ch, target, opts = {}) {
     }
 }
 
-/** Moves the whole body (COM) by a world offset, optionally keeping the feet planted. */
 export function moveBody(rig, base, pose, worldDelta, { lockFeet = true } = {}) {
     if (rig.com < 0) return;
     const w = fk(rig, base, pose);
@@ -622,7 +560,6 @@ export function moveBody(rig, base, pose, worldDelta, { lockFeet = true } = {}) 
     feet.forEach(f => solveLimb(rig, base, pose, f.ch, f.target, { keepEndRotation: true }));
 }
 
-/** Rotates the parent of `grabbed` so `grabbed` swings toward target. */
 function pullBone(rig, base, pose, grabbed, target) {
     const j = rig.parents[grabbed];
     if (j < 0) return;
@@ -634,10 +571,6 @@ function pullBone(rig, base, pose, grabbed, target) {
     setWorldRot(rig, base, pose, w, j, mulQuat(arcQuat(from, to), w.q[j]));
 }
 
-/**
- * Decides what dragging a joint does. Returns null when the joint can't be dragged
- * (weapon nodes, cameras, etc.); otherwise { kind, ... } for applyDrag.
- */
 export function describeDrag(rig, boneIdx) {
     if (boneIdx < 0 || boneIdx >= rig.count) return null;
     const name = rig.names[boneIdx] || '';
@@ -658,10 +591,6 @@ export function describeDrag(rig, boneIdx) {
     return { kind: 'pull', bone: boneIdx };
 }
 
-/**
- * Applies a drag from a start pose. `target` is where the grabbed joint should end up (world).
- * Always starts from startPose so long drags don't drift.
- */
 export function applyDrag(rig, base, startPose, drag, target, { lockFeet = true, limits = true } = {}) {
     const pose = clonePose(startPose);
     if (drag.kind === 'limb') {
@@ -689,16 +618,10 @@ export function applyDrag(rig, base, startPose, drag, target, { lockFeet = true,
     return pose;
 }
 
-/** World position of a bone for a pose. */
 export function boneWorldPos(rig, base, pose, b) {
     return P(fk(rig, base, pose), b);
 }
 
-// =============================================================================
-// Natural limits & pose problems
-// =============================================================================
-
-/** Scales a bone's rotation back to its natural limit. Returns true if it changed. */
 export function limitBone(rig, pose, b) {
     const limit = rig.limits.get(b);
     const d = pose.get(b);
@@ -732,13 +655,6 @@ function partLabel(rig, b) {
     return rig.partOfBone.get(b)?.label || rig.names[b] || `Bone ${b}`;
 }
 
-/**
- * Lists things that look wrong in a pose:
- *  - backwardBend: elbow/knee bent the wrong way
- *  - floor: feet sunk into the floor
- *  - insideBody: hand inside the chest/belly
- *  - overTurned: a joint turned further than a body can
- */
 export function findPoseProblems(rig, base, pose) {
     const out = [];
     const w = fk(rig, base, pose);
@@ -779,7 +695,6 @@ function distToSegment(p, a, b) {
     return len(sub(p, add(a, scl(ab, t))));
 }
 
-/** Fixes everything findPoseProblems reports. Returns a new pose. */
 export function fixPoseProblems(rig, base, pose) {
     const out = clonePose(pose);
     rig.limits.forEach((_, b) => limitBone(rig, out, b));
@@ -816,14 +731,6 @@ export function fixPoseProblems(rig, base, pose) {
     return out;
 }
 
-// =============================================================================
-// Pose library
-// =============================================================================
-
-/**
- * Hand targets are written in a body frame: r = character's right, f = forward, u = up,
- * measured from the shoulder in arm lengths (L), or from head/chest/pelvis in half shoulder widths (w).
- */
 export const POSE_LIBRARY = [
     { id: 'relaxed', icon: 'user', label: 'Arms Down', arms: { l: { from: 'shoulder', r: -0.12, u: -0.96, f: 0.05 }, r: { from: 'shoulder', r: 0.12, u: -0.96, f: 0.05 } } },
     { id: 'tpose', icon: 'move-horizontal', label: 'T-Pose', arms: { l: { from: 'shoulder', r: -0.99 }, r: { from: 'shoulder', r: 0.99 } } },
@@ -847,7 +754,6 @@ export const POSE_LIBRARY = [
     { id: 'kick', icon: 'footprints', label: 'Kick', legs: { r: { f: 0.75, u: 0.35 } } }
 ];
 
-/** Library poses this skeleton can do. */
 export function availableLibraryPoses(rig) {
     return POSE_LIBRARY.filter(p => {
         if (p.arms && Object.keys(p.arms).some(s => !rig.chains[`${s}_arm`])) return false;
@@ -863,7 +769,6 @@ function frameVec(fr, spec, unit) {
     return add(add(scl(fr.right, (spec.r || 0) * unit), scl(fr.fwd, (spec.f || 0) * unit)), scl(fr.up, (spec.u || 0) * unit));
 }
 
-/** Applies a library pose on top of the given pose. Returns a new pose. */
 export function applyLibraryPose(rig, base, pose, id) {
     const def = POSE_LIBRARY.find(p => p.id === id);
     if (!def) return clonePose(pose);
@@ -872,7 +777,6 @@ export function applyLibraryPose(rig, base, pose, id) {
     const bendBone = (b, deg) => {
         if (b < 0) return;
         const fr = facing(rig, fk(rig, base, out));
-        // Positive bend tips the top of the bone forward (toward the character's front).
         rotateBoneWorld(rig, base, out, b, axisAngle(...fr.right, -deg * Math.PI / 180));
     };
     if (def.spine) {
@@ -923,11 +827,6 @@ export function applyLibraryPose(rig, base, pose, id) {
     return out;
 }
 
-// =============================================================================
-// Hand presets
-// =============================================================================
-
-/** Curl per joint (knuckle, middle, tip) in degrees, per finger. Negative = straighter than relaxed. */
 const HAND_PRESETS = {
     relax: null,
     open: { thumb: [-10, -10, -5], index: [-12, -12, -8], middle: [-12, -12, -8], ring: [-12, -12, -8], pinky: [-12, -12, -8] },
@@ -966,7 +865,6 @@ function applyHandPresetInPlace(rig, base, pose, side, presetId) {
     }
 }
 
-/** side: 'l' | 'r' | 'both'. Returns a new pose. */
 export function applyHandPreset(rig, base, pose, side, presetId) {
     const out = clonePose(pose);
     const sides = side === 'both' ? ['l', 'r'] : [side];
@@ -974,7 +872,6 @@ export function applyHandPreset(rig, base, pose, side, presetId) {
     return out;
 }
 
-/** Bones worth drawing (thumbnails) and grabbing (handles). */
 export function handleBones(rig) {
     const out = [];
     Object.values(rig.chains).forEach(ch => out.push(ch.end));

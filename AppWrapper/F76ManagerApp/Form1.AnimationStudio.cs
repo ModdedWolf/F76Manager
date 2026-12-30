@@ -233,7 +233,6 @@ public partial class Form1
                 var meshPayload = BuildAnimStudioMeshPayload(cleanEntry, resolveContext, preview, wantModel: true, vanillaOnly: vanillaOnly);
                 var bodyParts = AnimationImporter.DetectBodyParts(editable.BoneNames);
 
-                // Base local pose (frame 0 of original clip) + rest pose so JS can evaluate FK in real time at 60 FPS!
                 var baseLocal = editable.BoneFrames.Count > 0 ? editable.BoneFrames[0] : editable.ReferencePose.ToArray();
                 float[] baseTrs = PackQsArray(baseLocal);
                 float[] refTrs = PackQsArray(editable.ReferencePose);
@@ -523,7 +522,6 @@ public partial class Form1
         var tweak = ParseTweakOptions(root);
         var keyframes = mode == "make" ? ParseKeyframes(root) : null;
 
-        // If exporting raw .hkx, pick the save destination on the UI thread first.
         string? exportHkxPath = null;
         if (outputMode == "export_hkx")
         {
@@ -598,7 +596,6 @@ public partial class Form1
                     finalDuration,
                     preserveRootMotion: false);
 
-                // Quick sanity verify with our own reader before saving!
                 var verify = HkxAnimationReader.Read(encoded, session.EntryPath, session.SourceContext, LogActivity);
                 if (!verify.Ok)
                     throw new InvalidDataException($"Encoded animation failed verification: {verify.Message}");
@@ -656,7 +653,6 @@ public partial class Form1
                     return;
                 }
 
-                // Default: "stage" into BA2 Studio as a replacement file (just like Sound Replacer!)
                 string stagingDir = Path.Combine(AppPaths.BundleIsolatePath, "_anims", Guid.NewGuid().ToString("N")[..12]);
                 Directory.CreateDirectory(stagingDir);
                 string stagedFile = Path.Combine(stagingDir, Path.GetFileName(session.EntryPath));

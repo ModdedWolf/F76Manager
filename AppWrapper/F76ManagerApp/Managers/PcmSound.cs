@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 
 namespace F76ManagerApp.Managers
 {
-    /// <summary>Interleaved 16-bit sound data plus the conversions the sound replacer needs.</summary>
     internal sealed record PcmSound(int SampleRate, int Channels, short[] Samples)
     {
         private const int HalfTaps = 32;
@@ -16,7 +15,6 @@ namespace F76ManagerApp.Managers
 
         public PcmSound Convert(int sampleRate, int channels) => Remix(channels).Resample(sampleRate);
 
-        /// <summary>Cuts the sound to a length, with a 5 ms fade so the cut does not click.</summary>
         public PcmSound Trim(int frames)
         {
             if (frames >= Frames) return this;
@@ -33,7 +31,6 @@ namespace F76ManagerApp.Managers
             return this with { Samples = cut };
         }
 
-        /// <summary>Adds silence at the end until the sound has this many frames.</summary>
         public PcmSound PadTo(int frames)
         {
             if (frames <= Frames) return this;
@@ -42,10 +39,6 @@ namespace F76ManagerApp.Managers
             return this with { Samples = padded };
         }
 
-        /// <summary>
-        /// Makes the sound louder or quieter. When a boost would overload the peaks, only the moments
-        /// around them are turned down, so loud sounds do not crackle.
-        /// </summary>
         public PcmSound WithVolume(double volume)
         {
             int frames = Frames;
@@ -69,8 +62,6 @@ namespace F76ManagerApp.Managers
             return this with { Samples = output };
         }
 
-        // Turns the per-frame limits into a smooth curve that never rises above any of them:
-        // the lowest limit within reach, then a slow recovery, then an average over the same reach.
         private static void SmoothLimiter(float[] gain, int reach, double releaseFrames)
         {
             int n = gain.Length;
@@ -119,7 +110,6 @@ namespace F76ManagerApp.Managers
                     left = Samples[at];
                     right = Samples[at + 1];
                     float weight = 1f;
-                    // Surround order is front left/right, centre, bass, then left/right pairs.
                     for (int ch = 2; ch < Channels; ch++)
                     {
                         float s = Samples[at + ch] * 0.707f;
@@ -194,7 +184,6 @@ namespace F76ManagerApp.Managers
 
         private static short ToPcm(float value) => (short)Math.Clamp(MathF.Round(value), short.MinValue, short.MaxValue);
 
-        /// <summary>Reads plain PCM and float WAV files. Returns null for any other WAV codec.</summary>
         public static PcmSound? FromWav(byte[] data)
         {
             if (!TryReadWavHeader(data, out var wav)) return null;
@@ -218,7 +207,6 @@ namespace F76ManagerApp.Managers
             return new PcmSound(wav.SampleRate, wav.Channels, samples);
         }
 
-        /// <summary>Length of a WAV or XWM file in seconds, read from its header. Returns 0 when unknown.</summary>
         public static double HeaderDuration(byte[] data)
         {
             if (!TryReadWavHeader(data, out var wav)) return 0;
@@ -226,7 +214,6 @@ namespace F76ManagerApp.Managers
             return wav.ByteRate > 0 ? (double)wav.DataLength / wav.ByteRate : 0;
         }
 
-        /// <summary>Bits per second of a WAV or XWM file, read from its header. Returns 0 when unknown.</summary>
         public static int HeaderBitrate(byte[] data) => TryReadWavHeader(data, out var wav) ? wav.ByteRate * 8 : 0;
 
         private record struct WavHeader(int Tag, int Channels, int SampleRate, int ByteRate, int Bits, long DecodedBytes, int DataOffset, int DataLength);

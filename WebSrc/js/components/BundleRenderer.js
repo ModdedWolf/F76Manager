@@ -1350,7 +1350,6 @@ export const BundleRenderer = {
         `;
     },
 
-    /** The creations in the order the list shows them. */
     getBundles(manager, data) {
         return sortBundles(manager, (data?.mods ?? []).filter(m => m.isBundle));
     },

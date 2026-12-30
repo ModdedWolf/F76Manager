@@ -132,7 +132,7 @@ public class CreationStagingTests : IDisposable
             Name = Path.GetFileNameWithoutExtension(fileName),
             IsBundle = true,
             IsEnabled = true,
-            Files = new List<string> { fileName } // bare filename without "Bundles/" prefix
+            Files = new List<string> { fileName }
         });
 
         _mods.SyncArchiveListToCustomIni();

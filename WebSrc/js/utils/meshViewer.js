@@ -26,7 +26,6 @@ function b64ToU16(value) {
 }
 
 function mulAffine3x4(a, ao, b, bo, out, oo) {
-    // out = a * b for 3x4 affine matrices stored as 3 rows of 4 floats.
     const a00 = a[ao], a01 = a[ao + 1], a02 = a[ao + 2], a03 = a[ao + 3];
     const a10 = a[ao + 4], a11 = a[ao + 5], a12 = a[ao + 6], a13 = a[ao + 7];
     const a20 = a[ao + 8], a21 = a[ao + 9], a22 = a[ao + 10], a23 = a[ao + 11];
@@ -61,8 +60,6 @@ function multiply(a, b) {
     return out;
 }
 
-/** Column-major Z rotation around (px, py). */
-/** Column-major turn of `angle` around `axis`, through `pivot`. */
 function rotateAround(pivot, axis, angle) {
     const [x, y, z] = normalize(axis);
     const c = Math.cos(angle), s = Math.sin(angle), k = 1 - c;
@@ -80,7 +77,6 @@ function rotateAround(pivot, axis, angle) {
     ]);
 }
 
-/** Imported shapes come without normals; the rim effect needs them. */
 function withNormals(shape) {
     const positions = b64ToF32(shape.positions);
     const indices = b64ToU32(shape.indices);
@@ -211,40 +207,34 @@ uniform float uLookStrength;
 uniform float uRimFacing;
 uniform vec3 uEye;
 uniform int uMarkerPass;
-uniform highp vec3 uHolo; // top of the item, texture distance per unit, animation frame
+uniform highp vec3 uHolo;
 out vec4 oColor;
 void main() {
     vec3 n = normalize(vNrm);
     vec3 light = normalize(vec3(0.35, 0.55, 0.76));
     float lambert = max(dot(n, light), 0.0);
     vec4 texel = uHasTex == 1 ? texture(uTex, vUv) : vec4(0.62, 0.64, 0.60, 1.0);
-    // Fur, hair and feather cards are alpha-tested cutouts in the game.
     if (uHasTex == 1 && uWire == 0 && (texel.a < uAlphaRef || (uAlphaBlend == 1 && texel.a < 0.02))) discard;
     vec3 base = uWire == 1 ? vec3(0.75, 0.82, 0.72) : texel.rgb;
     vec3 shaded = base * (0.28 + 0.72 * lambert);
-    // Marker glyphs: flat selected color (matches FlatColor marker BGEM).
     if (uMarkerPass == 1) {
         oColor = vec4(uLookColor, 1.0);
         return;
     }
-    // Solid: body replaced by the flat color.
     if (uLookMode == 1) {
         oColor = vec4(uLookColor, clamp(uLookAlpha, 0.05, 1.0));
         return;
     }
-    // Outline hard-edge strips: flat color at full alpha (through walls).
     if (uLookMode == 2) {
         oColor = vec4(uLookColor, 1.0);
         return;
     }
-    // Bright: lit body pushed hard toward the color (no fresnel).
     if (uLookMode == 3) {
         float t = clamp(0.45 + uLookStrength / 5.0, 0.5, 0.95);
         vec3 lit = mix(shaded, uLookColor, t) * (1.0 + t * 0.55);
         oColor = vec4(lit, 1.0);
         return;
     }
-    // Rim: additive fresnel overlay (Player Vendors / All Enemies style).
     if (uLookMode == 4) {
         vec3 viewDir = normalize(uEye - vPos);
         float ndotv = abs(dot(n, viewDir));
@@ -254,7 +244,6 @@ void main() {
         oColor = vec4(uLookColor * (1.0 + 1.2 * uLookStrength) * fres, a);
         return;
     }
-    // Hologram: the scan lines, rolling dark band and flicker of the game's scanlines_4x4.dds.
     if (uLookMode == 8) {
         highp float px = (uHolo.x - vPos.z) * uHolo.y * 1024.0;
         highp float row = px / 6.0;
@@ -307,13 +296,11 @@ export function mountMeshViewer(container, mesh, options = {}) {
 
     const textures = (mesh.textures || []).map(url => ({ url, tex: null, ready: false }));
     const allShapes = (mesh.shapes || []).map(shape => buildShape(gl, shape));
-    // Written outline BA2s already carry esp_outline shapes — keep them off the body pass.
     const writtenOutlineShapes = allShapes.filter(s => isEspOutlineShapeName(s.name));
     const shapes = allShapes.filter(s => !isEspOutlineShapeName(s.name));
     const drawOrder = shapes.filter(s => !s.alphaBlend).concat(shapes.filter(s => s.alphaBlend));
     let markerShapes = [];
     let outlineShapes = [];
-    // Glow another mod laid over the item, kept exactly as it was.
     const importedGlow = (mesh.glow?.shapes || []).map(shape => buildShape(gl, withNormals(shape)));
     let lookMode = 0;
     let lookColor = [0.15, 1, 0.35];
@@ -342,12 +329,11 @@ export function mountMeshViewer(container, mesh, options = {}) {
     let markerPivot = [0, 0, 0];
     let markerCameraFramed = false;
     let serverMarkers = normalizeServerMarkers(mesh.markers, mesh.marker);
-    let editTool = 'move'; // move | updown | rotate (only when onMarkerEdit is set)
+    let editTool = 'move';
     let onMarkerEdit = typeof options.onMarkerEdit === 'function' ? options.onMarkerEdit : null;
     let dragMarker = null;
     let lastMvp = new Float32Array(16);
     lastMvp[0] = lastMvp[5] = lastMvp[10] = lastMvp[15] = 1;
-    // MVP used when drawing markers (includes spin). Hit-tests must use this.
     let lastMarkerMvp = new Float32Array(16);
     lastMarkerMvp[0] = lastMarkerMvp[5] = lastMarkerMvp[10] = lastMarkerMvp[15] = 1;
     const hasSkin = shapes.some(shape => shape.skinned);
@@ -372,7 +358,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
     const onBoneDragStart = typeof options.onBoneDragStart === 'function' ? options.onBoneDragStart : null;
     const onBoneDrag = typeof options.onBoneDrag === 'function' ? options.onBoneDrag : null;
     const onBoneDragEnd = typeof options.onBoneDragEnd === 'function' ? options.onBoneDragEnd : null;
-    // When this returns true, pressing on any joint grabs it (drag-to-pose) instead of only the selected one.
     const dragAnyBone = typeof options.dragAnyBone === 'function' ? options.dragAnyBone : () => Boolean(options.dragAnyBone);
     let handleBones = [];
     let warningBones = [];
@@ -420,7 +405,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
         (bounds.min[1] + bounds.max[1]) / 2,
         (bounds.min[2] + bounds.max[2]) / 2
     ];
-    // One-bone / collapsed skeletons report zero extent — keep a usable camera radius.
     const boneOnly = Boolean(bones) && shapes.length === 0;
     const radius = Math.max(
         bounds.max[0] - bounds.min[0],
@@ -590,7 +574,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
             && !wireframe;
     }
 
-    /** Camera-facing matrix around letter center: local +X→right, +Y→forward, +Z→up. */
     function letterBillboardMatrix(eye) {
         const letterH = 34 * normalizeMarkerScale(lookMarkerHeight);
         const cx = markerPivot[0];
@@ -600,7 +583,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
         let right = normalize(cross(forward, [0, 0, 1]));
         if (!Number.isFinite(right[0])) right = [1, 0, 0];
         const up = normalize(cross(right, forward));
-        // Column-major: columns are right, forward, up; T(c)*R*T(-c).
         return new Float32Array([
             right[0], right[1], right[2], 0,
             forward[0], forward[1], forward[2], 0,
@@ -628,10 +610,8 @@ export function mountMeshViewer(container, mesh, options = {}) {
             redraw = true;
         }
         if (markerWantsSpin() && !dragMarker) {
-            // Match in-game NiTransformData: full turn every 4 seconds.
-            // Hold still while the user is dragging so grab/hit stays aligned.
             markerSpinAngle = (markerSpinAngle + dt * (Math.PI * 2 / 4)) % (Math.PI * 2);
-            markerSpinTime += dt; // imported markers turn at their own speed
+            markerSpinTime += dt;
             redraw = true;
         }
         if (hologramMoves()) {
@@ -682,7 +662,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
     }
 
     function disposeOutlineShapes() {
-        // Written esp_outline shapes stay owned by the mesh; only free generated strips.
         const generated = outlineShapes.filter(s => !writtenOutlineShapes.includes(s));
         disposeGpuShapes(generated);
         outlineShapes = [];
@@ -690,7 +669,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
 
     function resolveServerMarker(kind) {
         const key = String(kind || '').toLowerCase();
-        // Centered letters use the dedicated lettercenter placement from the host.
         if (key === 'letter' && lookMarkerCenter && serverMarkers && serverMarkers.lettercenter) {
             return serverMarkers.lettercenter;
         }
@@ -718,8 +696,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
         if (kind === 'letter') {
             const letterH = 34 * normalizeMarkerScale(lookMarkerHeight);
             const midZ = (bounds.min[2] + bounds.max[2]) * 0.5;
-            // Letter bottom at mid - h/2 (+ gap). Preview geometry grows up from the pivot;
-            // Face Player pivots around pivot + h/2 so the text stays centered on the item.
             const tz = midZ - letterH * 0.5;
             return [cx + lookOffsetX, cy + lookOffsetY, tz + lookOffsetZ + gapDelta];
         }
@@ -756,7 +732,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
             indices: uintArrayToB64(geo.indices)
         }));
         markerPivot = placementPivot(key);
-        // Frame the marker once; Height rescale must not shove the camera away.
         if (!markerCameraFramed) {
             const meshH = Math.max(1, bounds.max[2] - bounds.min[2]);
             const scale = normalizeMarkerScale(lookMarkerHeight);
@@ -767,7 +742,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
         }
     }
 
-    /** Markers from another mod: own shapes and colors, each turning around its own pivot. */
     function rebuildImportedMarkers() {
         const source = resolveServerMarker('original');
         if (!source?.shapes?.length) return;
@@ -798,7 +772,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
         }
     }
 
-    /** These can float far above the item, so pull the camera back until they show. */
     function frameImportedMarkers() {
         const min = bounds.min.slice();
         const max = bounds.max.slice();
@@ -809,7 +782,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
                 lo[i % 3] = Math.min(lo[i % 3], shape.rawPositions[i]);
                 hi[i % 3] = Math.max(hi[i % 3], shape.rawPositions[i]);
             }
-            // A light beam has no end worth showing; keep the item in view instead.
             if (lo[2] < bounds.max[2] + radius && hi[2] - lo[2] > radius * 8) continue;
             for (let a = 0; a < 3; a++) {
                 min[a] = Math.min(min[a], lo[a]);
@@ -824,7 +796,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
         camera.distance = initial.distance;
     }
 
-    /** Height and spacing of the scan lines. Same numbers as HologramDensity in EspNifWriter.Hologram.cs. */
     function hologramLines() {
         if (holoLines) return holoLines;
         const lo = [Infinity, Infinity, Infinity];
@@ -843,10 +814,8 @@ export function mountMeshViewer(container, mesh, options = {}) {
         return holoLines;
     }
 
-    /** Outline: body stays lit; preview builds thin hard-edge strips through walls. */
     function rebuildEffectClones() {
         disposeOutlineShapes();
-        // Built outline archives already include esp_outline geometry — reuse it.
         if (writtenOutlineShapes.length) {
             outlineShapes = writtenOutlineShapes.slice();
             return;
@@ -894,7 +863,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
             lookRotPitch = lookRotRoll = lookRotYaw = 0;
             markerCameraFramed = false;
             disposeMarkerShapes();
-            // BA2 Studio: still show written outline edge strips as flat color.
             if (writtenOutlineShapes.length) {
                 lookColor = [1, 0.55, 0.12];
                 lookAlpha = 0.9;
@@ -907,7 +875,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
         }
         const mode = String(next.mode || 'fill').toLowerCase();
         lookMode = mode === 'fill' ? 1 : mode === 'outline' ? 2 : mode === 'bright' ? 3 : mode === 'rim' ? 4 : mode === 'hologram' ? 8 : 0;
-        // An imported glow only exists on meshes the mod changed; the rest are built as Solid.
         if (mode === 'original') lookMode = importedGlow.length ? 7 : 1;
         lookColor = [
             Math.max(0, Math.min(1, Number(next.r) || 0)),
@@ -1033,7 +1000,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
 
     function hitMarker(clientX, clientY) {
         if (!onMarkerEdit || lookMarker === 'none' || !markerShapes.length) return false;
-        // Use the same MVP the marker was drawn with (includes spin).
         const hitMvp = lastMarkerMvp;
         let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         let any = false;
@@ -1056,7 +1022,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
             const pad = 28;
             return Math.abs(clientX - pivot.x) <= pad && Math.abs(clientY - pivot.y) <= pad;
         }
-        // Flat letters can collapse to a thin strip when edge-on — keep a usable grab box.
         const pad = 14;
         const minHit = 32;
         let w = maxX - minX;
@@ -1127,7 +1092,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
             gl.bindTexture(gl.TEXTURE_2D, boneTex);
         }
 
-        // Solid paints the body in place (including skinned). Outline/Rim body stays lit.
         if (showModel) {
         for (const shape of drawOrder) {
             gl.bindVertexArray(shape.vao);
@@ -1135,7 +1099,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
             const bodyMode = (lookMode === 2 || lookMode === 4 || lookMode === 7) ? 0
                 : lookMode === 8 && wireframe ? 1 : lookMode;
             gl.uniform1i(uLookMode, bodyMode);
-            // A hologram shows its far side through the near one.
             gl.depthMask(bodyMode !== 8);
             gl.depthFunc(gl.LESS);
             const image = shape.texture >= 0 ? textures[shape.texture] : null;
@@ -1147,7 +1110,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
             } else {
                 gl.uniform1i(uHasTex, 0);
             }
-            // Wings, glass and drool blend over the body; drawn last without writing depth.
             const blended = textured && bodyMode === 0 && shape.alphaBlend;
             gl.uniform1f(uAlphaRef, textured ? shape.alphaTest : 0);
             gl.uniform1i(uAlphaBlend, blended ? 1 : 0);
@@ -1172,7 +1134,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
         gl.uniform1i(uAlphaBlend, 0);
         }
 
-        // Through-wall hard-edge strips after the body (flat color, normal blend).
         if (outlineShapes.length && !wireframe && (lookMode === 2 || writtenOutlineShapes.length)) {
             gl.disable(gl.CULL_FACE);
             gl.disable(gl.DEPTH_TEST);
@@ -1193,15 +1154,12 @@ export function mountMeshViewer(container, mesh, options = {}) {
             gl.depthFunc(gl.LESS);
         }
 
-        // Rim fresnel overlay: same body meshes, additive, depth off.
-        // An imported glow brings its own meshes, with or without the fresnel.
         if ((lookMode === 4 || lookMode === 7) && !wireframe) {
             const fresnel = lookMode === 4 || Boolean(mesh.glow?.falloff);
             gl.disable(gl.CULL_FACE);
             gl.disable(gl.DEPTH_TEST);
             gl.depthMask(false);
             gl.enable(gl.BLEND);
-            // A flat copy covers the item in its own color; only the rim adds light.
             gl.blendFunc(gl.SRC_ALPHA, fresnel ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA);
             gl.uniform1i(uLookMode, fresnel ? 4 : 1);
             gl.uniform1f(uRimFacing, lookMode === 4 ? Number(options.rimFacing) || 0 : 0);
@@ -1227,7 +1185,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
             gl.uniform1i(uMarkerPass, 1);
             gl.uniform1i(uSkinned, 0);
             gl.uniform1i(uHasTex, 0);
-            // Billboard letters face the camera; otherwise spin icon/letter/beam around Z.
             let markerMvp = mvp;
             if (markerWantsBillboard()) {
                 markerMvp = multiply(mvp, letterBillboardMatrix(eye));
@@ -1260,7 +1217,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
         }
         if (bones && (showSkeleton || !showModel || shapes.length === 0)) {
             if (skeletonXray && showModel && shapes.length > 0) gl.disable(gl.DEPTH_TEST);
-            // Optional onion-skin ghost poses (previous keyframe in warm amber, next keyframe in cool cyan)
             if (ghostVao && ghostBuffer && (ghostPrevPos || ghostNextPos)) {
                 gl.disable(gl.DEPTH_TEST);
                 gl.bindVertexArray(ghostVao);
@@ -1421,7 +1377,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
         lastY = event.clientY;
         if (draggingBone && onBoneDrag) {
             if (grabBone >= 0) {
-                // Drag-to-pose: wait for a few pixels so a plain click still selects.
                 if (!grabMoved) {
                     if (Math.hypot(event.clientX - startX, event.clientY - startY) < 4) return;
                     grabMoved = true;
@@ -1438,7 +1393,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
             const forward = normalize(sub(camera.center, eye));
             const toPivot = sub(markerPivot, eye);
             const dist = Math.max(dot(toPivot, forward), 1);
-            // Pointer deltas are CSS pixels — use CSS height, not device-pixel canvas.height.
             const cssH = canvas.getBoundingClientRect().height || canvas.height;
             const unitsPerPixel = (2 * dist * Math.tan(Math.PI / 8)) / Math.max(cssH, 1);
             const shift = !!event.shiftKey;
@@ -1454,7 +1408,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
                     });
                 }
             } else if (shift) {
-                // Shift: lock Move to the ground plane (XY only).
                 let right = normalize(cross(forward, [0, 0, 1]));
                 let flatFwd = normalize([forward[0], forward[1], 0]);
                 if (!Number.isFinite(right[0])) right = [1, 0, 0];
@@ -1464,7 +1417,6 @@ export function mountMeshViewer(container, mesh, options = {}) {
                     markerOffsetYDelta: (dx * right[1] - dy * flatFwd[1]) * unitsPerPixel
                 });
             } else {
-                // Move in the view plane so the marker follows the cursor in 3D.
                 const { right, up } = viewAxes();
                 onMarkerEdit({
                     markerOffsetXDelta: (dx * right[0] - dy * up[0]) * unitsPerPixel,
@@ -1579,20 +1531,17 @@ export function mountMeshViewer(container, mesh, options = {}) {
             selectedBone = Number.isInteger(idx) ? idx : -1;
             draw();
         },
-        /** Grab handles (gold) and problem joints (red) drawn over the skeleton. */
         setBoneMarkers(handles, warnings) {
             handleBones = Array.isArray(handles) ? handles.slice() : [];
             warningBones = Array.isArray(warnings) ? warnings.slice() : [];
             draw();
         },
-        /** Camera right/up/forward in world space. */
         getViewBasis() {
             const eye = eyePosition(camera);
             const forward = normalize(sub(camera.center, eye));
             const { right, up } = viewAxes();
             return { right, up, forward };
         },
-        /** World point under the cursor on the camera-facing plane through `anchor`. */
         screenToWorldOnPlane(clientX, clientY, anchor) {
             const rect = canvas.getBoundingClientRect();
             const ndcX = ((clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
@@ -1797,13 +1746,11 @@ function uintArrayToB64(arr) {
 const MARKER_SCALE_MIN = 0.5;
 const MARKER_SCALE_MAX = 4;
 const MARKER_SCALE_DEFAULT = 1.5;
-/** Shaft length tip→tail (matches EspMarkerFactory tip-down chevron). */
 const ARROW_BASE_HEIGHT = 127;
 const ARROW_BASE_WIDTH = 38;
 const ARROW_BASE_THICKNESS = 12;
 const MARKER_GAP_DEFAULT = 32;
 
-/** Marker size scale. Legacy gap fractions under 0.5 become the default 1.5. */
 function normalizeMarkerScale(value) {
     const n = Number(value);
     if (!Number.isFinite(n) || n < MARKER_SCALE_MIN) return MARKER_SCALE_DEFAULT;
@@ -1831,7 +1778,6 @@ function normalizeServerMarkers(markers, legacy) {
     return out;
 }
 
-/** Match EspAttachFrame.FromEulerDegrees — intrinsic ZYX (yaw, pitch, roll). */
 function fromEulerDegrees(pitch, roll, yaw) {
     const px = (Number(pitch) || 0) * Math.PI / 180;
     const ry = (Number(roll) || 0) * Math.PI / 180;
@@ -1871,8 +1817,6 @@ function applyMarkerPose(positions, normals, rot, tx, ty, tz) {
 const BEAM_HEIGHT = 30000;
 
 function buildEspMarkerGeometry(kind, bounds, opts = {}) {
-    // Build at a local origin, then apply Euler + base placement + user offset.
-    // Viewer camera treats Z as up. Prefer the C# actor-space marker block when present.
     const server = opts.serverMarker;
     const meshW = Math.max(1, bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1]);
     const meshH = Math.max(1, bounds.max[2] - bounds.min[2]);
@@ -1909,13 +1853,11 @@ function buildEspMarkerGeometry(kind, bounds, opts = {}) {
         positions = geo.positions;
         indices = geo.indices;
     } else if (kind === 'letter') {
-        // Letter bottom sits at the local origin (matches C# node translation).
         const letterGeo = buildLetterTextGeometry(
             opts.markerText || '', 0, 0, 0, meshW, meshH, scale, opts.markerFont);
         positions = letterGeo.positions;
         indices = letterGeo.indices;
     } else {
-        // Icon — scaled copy of the item mesh (~1/3), sitting on the local origin.
         const icon = buildIconFromShapes(opts.shapes || [], 0, 0, 0);
         if (icon) {
             positions = icon.positions;
@@ -1946,10 +1888,8 @@ function buildEspMarkerGeometry(kind, bounds, opts = {}) {
         const letterH = 34 * scale;
         const midZ = (bounds.min[2] + bounds.max[2]) * 0.5;
         bx = midX; by = midY;
-        // Letter bottom at mid - h/2 whether or not Face Player is on (preview verts grow +Z).
         bz = midZ - letterH * 0.5 + gapDelta;
     } else {
-        // Arrow / icon fallback: tip or seat at top + gap.
         bx = midX; by = midY; bz = top + gap;
     }
     const rot = fromEulerDegrees(opts.markerRotPitch, opts.markerRotRoll, opts.markerRotYaw);
@@ -1990,7 +1930,6 @@ function buildIconFromShapes(shapes, cx, cy, anchorZ) {
 }
 
 const LETTER_STROKES = {
-    // 0: beveled oval + diagonal slash (distinct from O).
     '0': [
         [0.28, 0.9, 0.72, 0.9], [0.28, 0.9, 0.16, 0.78], [0.72, 0.9, 0.84, 0.78],
         [0.16, 0.78, 0.16, 0.22], [0.84, 0.78, 0.84, 0.22],
@@ -2020,7 +1959,6 @@ const LETTER_STROKES = {
         [0.84, 0.24, 0.84, 0.42], [0.84, 0.42, 0.7, 0.52], [0.18, 0.52, 0.7, 0.52]
     ],
     '7': [[0.15, 0.9, 0.85, 0.9], [0.85, 0.9, 0.4, 0.1]],
-    // 8: two symmetric beveled loops, pinched on both sides at the waist.
     '8': [
         [0.28, 0.9, 0.72, 0.9], [0.28, 0.9, 0.16, 0.78], [0.72, 0.9, 0.84, 0.78],
         [0.16, 0.78, 0.16, 0.62], [0.84, 0.78, 0.84, 0.62],
@@ -2035,7 +1973,6 @@ const LETTER_STROKES = {
         [0.18, 0.76, 0.18, 0.58], [0.18, 0.58, 0.32, 0.48], [0.32, 0.48, 0.82, 0.48]
     ],
     A: [[0.15, 0.1, 0.5, 0.9], [0.85, 0.1, 0.5, 0.9], [0.3, 0.4, 0.7, 0.4]],
-    // B: straight left spine, sharp corners, pinched waist, beveled bowls (≠ 8).
     B: [
         [0.16, 0.1, 0.16, 0.9],
         [0.16, 0.9, 0.62, 0.9], [0.62, 0.9, 0.76, 0.78], [0.76, 0.78, 0.76, 0.62],
@@ -2070,7 +2007,6 @@ const LETTER_STROKES = {
     L: [[0.2, 0.1, 0.2, 0.9], [0.2, 0.1, 0.85, 0.1]],
     M: [[0.15, 0.1, 0.15, 0.9], [0.15, 0.9, 0.5, 0.5], [0.5, 0.5, 0.85, 0.9], [0.85, 0.9, 0.85, 0.1]],
     N: [[0.2, 0.1, 0.2, 0.9], [0.2, 0.9, 0.8, 0.1], [0.8, 0.1, 0.8, 0.9]],
-    // O: beveled oval, no slash (distinct from 0).
     O: [
         [0.28, 0.9, 0.72, 0.9], [0.28, 0.9, 0.16, 0.78], [0.72, 0.9, 0.84, 0.78],
         [0.16, 0.78, 0.16, 0.22], [0.84, 0.78, 0.84, 0.22],
@@ -2164,7 +2100,6 @@ function buildLetterTextGeometry(text, cx, cy, baseZ, meshW, meshH, markerScale 
         const dx = xB - xA;
         const dz = zB - zA;
         const len = Math.hypot(dx, dz) || 1;
-        // Extend ends slightly so corner / curve joins close without notches.
         const cap = thick * 0.35;
         const ux = dx / len;
         const uz = dz / len;
@@ -2344,7 +2279,6 @@ function meshExtentOf(positions) {
     return Math.max(maxX - minX, maxY - minY, maxZ - minZ, 0);
 }
 
-/** PintSize-style flat chevron (tip down at tipZ, shaft +Z), matching EspMarkerFactory. */
 function buildArrow3dGeometry(cx, cy, tipZ, markerScale = MARKER_SCALE_DEFAULT) {
     const s = normalizeMarkerScale(markerScale);
     const headZ = tipZ + 35 * s;
@@ -2354,7 +2288,6 @@ function buildArrow3dGeometry(cx, cy, tipZ, markerScale = MARKER_SCALE_DEFAULT) 
     const shaftHalfX = 9 * s;
     const halfY = (ARROW_BASE_THICKNESS * 0.5) * s;
     const pos = [
-        // +Y face
         cx, cy + halfY, tipZ,
         cx + headHalfX, cy + halfY, headZ,
         cx + shaftHalfX, cy + halfY, neckZ,
@@ -2362,7 +2295,6 @@ function buildArrow3dGeometry(cx, cy, tipZ, markerScale = MARKER_SCALE_DEFAULT) 
         cx - shaftHalfX, cy + halfY, tailZ,
         cx - shaftHalfX, cy + halfY, neckZ,
         cx - headHalfX, cy + halfY, headZ,
-        // -Y face
         cx, cy - halfY, tipZ,
         cx + headHalfX, cy - halfY, headZ,
         cx + shaftHalfX, cy - halfY, neckZ,
@@ -2389,7 +2321,7 @@ function buildArrow3dGeometry(cx, cy, tipZ, markerScale = MARKER_SCALE_DEFAULT) 
     return { positions: new Float32Array(pos), indices: new Uint32Array(idx) };
 }
 
-const STROKE_JOIN_DOT = 0.8192; // cos(35°) — gentle curves stay one stroke
+const STROKE_JOIN_DOT = 0.8192;
 const STROKE_MIN_PART_FRAC = 0.12;
 const STROKE_MIN_VENDOR_FRAC = 0.05;
 const STROKE_OUTER_FRAC = 0.08;
@@ -2538,10 +2470,6 @@ function filterMainLineEdges(positions, raw, weld, partExtent, vendorExtent) {
     return result;
 }
 
-/**
- * Thin hard-edge strips on real mesh corners (box → 12, pyramid → 8).
- * Matches EspNifWriter outline geometry.
- */
 function buildHardEdgeStripGeometry(positions, indices, vendorExtent) {
     const vertCount = Math.floor(positions.length / 3);
     const triCount = Math.floor(indices.length / 3);
@@ -2668,7 +2596,6 @@ function buildBones(gl, bones, { dynamic = false } = {}) {
         }
     }
 
-    // Bones with no parent line (common for single-bone skeletons) get a short axis marker.
     let extent = 0;
     for (let i = 0; i < count; i++) {
         extent = Math.max(

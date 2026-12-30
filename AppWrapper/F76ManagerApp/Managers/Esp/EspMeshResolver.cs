@@ -57,10 +57,6 @@ namespace F76ManagerApp.Managers.Esp
             }
         }
 
-        /// <summary>
-        /// Pre-builds the mesh -> archive lookup map on a background thread so the first
-        /// ESP item click resolves its NIFs in O(1) without scanning every BA2.
-        /// </summary>
         public static void WarmUpAsync(string? dataPath = null)
         {
             if (Interlocked.CompareExchange(ref _warmingUp, 1, 0) != 0)
@@ -97,8 +93,6 @@ namespace F76ManagerApp.Managers.Esp
                 if (_meshToArchive != null && string.Equals(_meshIndexSignature, sig, StringComparison.Ordinal))
                     return _meshToArchive;
 
-                // Index all BA2 archives in parallel, then merge in priority order so higher-priority
-                // archives (newer Update Main / MeshesExtra) always win.
                 var perArchive = new IReadOnlyCollection<string>?[archives.Count];
                 Parallel.For(0, archives.Count, i =>
                 {
@@ -191,7 +185,6 @@ namespace F76ManagerApp.Managers.Esp
             string want = NormalizeMesh(meshPath);
             if (want.Length == 0) return false;
 
-            // Loose Data override (check disk before cache so user edits take effect)
             if (!string.IsNullOrWhiteSpace(_dataPath))
             {
                 string loose = Path.Combine(_dataPath, want.Replace('/', Path.DirectorySeparatorChar));
@@ -221,7 +214,6 @@ namespace F76ManagerApp.Managers.Esp
                 }
             }
 
-            // Fallback scan if an archive wasn't in the prebuilt map
             foreach (var archive in _meshArchives)
             {
                 if (BA2Utility.TryReadEntryBytes(archive, want, out bytes, allowUnlimited: true))
@@ -288,7 +280,6 @@ namespace F76ManagerApp.Managers.Esp
 
         public static byte[] ReadEntryUnlimited(string ba2Path, string entryPath)
         {
-            // Temporary raise: read via extract-to-temp when preview limit blocks.
             string temp = Path.Combine(Path.GetTempPath(), "f76esp_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(temp);
             try

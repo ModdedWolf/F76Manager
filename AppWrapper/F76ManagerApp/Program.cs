@@ -15,11 +15,6 @@ static class Program
     internal const string WebViewNoSandboxBrowserArgs =
         "--no-sandbox --disable-gpu --disable-features=RendererCodeIntegrity";
 
-    /// <summary>
-    /// True when this process was started so the first WebView2 CreateAsync
-    /// already includes --no-sandbox. A sandboxed browser that already failed
-    /// cannot pick that flag up later in the same process.
-    /// </summary>
     internal static bool WebViewNoSandbox { get; private set; }
 
     [DllImport("user32.dll")]
@@ -37,17 +32,27 @@ static class Program
         WebViewNoSandbox = args.Any(a =>
             string.Equals(a, WebViewNoSandboxArg, StringComparison.OrdinalIgnoreCase));
 
+        string? link = args.FirstOrDefault(a => a.StartsWith("nxm://", StringComparison.OrdinalIgnoreCase));
+        if (Managers.NxmProxy.IsOtherGameLink(link) && Managers.NxmProxy.TryForward(link!)) return;
+
+        bool forPhone = args.Any(a => string.Equals(a, "--phone", StringComparison.OrdinalIgnoreCase));
+
         const string appName = "F76ManagerApp-SingleInstance-Mutex";
         bool createdNew;
 
         _mutex = new Mutex(true, appName, out createdNew);
+
+        if (!createdNew && forPhone)
+        {
+            Environment.ExitCode = Form1.PhoneExitOtherInstance;
+            return;
+        }
 
         if (!createdNew)
         {
             string message = args.Length > 0 && args[0].StartsWith("nxm://", StringComparison.OrdinalIgnoreCase)
                 ? args[0]
                 : "SHOW";
-            // Prefer an nxm link that is not the sandbox flag.
             foreach (var a in args)
             {
                 if (a.StartsWith("nxm://", StringComparison.OrdinalIgnoreCase))
@@ -109,6 +114,16 @@ static class Program
             ReleaseSingleInstanceMutex();
         };
 
+        Form1.RememberExeForPhone();
+        if (forPhone)
+        {
+            var hidden = new Form1();
+            hidden.FormClosed += (_, _) => Application.ExitThread();
+            hidden.StartForPhone();
+            Application.Run();
+            return;
+        }
+
         var webViewEnvironment = BeginPrewarmWebViewEnvironment();
         StartupTrace.Mark("Main: WebView2 environment prewarm started");
         var form = new Form1(webViewEnvironment);
@@ -125,10 +140,6 @@ static class Program
         Application.Run(form);
     }
 
-    /// <summary>
-    /// Drop the single-instance lock so a relaunched copy can start before
-    /// this process has fully exited.
-    /// </summary>
     internal static void ReleaseSingleInstanceMutex()
     {
         try

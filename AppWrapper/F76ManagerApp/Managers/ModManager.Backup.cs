@@ -83,9 +83,6 @@ public partial class ModManager
         return wanted;
     }
 
-    /// <summary>
-    /// Metadata keys for the wanted list keys, resolved the same way the mod list resolves them.
-    /// </summary>
     private HashSet<string> ResolveExportMetadataKeys(Dictionary<string, ModMetadata> metadata, HashSet<string> wanted)
     {
         var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -321,10 +318,6 @@ public partial class ModManager
             .ToList();
     }
 
-    /// <param name="preferIncoming">
-    /// Incoming details and Nexus linkage replace existing values; existing entries keep their
-    /// enabled state and load order because those describe where the files are on this machine.
-    /// </param>
     public void MergeMetadataSubset(Dictionary<string, ModMetadata> incoming, bool preferIncoming = false)
     {
         if (incoming == null || incoming.Count == 0) return;
@@ -365,6 +358,8 @@ public partial class ModManager
             result.NexusFileId = incoming.NexusFileId;
             result.NexusFileVersion = incoming.NexusFileVersion ?? "";
             result.NexusFileUploaded = incoming.NexusFileUploaded;
+        if (!string.IsNullOrWhiteSpace(incoming.NexusPageName))
+            result.NexusPageName = incoming.NexusPageName;
         }
 
         result.IsEnabled = existing.IsEnabled;
@@ -383,7 +378,6 @@ public partial class ModManager
         {
             string fn = Path.GetFileName(normalizedKey.Substring("Disabled/GameRoot/".Length));
             if (string.IsNullOrEmpty(fn)) return null;
-            // Mirror the real Disabled Mods layout (see GetDisabledGameRootFilePath).
             return IsGameRootInjectorName(fn) ? $"Disabled Mods/{fn}" : $"Disabled Mods/GameRoot/{fn}";
         }
 

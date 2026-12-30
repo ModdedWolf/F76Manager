@@ -5,10 +5,8 @@ using Xform = F76ManagerApp.Managers.Esp.EspAttachFrame.Xform;
 
 namespace F76ManagerApp.Managers.Esp
 {
-    /// <summary>Reading other tools' meshes, and writing their markers into ours.</summary>
     public static partial class EspNifWriter
     {
-        // FO76 stores shader options as CRC32 hashes of their names.
         private const uint ZBufferTestFlag = 1740048692;
         private const uint ZBufferWriteFlag = 3166356979;
         private const uint UseFalloffFlag = 3980660124;
@@ -47,11 +45,9 @@ namespace F76ManagerApp.Managers.Esp
             public bool DepthTest, Falloff;
         }
 
-        /// <summary>An imported shape with the shader it should be written with.</summary>
         public sealed class MarkerShape
         {
             public EspImportedShape Source { get; init; } = new();
-            /// <summary>Material the shape points at. Ignored when <see cref="Inline"/> is set.</summary>
             public string Material { get; init; } = "";
             public byte[]? Inline { get; init; }
         }
@@ -83,7 +79,7 @@ namespace F76ManagerApp.Managers.Esp
         private static void WritePose(byte[] block, in Xform x)
         {
             if (!TrySkipObjectNetPrefixToController(block, out int p)) return;
-            p += 8; // controller + flags
+            p += 8;
             float[] values = EspModReader.ToPose(x);
             for (int i = 0; i < values.Length; i++)
                 BitConverter.TryWriteBytes(block.AsSpan(p + i * 4, 4), values[i]);
@@ -92,14 +88,12 @@ namespace F76ManagerApp.Managers.Esp
         internal static int ControllerOf(byte[] block) =>
             TrySkipObjectNetPrefixToController(block, out int p) ? BitConverter.ToInt32(block, p) : -1;
 
-        /// <summary>How long a spinning node takes for one turn around Z, or our own speed if that is unclear.</summary>
         internal static float ReadSpinSeconds(NifFile nif, int node)
         {
             try
             {
                 int controller = ControllerOf(nif.Blocks[node]);
                 if (nif.TypeOf(controller) != "NiTransformController") return MarkerSpinSeconds;
-                // next i32, flags u16, frequency/phase/start/stop f32, target i32, interpolator i32
                 float frequency = BitConverter.ToSingle(nif.Blocks[controller], 6);
                 int interpolator = BitConverter.ToInt32(nif.Blocks[controller], 26);
                 if (nif.TypeOf(interpolator) != "NiTransformInterpolator") return MarkerSpinSeconds;
@@ -129,7 +123,7 @@ namespace F76ManagerApp.Managers.Esp
                     p += keys * size;
                 }
             }
-            catch (ArgumentException) { } // the block is shorter than expected
+            catch (ArgumentException) { }
             return MarkerSpinSeconds;
         }
 
@@ -155,7 +149,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>Copy a block without its name, extra data and controller.</summary>
         internal static byte[] DetachBlock(byte[] block)
         {
             if (!TrySkipObjectNetPrefixToController(block, out int controller)) return block;
@@ -166,7 +159,6 @@ namespace F76ManagerApp.Managers.Esp
             return copy;
         }
 
-        /// <summary>Copy a shape so it no longer points at anything in its old file.</summary>
         internal static bool TryDetachShape(NifFile nif, int index, out byte[] shape, out byte[]? alpha)
         {
             shape = Array.Empty<byte>();
@@ -185,7 +177,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>Color and depth of an effect shader that carries its settings in the mesh.</summary>
         internal static bool TryReadInlineEffect(byte[] block, out InlineEffect effect)
         {
             effect = default;
@@ -202,10 +193,10 @@ namespace F76ManagerApp.Managers.Esp
                 if (flag == ZBufferTestFlag) effect.DepthTest = true;
                 if (flag == UseFalloffFlag) effect.Falloff = true;
             }
-            p += 16; // UV offset + scale
+            p += 16;
             int texture = BitConverter.ToInt32(block, p);
             if (texture is < 0 or > 1024) return false;
-            p += 4 + texture + 4 + 16 + 4; // path, clamp bytes, falloff, refraction power
+            p += 4 + texture + 4 + 16 + 4;
             if (p + 20 > block.Length) return false;
             effect.ColorOffset = p;
             effect.R = BitConverter.ToSingle(block, p);
@@ -216,7 +207,6 @@ namespace F76ManagerApp.Managers.Esp
             return float.IsFinite(effect.R + effect.G + effect.B + effect.Alpha + effect.Scale);
         }
 
-        /// <summary>Recolor an in-mesh effect shader, keeping how bright it was.</summary>
         internal static byte[] RetintInlineEffect(
             byte[] block, (float R, float G, float B)? color, bool? throughWalls,
             float? alpha = null, float? strength = null)
@@ -258,11 +248,9 @@ namespace F76ManagerApp.Managers.Esp
             return rebuilt.ToArray();
         }
 
-        /// <summary>Preview geometry of an imported marker shape.</summary>
         internal static bool TryReadImportedTriangles(EspImportedShape shape, out float[] positions, out uint[] indices) =>
             TryReadShapeTriangles(shape.Block, 155, out positions, out indices);
 
-        /// <summary>Put another mod's glow and markers back under the root, one node per marker.</summary>
         private static bool TryAppendImportedMarkers(
             List<byte[]> blocks, List<ushort> raw, List<string> types, List<string> strings,
             EspImportedMesh mesh, IReadOnlyList<List<MarkerShape>> groups, IReadOnlyList<MarkerShape> glow,
@@ -359,10 +347,6 @@ namespace F76ManagerApp.Managers.Esp
             return added;
         }
 
-        /// <summary>
-        /// Some tools leave the old size on shaders they shrank to a material name.
-        /// The game reads those fine, so correct the sizes instead of giving up.
-        /// </summary>
         private static bool TryFixShaderSizes(
             byte[] file, int start, string[] types, ushort[] raw, string[] strings, int[] sizes, int[] offsets)
         {

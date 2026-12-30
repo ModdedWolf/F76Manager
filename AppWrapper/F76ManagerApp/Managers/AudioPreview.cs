@@ -4,11 +4,6 @@ using WmaDecoder;
 
 namespace F76ManagerApp.Managers
 {
-    /// <summary>
-    /// Builds playable audio for the bundle preview pane. MP3/WAV/OGG/FLAC
-    /// are passed through for WebView2 to play natively; XWM and FUZ are
-    /// decoded to WAV by the managed WmaDecoder (no external tools needed).
-    /// </summary>
     public static class AudioPreview
     {
         public sealed class Result
@@ -99,7 +94,6 @@ namespace F76ManagerApp.Managers
 
         private static string DetectOggCodec(byte[] bytes)
         {
-            // OpusHead / Vorbis identification headers live in the first packets.
             int limit = Math.Min(bytes.Length, 4096);
             for (int i = 0; i + 8 <= limit; i++)
             {
@@ -117,9 +111,6 @@ namespace F76ManagerApp.Managers
             double duration = 0;
             try
             {
-                // "fLaC" + metadata block header (4) + STREAMINFO (34 bytes):
-                // sample rate is 20 bits at STREAMINFO+10, channels 3 bits
-                // after it, total samples the low 36 bits at STREAMINFO+13.
                 if (bytes.Length >= 42 && bytes[0] == (byte)'f' && bytes[1] == (byte)'L' &&
                     bytes[2] == (byte)'a' && bytes[3] == (byte)'C')
                 {
@@ -130,7 +121,7 @@ namespace F76ManagerApp.Managers
                     if (sampleRate > 0 && totalSamples > 0) duration = (double)totalSamples / sampleRate;
                 }
             }
-            catch { /* metadata is best-effort only */ }
+            catch {  }
             return PassThrough(bytes, "audio/flac", "FLAC", sampleRate, channels, duration);
         }
 
@@ -167,7 +158,7 @@ namespace F76ManagerApp.Managers
                     }
                 }
             }
-            catch { /* fall through to the tag check below */ }
+            catch {  }
 
             if (tag == 1 || tag == 3)
             {

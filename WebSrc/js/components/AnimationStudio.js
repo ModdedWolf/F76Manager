@@ -125,9 +125,6 @@ function renderSwitch(id, label, checked, disabled = false, tip = '') {
     `;
 }
 
-/**
- * Full-page 3D Animation Maker & Replacer integrated directly into BA2 Studio's native layout.
- */
 export class AnimationStudio {
     constructor(manager) {
         this.manager = manager;
@@ -136,9 +133,9 @@ export class AnimationStudio {
     }
 
     resetState() {
-        this.view = 'picker'; // 'picker' | 'studio'
-        this.tab = 'replace'; // 'replace' | 'make'
-        this.replaceKind = 'game'; // 'game' | 'file' | 'tweak'
+        this.view = 'picker';
+        this.tab = 'replace';
+        this.replaceKind = 'game';
         this.openedFromWorkspace = false;
         this.workspaceArchiveKey = '';
         this.workspaceArchiveRef = '';
@@ -197,7 +194,7 @@ export class AnimationStudio {
         this.makeRaf = 0;
 
         this.rig = null;
-        this.poseMode = 'move'; // 'move' (drag-to-pose) | 'rotate' (turn selected joint)
+        this.poseMode = 'move';
         this.lockFeet = true;
         this.naturalLimits = true;
         this.handSide = 'both';
@@ -226,7 +223,6 @@ export class AnimationStudio {
         window.chrome?.webview?.postMessage(msg);
     }
 
-    /** Prepares studio state before BundleManager renders the full page. */
     prepareOpen({ entryPath = '', tab = 'replace', fromWorkspace = false } = {}) {
         this.disposeView();
         this.resetState();
@@ -280,7 +276,6 @@ export class AnimationStudio {
         }
     }
 
-    /** Renders the full-page view inside #content-area[data-active-section="bundle"]. */
     renderPage() {
         return `
             <div class="mods-page anim-studio-page animate-fade" id="${PAGE_ID}">
@@ -538,10 +533,6 @@ export class AnimationStudio {
         if (window.lucide) window.lucide.createIcons();
     }
 
-    // =========================================================================
-    // VIEW A: Game Animation Grabber
-    // =========================================================================
-
     renderPickerHtml() {
         const actorItems = [
             { id: 'all', label: tr('anim_studio_all_actors', 'All Characters & Creatures'), count: this.actors.reduce((a, b) => a + b.count, 0) },
@@ -719,10 +710,6 @@ export class AnimationStudio {
             vanillaOnly: this.vanillaOnly
         });
     }
-
-    // =========================================================================
-    // VIEW B: Full-Page 3D Animation Studio
-    // =========================================================================
 
     renderStudioHtml() {
         if (this.targetLoading) {
@@ -1085,10 +1072,6 @@ export class AnimationStudio {
         if (window.lucide) window.lucide.createIcons();
     }
 
-    // =========================================================================
-    // REPLACE TAB
-    // =========================================================================
-
     renderReplaceTabHtml() {
         return `
             <div class="anim-replace-pane">
@@ -1362,10 +1345,6 @@ export class AnimationStudio {
         this.updateStageBadge();
     }
 
-    // =========================================================================
-    // MAKE ANIMATION TAB (Frame-by-Frame Timeline, Undo/Redo, Keyframing, Posing)
-    // =========================================================================
-
     getTotalFrames() {
         return Math.max(1, Math.round(this.makeDuration * this.makeFps));
     }
@@ -1505,7 +1484,6 @@ export class AnimationStudio {
         }
     }
 
-    /** Keyframes around `time` and the eased blend between them, matching playback and export. */
     segmentAtTime(time) {
         if (!this.keyframes.length) return null;
         const kfs = this.keyframes.slice().sort((a, b) => a.time - b.time);
@@ -1675,7 +1653,6 @@ export class AnimationStudio {
                 }
             }
         }
-        // Also flip center/spine yaw & roll for natural symmetry
         for (const p of parts) {
             if (p.mirrorBone < 0 && !handled.has(p.primaryBone)) {
                 const c = this.workingPose.get(p.primaryBone);
@@ -1725,7 +1702,6 @@ export class AnimationStudio {
         const lastRedo = this.redoStack[this.redoStack.length - 1];
         const playheadPct = totalFrames > 0 ? (this.makeFrame / totalFrames) * 100 : 0;
 
-        // Ruler ticks (aim for ~6-9 readable markers)
         const stepCandidates = [5, 10, 15, 30, 60];
         const tickStep = stepCandidates.find(s => totalFrames / s <= 10) || 60;
         const ticks = [];
@@ -1958,7 +1934,6 @@ export class AnimationStudio {
             this.post({ type: 'ANIM_STUDIO_LOAD_PROJECT', requestId: this.projectLoadRequestId });
         });
 
-        // Frame stepping controls
         body.querySelector('#anim-step-first')?.addEventListener('click', () => this.goToFrame(0));
         body.querySelector('#anim-step-prev-kf')?.addEventListener('click', () => this.jumpToAdjacentKeyframe(-1));
         body.querySelector('#anim-step-prev')?.addEventListener('click', () => this.stepFrame(-1));
@@ -1978,7 +1953,6 @@ export class AnimationStudio {
             });
         });
 
-        // Interactive dopesheet timeline scrubbing & keyframe diamond dragging
         const lane = body.querySelector('#anim-track-lane');
         if (lane) {
             const frameFromClientX = (clientX) => {
@@ -2202,10 +2176,6 @@ export class AnimationStudio {
         });
     }
 
-    // =========================================================================
-    // Beginner posing: drag-to-pose, quick poses, hand presets, pose check
-    // =========================================================================
-
     libraryLabel(id) {
         const labels = {
             relaxed: 'Arms Down', tpose: 'T-Pose', hips: 'Hands on Hips', crossed: 'Arms Crossed',
@@ -2282,7 +2252,6 @@ export class AnimationStudio {
             </ul>`;
     }
 
-    /** Re-checks the pose on screen, marks problem joints red and grab handles gold. */
     updatePoseCheck() {
         if (!this.viewer) return;
         if (!this.rig || this.tab !== 'make' || this.makePlaying || this.view !== 'studio') {
@@ -2305,7 +2274,6 @@ export class AnimationStudio {
         }
     }
 
-    /** Puts a whole new pose on the current frame (keyframes it when Auto-Key is on). */
     setWorkingPose(next) {
         if (this._pendingUndo) this._pendingUndo.dirty = true;
         this.makePlaying = false;
@@ -2403,10 +2371,6 @@ export class AnimationStudio {
         this.syncStudioPanel();
     }
 
-    // =========================================================================
-    // Frame-by-frame strip
-    // =========================================================================
-
     scheduleFilmstrip() {
         if (this.tab !== 'make' || this.view !== 'studio') return;
         clearTimeout(this._filmTimer);
@@ -2441,7 +2405,6 @@ export class AnimationStudio {
             track.innerHTML = cells.join('');
         }
 
-        // Which bones to draw: the body, without fingers and helper nodes.
         const fingerBones = new Set();
         if (this.rig) ['l', 'r'].forEach(s => (this.rig.fingers[s] || []).forEach(fg => fg.bones.forEach(b => fingerBones.add(b))));
         const drawSet = new Set((this.rig ? this.rig.bodyBones : [...Array(count).keys()]).filter(b => b !== 0 && !fingerBones.has(b)));
@@ -2687,10 +2650,6 @@ export class AnimationStudio {
         this.viewer.setLivePose(this._fkWorldPos, this._fkWorldMat);
     }
 
-    // =========================================================================
-    // Playback Transport Sync
-    // =========================================================================
-
     togglePlayback() {
         if (this.tab === 'make') {
             this.makePlaying = !this.makePlaying;
@@ -2754,10 +2713,6 @@ export class AnimationStudio {
             ? `F${this.makeFrame}/${this.getTotalFrames()} · ${fmtSec(cur)}`
             : `${fmtSec(cur)} / ${fmtSec(dur)}`;
     }
-
-    // =========================================================================
-    // Apply / Export
-    // =========================================================================
 
     canApply() {
         if (this.applying || !this.target || !this.target.isTagfile) return false;
@@ -2879,10 +2834,6 @@ export class AnimationStudio {
             keyframes: mode === 'make' ? this.serializeKeyframes() : []
         });
     }
-
-    // =========================================================================
-    // Host IPC Message Handler
-    // =========================================================================
 
     handleMessage(data) {
         if (!this.page) return;

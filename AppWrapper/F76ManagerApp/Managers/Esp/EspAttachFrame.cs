@@ -6,11 +6,6 @@ using System.Text;
 
 namespace F76ManagerApp.Managers.Esp
 {
-    /// <summary>
-    /// Resolves a modular robot part's root transform in actor/skeleton space by
-    /// chaining BSConnectPoint Parents/Children across the skeleton and sibling parts.
-    /// Full-body creatures have no connect points → identity frame.
-    /// </summary>
     public static class EspAttachFrame
     {
         public struct Xform
@@ -34,21 +29,12 @@ namespace F76ManagerApp.Managers.Esp
 
         public delegate bool MeshLoader(string path, out byte[] bytes);
 
-        /// <summary>
-        /// Structural Assaultron parts needed to bridge head → torso → skeleton even
-        /// when those meshes are not ESP'd.
-        /// </summary>
         private static readonly string[] AssaultronBridgeParts =
         {
             "meshes/actors/robot/parts/torsoassaultron.nif",
             "meshes/actors/robot/parts/legsassaultron.nif"
         };
 
-        /// <summary>
-        /// Try to resolve <paramref name="partPath"/>'s root into actor space.
-        /// Returns identity (and true) when the part has no child connect point.
-        /// Returns false when it has a C-* point that cannot be chained.
-        /// </summary>
         public static bool TryResolve(
             string partPath,
             byte[] partNif,
@@ -72,9 +58,6 @@ namespace F76ManagerApp.Managers.Esp
                 return false;
             }
 
-            // Only modular actor part trees (robots under meshes/actors/.../parts/)
-            // attach via C-* as the part root. Outfit armor C-/P- points are for
-            // accessories and must not reorient the whole mesh.
             string normPath = Normalize(partPath);
             bool modularPart =
                 normPath.StartsWith("meshes/actors/", StringComparison.OrdinalIgnoreCase) &&
@@ -87,9 +70,8 @@ namespace F76ManagerApp.Managers.Esp
                 return true;
             }
 
-            // Prefer the primary body attach (C-Head, C-BotCore, C-BotLegs, C-Arm*).
             string childName = PickPrimaryChild(childNames);
-            string parentName = "P-" + childName.Substring(2); // C-Head → P-Head
+            string parentName = "P-" + childName.Substring(2);
 
             var cache = new Dictionary<string, Xform>(StringComparer.OrdinalIgnoreCase);
             var loading = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -129,7 +111,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>Transform a point by an Xform.</summary>
         public static void TransformPoint(in Xform m, float x, float y, float z,
             out float ox, out float oy, out float oz)
         {
@@ -178,7 +159,6 @@ namespace F76ManagerApp.Managers.Esp
         public static Xform FromQuatTransScale(float qw, float qx, float qy, float qz,
             float tx, float ty, float tz, float scale)
         {
-            // Normalize quaternion.
             float len = MathF.Sqrt(qw * qw + qx * qx + qy * qy + qz * qz);
             if (len < 1e-8f) { qw = 1; qx = qy = qz = 0; }
             else { qw /= len; qx /= len; qy /= len; qz /= len; }
@@ -207,7 +187,6 @@ namespace F76ManagerApp.Managers.Esp
             float px = pitch * MathF.PI / 180f;
             float ry = roll * MathF.PI / 180f;
             float yz = yaw * MathF.PI / 180f;
-            // Intrinsic ZYX (yaw, pitch, roll) matching common editor order.
             float cy = MathF.Cos(yz), sy = MathF.Sin(yz);
             float cp = MathF.Cos(px), sp = MathF.Sin(px);
             float cr = MathF.Cos(ry), sr = MathF.Sin(ry);
@@ -226,24 +205,14 @@ namespace F76ManagerApp.Managers.Esp
             };
         }
 
-        /// <summary>
-        /// Dot of the Xform's local +Z with world +Z. 1 = upright.
-        /// </summary>
         public static float UpDotWorldZ(in Xform m)
         {
-            // Column 2 (local Z axis in world): (R2, R5, R8) for row-major R * v
-            // Our layout stores rows: R0 R1 R2 / R3 R4 R5 / R6 R7 R8
-            // local +Z maps to (R2, R5, R8).
             float x = m.R2, y = m.R5, z = m.R8;
             float len = MathF.Sqrt(x * x + y * y + z * z);
             if (len < 1e-8f) return 0;
             return z / len;
         }
 
-        /// <summary>
-        /// Highest actor-space Z of an axis-aligned local box after applying <paramref name="frame"/>.
-        /// Needed because modular part roots are rotated — local +Z is not world up.
-        /// </summary>
         public static float MaxCornerZ(in Xform frame,
             float minX, float minY, float minZ, float maxX, float maxY, float maxZ)
         {
@@ -261,9 +230,6 @@ namespace F76ManagerApp.Managers.Esp
             return best;
         }
 
-        /// <summary>
-        /// Lowest actor-space Z of an axis-aligned local box after applying <paramref name="frame"/>.
-        /// </summary>
         public static float MinCornerZ(in Xform frame,
             float minX, float minY, float minZ, float maxX, float maxY, float maxZ)
         {
@@ -304,7 +270,6 @@ namespace F76ManagerApp.Managers.Esp
                 if (!TryFindParentConnect(hostParsed, parentName, out var boneName, out var localCp))
                     continue;
 
-                // Host root in actor space (skeleton = identity root; other parts recurse).
                 if (!TryGetPartRootInActor(hostPath, hostBytes, searchPaths, nifCache, partRootCache, loading, loadMesh,
                         out var hostRoot, out warning))
                     return false;
@@ -315,7 +280,6 @@ namespace F76ManagerApp.Managers.Esp
                     return false;
                 }
 
-                // Child root aligns so its C-point (identity on root) matches the P-point.
                 childRootInActor = Mul(Mul(hostRoot, boneLocal), localCp);
                 return true;
             }
@@ -340,7 +304,6 @@ namespace F76ManagerApp.Managers.Esp
             if (partRootCache.TryGetValue(key, out root))
                 return true;
 
-            // Skeleton (or any mesh with Parents but no Children body attach) sits at identity.
             if (key.Contains("/characterassets/skeleton", StringComparison.OrdinalIgnoreCase) ||
                 key.EndsWith("/skeleton.nif", StringComparison.OrdinalIgnoreCase) ||
                 key.EndsWith("/skeletonref.nif", StringComparison.OrdinalIgnoreCase))
@@ -450,8 +413,6 @@ namespace F76ManagerApp.Managers.Esp
             {
                 if (!IsType(nif, i, "BSConnectPoint::Children")) continue;
                 byte[] block = nif.Blocks[i];
-                // FO76 Children: name i32 + u8 flag + num u32 + SizedString[num]
-                // (Parents omit the flag). Also try name+num and name+next+num.
                 if (TryReadChildNamesAt(block, 5, names)) continue;
                 if (TryReadChildNamesAt(block, 4, names)) continue;
                 if (TryReadChildNamesAt(block, 8, names)) continue;
@@ -489,7 +450,6 @@ namespace F76ManagerApp.Managers.Esp
                 if (!IsType(nif, i, "BSConnectPoint::Parents")) continue;
                 byte[] block = nif.Blocks[i];
                 if (block.Length < 12) continue;
-                // Try name+num and name+next+num layouts.
                 if (TryFindParentAt(block, 4, parentName, out boneName, out local))
                     return true;
                 if (TryFindParentAt(block, 8, parentName, out boneName, out local))
@@ -613,8 +573,8 @@ namespace F76ManagerApp.Managers.Esp
             long need = (long)p + extraCount * 4L + 4 + 4 + 12 + 36 + 4;
             if (need > node.Length) return false;
             p += (int)extraCount * 4;
-            p += 4; // controller
-            p += 4; // flags
+            p += 4;
+            p += 4;
             float tx = BitConverter.ToSingle(node, p);
             float ty = BitConverter.ToSingle(node, p + 4);
             float tz = BitConverter.ToSingle(node, p + 8);
@@ -651,7 +611,7 @@ namespace F76ManagerApp.Managers.Esp
             long need = (long)p + extraCount * 4L + 4 + 4 + 12 + 36 + 4 + 4 + 4;
             if (need > nodeBlock.Length) return false;
             p += (int)extraCount * 4;
-            p += 4 + 4 + 12 + 36 + 4 + 4; // controller, flags, t, r, s, collision
+            p += 4 + 4 + 12 + 36 + 4 + 4;
             if (p + 4 > nodeBlock.Length) return false;
             childCount = BitConverter.ToUInt32(nodeBlock, p);
             childrenStart = p + 4;

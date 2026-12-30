@@ -51,7 +51,6 @@ namespace F76ManagerApp.Managers
             }
         }
 
-        /// <summary>Saves a FOV the player picked, up or down, adding the line when Custom.ini lacks it, and keeps the Prefs camera values in step with it.</summary>
         public void SaveCustomFov(string key, string value, string overrideDocsPath = null, string overridePrefix = null)
         {
             UpdateBothInis("Display", key, value, overrideDocsPath, onlyCustom: true, overridePrefix: overridePrefix);

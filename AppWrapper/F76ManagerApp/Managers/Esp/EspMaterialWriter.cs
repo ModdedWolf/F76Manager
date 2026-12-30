@@ -7,38 +7,22 @@ using System.Text;
 
 namespace F76ManagerApp.Managers.Esp
 {
-    /// <summary>
-    /// Fallout 76 material helpers for ESP. Through-walls uses a version-20 BGEM
-    /// (no glass block). Bright/tint paths still patch original materials in place.
-    /// </summary>
     public static class EspMaterialWriter
     {
-        /// <summary>Version 20 stops before the FO76 glass-texture block that crashes handmade files.</summary>
         public const uint GlowBgemVersion = 20;
 
-        // Shared header layout (after sig+version): tileFlags(4) + UV(16) + alpha(4)
-        // + alphaBlend(1) + src(4) + dst(4) + alphaTestRef(1) + alphaTest(1)
-        // then zBufferWrite / zBufferTest.
         public const int ZBufferWriteOffset = 43;
         public const int ZBufferTestOffset = 44;
 
-        /// <summary>
-        /// Solid white albedo from SeventySix - Textures01. Outline lines sample
-        /// this so the chosen color is uniform (vendor UVs on the glass template
-        /// produced yellow/red speckles).
-        /// </summary>
         public const string FlatWhiteDiffuse = "shared/flatwhite01_d.dds";
 
-        /// <summary>Animated scan lines the game puts on its own holograms.</summary>
         public const string HologramDiffuse = "effects/energy/scanlines_4x4.dds";
 
-        /// <summary>Brightness of the game's hologram at strength 1.</summary>
         public const float HologramColorScale = 1.7f;
 
         public static bool IsHologramDiffuse(string? path) =>
             string.Equals(NormalizeMaterialTexture(path ?? ""), HologramDiffuse, StringComparison.OrdinalIgnoreCase);
 
-        /// <summary>A few vanilla materials ship as Material Editor JSON, not compiled BGSM/BGEM.</summary>
         public const string JsonMaterialError = "Material is Material Editor JSON, not a compiled BGSM/BGEM; left untinted.";
 
         public static bool IsJsonMaterial(byte[] source)
@@ -60,10 +44,6 @@ namespace F76ManagerApp.Managers.Esp
             public float ColorScale { get; set; } = 1.2f;
             public bool ThroughWalls { get; set; } = true;
             public bool Falloff { get; set; } = false;
-            /// <summary>
-            /// RGB falloff tints by view angle. Leave off for a clear-center rim —
-            /// that needs opacity falloff alone.
-            /// </summary>
             public bool FalloffColor { get; set; } = false;
             public float FalloffStartAngle { get; set; } = 0.1f;
             public float FalloffStopAngle { get; set; } = 0.7f;
@@ -71,34 +51,13 @@ namespace F76ManagerApp.Managers.Esp
             public float FalloffStopOpacity { get; set; } = 0f;
             public string? DiffusePath { get; set; }
             public bool TwoSided { get; set; } = true;
-            /// <summary>
-            /// Keep the white glass template texture and refuse the vendor's own
-            /// photos. An empty base slot does not draw in the effect shader.
-            /// </summary>
             public bool FlatColor { get; set; } = false;
-            /// <summary>
-            /// Outline mesh copies: keep only the albedo. Cubemap / normal / glass
-            /// maps from the weapons-rack template wash the whole view red.
-            /// </summary>
             public bool DiffuseOnly { get; set; } = false;
-            /// <summary>
-            /// Destination blend One (additive). Vendor outline BGEMs use this so
-            /// falloff edges glow without a flat alpha sheet.
-            /// </summary>
             public bool Additive { get; set; } = false;
-            /// <summary>UV tiling scale written to uScale / vScale in the BGEM header.</summary>
             public float UvScale { get; set; } = 1f;
-            /// <summary>Write to the depth buffer (kept off for through-walls and overlays; on for opaque replacements).</summary>
             public bool ZBufferWrite { get; set; } = false;
         }
 
-        /// <summary>
-        /// Clone <paramref name="source"/>, optionally clear depth write/test for
-        /// through-walls, and tint base/emittance color when the versioned walk
-        /// consumes the whole file. A BGSM with emittance off grows by 12 bytes
-        /// so the color can be written. Succeeds when either the depth patch or
-        /// the color tint applies.
-        /// </summary>
         public static bool TryPrepareOriginal(
             byte[] source,
             float r, float g, float b, float strength,
@@ -137,9 +96,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Set zBufferWrite and zBufferTest to 0 when both bytes are already 0 or 1.
-        /// </summary>
         public static bool TryClearDepthBuffers(byte[] data)
         {
             if (data == null || data.Length <= ZBufferTestOffset) return false;
@@ -198,29 +154,21 @@ namespace F76ManagerApp.Managers.Esp
         private static bool TryWalkSharedHeader(byte[] data, uint version, ref int p, out string? error)
         {
             error = null;
-            // tileFlags + UV offsets/scales + alpha
             if (!Need(data, ref p, 4 + 16 + 4, out error)) return false;
-            // alphaBlend + src + dst
             if (!Need(data, ref p, 1 + 4 + 4, out error)) return false;
-            // alphaTestRef, alphaTest, zWrite, zTest
             if (!Need(data, ref p, 4, out error)) return false;
-            // SSR, wet SSR
             if (!Need(data, ref p, 2, out error)) return false;
-            // decal, twoSided, decalNoFade, nonOccluder
             if (!Need(data, ref p, 4, out error)) return false;
-            // refraction, refractionFalloff, refractionPower
             if (!Need(data, ref p, 2 + 4, out error)) return false;
-            // environmentMapping (FO4/FO76 nifskope layout)
             if (!Need(data, ref p, 1, out error)) return false;
             if (version < 10)
             {
-                if (!Need(data, ref p, 4, out error)) return false; // env mask scale
+                if (!Need(data, ref p, 4, out error)) return false;
             }
-            // grayscaleToPaletteColor
             if (!Need(data, ref p, 1, out error)) return false;
             if (version >= 6)
             {
-                if (!Need(data, ref p, 1, out error)) return false; // maskWrites
+                if (!Need(data, ref p, 1, out error)) return false;
             }
             return true;
         }
@@ -230,68 +178,62 @@ namespace F76ManagerApp.Managers.Esp
             float r, float g, float b, out string? error)
         {
             error = null;
-            // nifskope: 8 textures when ver >= 10, else 5. FO76 is always >= 20.
             int texCount = version >= 10 ? 8 : 5;
             for (int i = 0; i < texCount; i++)
             {
                 if (!SkipString(data, ref p, out error)) return false;
             }
 
-            // FO76 glass block sits after textures and before the effect env flags.
             if (version >= 21)
             {
-                if (!SkipString(data, ref p, out error)) return false; // roughness/scratch
-                if (!SkipString(data, ref p, out error)) return false; // dirt overlay
+                if (!SkipString(data, ref p, out error)) return false;
+                if (!SkipString(data, ref p, out error)) return false;
                 if (!Need(data, ref p, 1, out error)) return false;
                 byte glassEnabled = data[p - 1];
                 if (glassEnabled != 0)
                 {
-                    if (!Need(data, ref p, 12, out error)) return false; // fresnel RGB
-                    if (!Need(data, ref p, 4, out error)) return false; // blur base
+                    if (!Need(data, ref p, 12, out error)) return false;
+                    if (!Need(data, ref p, 4, out error)) return false;
                     if (version >= 22)
                     {
-                        if (!Need(data, ref p, 4, out error)) return false; // blur factor
+                        if (!Need(data, ref p, 4, out error)) return false;
                     }
-                    if (!Need(data, ref p, 4, out error)) return false; // refraction scale
+                    if (!Need(data, ref p, 4, out error)) return false;
                 }
             }
 
             if (version >= 10)
             {
-                if (!Need(data, ref p, 1 + 4, out error)) return false; // env map + mask scale
+                if (!Need(data, ref p, 1 + 4, out error)) return false;
             }
 
-            // blood, effectLighting, falloff, falloffColor, grayscaleToPaletteAlpha, soft
             if (!Need(data, ref p, 6, out error)) return false;
 
-            // Base color RGB — the tint target for BGEM.
             if (!Need(data, ref p, 12, out error)) return false;
             WriteFloat(data, p - 12, r);
             WriteFloat(data, p - 8, g);
             WriteFloat(data, p - 4, b);
 
-            // baseColorScale + falloff params (4) + lightingInfluence + envmapMinLOD + softDepth
             if (!Need(data, ref p, 4 + 16 + 4 + 1 + 4, out error)) return false;
 
             if (version >= 11)
             {
-                if (!Need(data, ref p, 12, out error)) return false; // emittance RGB
-                // Also push emittance toward the glow color when present.
+                if (!Need(data, ref p, 12, out error)) return false;
                 WriteFloat(data, p - 12, r);
                 WriteFloat(data, p - 8, g);
                 WriteFloat(data, p - 4, b);
             }
             if (version >= 15)
             {
-                if (!Need(data, ref p, 12, out error)) return false; // adaptive emissive
+                if (!Need(data, ref p, 12, out error)) return false;
             }
             if (version >= 16)
             {
-                if (!Need(data, ref p, 1, out error)) return false; // glowmap
+                if (!Need(data, ref p, 1, out error)) return false;
             }
             if (version >= 20)
             {
-                if (!Need(data, ref p, 1, out error)) return false; // effect PBR specular
+                if (!Need(data, ref p, 1, out error)) return false;
             }
             return true;
         }
@@ -308,43 +250,36 @@ namespace F76ManagerApp.Managers.Esp
                 if (!SkipString(data, ref p, out error)) return false;
             }
 
-            // enableEditorAlphaRef
             if (!Need(data, ref p, 1, out error)) return false;
 
             if (version >= 8)
             {
-                // translucency, thick, mix + subsurface RGB + 2 floats
                 if (!Need(data, ref p, 3 + 12 + 8, out error)) return false;
             }
             else
             {
-                // rimLighting, rimPower, backlightPower, subsurfaceLighting, rolloff
                 if (!Need(data, ref p, 1 + 4 + 4 + 1 + 4, out error)) return false;
             }
 
-            // specularEnabled + specular RGB + mult + smoothness + fresnel
             if (!Need(data, ref p, 1 + 12 + 4 + 4 + 4, out error)) return false;
-            // wetness: specScale, specPowerScale, specMinvar
             if (!Need(data, ref p, 12, out error)) return false;
             if (version < 10)
             {
-                if (!Need(data, ref p, 4, out error)) return false; // wetness env map scale
+                if (!Need(data, ref p, 4, out error)) return false;
             }
-            // wetness fresnel + metalness
             if (!Need(data, ref p, 8, out error)) return false;
 
             if (version > 2)
             {
-                if (!Need(data, ref p, 1, out error)) return false; // PBR
+                if (!Need(data, ref p, 1, out error)) return false;
             }
             if (version >= 9)
             {
-                if (!Need(data, ref p, 1 + 4, out error)) return false; // custom porosity
+                if (!Need(data, ref p, 1 + 4, out error)) return false;
             }
 
-            if (!SkipString(data, ref p, out error)) return false; // root material path
+            if (!SkipString(data, ref p, out error)) return false;
 
-            // anisoLighting + emitEnabled
             if (!Need(data, ref p, 2, out error)) return false;
             bool emitEnabled = data[p - 1] != 0;
             if (emitEnabled)
@@ -356,7 +291,6 @@ namespace F76ManagerApp.Managers.Esp
             }
             else
             {
-                // Turn emittance on and insert the 12-byte RGB that the flag owns.
                 data[p - 1] = 1;
                 data = InsertBytes(data, p, 12);
                 WriteFloat(data, p, r);
@@ -365,39 +299,34 @@ namespace F76ManagerApp.Managers.Esp
                 p += 12;
             }
 
-            // emittanceMult + modelSpaceNormals + externalEmittance
             if (!Need(data, ref p, 4 + 1 + 1, out error)) return false;
             WriteFloat(data, p - 6, Math.Clamp(strength, 0.25f, 4f));
             if (version >= 12)
             {
-                if (!Need(data, ref p, 4, out error)) return false; // lum emittance
+                if (!Need(data, ref p, 4, out error)) return false;
             }
             if (version >= 13)
             {
-                if (!Need(data, ref p, 1 + 12, out error)) return false; // adaptive emissive
+                if (!Need(data, ref p, 1 + 12, out error)) return false;
             }
             if (version < 8)
             {
-                if (!Need(data, ref p, 1, out error)) return false; // backLighting
+                if (!Need(data, ref p, 1, out error)) return false;
             }
 
-            // receiveShadows, hideSecret, castShadows, dissolveFade, assumeShadowmask, glowmap
             if (!Need(data, ref p, 6, out error)) return false;
             if (version < 7)
             {
-                if (!Need(data, ref p, 2, out error)) return false; // env window/eye
+                if (!Need(data, ref p, 2, out error)) return false;
             }
-            // hair + hair tint RGB
             if (!Need(data, ref p, 1 + 12, out error)) return false;
-            // tree, facegen, skinTint, tessellate
             if (!Need(data, ref p, 4, out error)) return false;
 
             if (version == 1)
             {
-                if (!Need(data, ref p, 20, out error)) return false; // displacement/tess params
+                if (!Need(data, ref p, 20, out error)) return false;
             }
 
-            // grayscaleToPaletteScale + skewSpecularAlpha (ver >= 1 always has skew in nifskope for FO4+)
             if (!Need(data, ref p, 4, out error)) return false;
             if (version >= 1)
             {
@@ -406,7 +335,7 @@ namespace F76ManagerApp.Managers.Esp
 
             if (version >= 3)
             {
-                if (!Need(data, ref p, 1, out error)) return false; // terrain
+                if (!Need(data, ref p, 1, out error)) return false;
                 bool terrain = data[p - 1] != 0;
                 if (terrain)
                 {
@@ -414,7 +343,7 @@ namespace F76ManagerApp.Managers.Esp
                     {
                         if (!Need(data, ref p, 4, out error)) return false;
                     }
-                    if (!Need(data, ref p, 12, out error)) return false; // 3 terrain floats
+                    if (!Need(data, ref p, 12, out error)) return false;
                 }
             }
 
@@ -470,9 +399,6 @@ namespace F76ManagerApp.Managers.Esp
 
         private static float Clamp01(float v) => Math.Clamp(v, 0f, 1f);
 
-        /// <summary>
-        /// Read the base color RGB from a compiled BGEM (ver 10..22) as #rrggbb.
-        /// </summary>
         public static bool TryReadBgemHexColor(byte[] data, out string hex)
         {
             hex = "";
@@ -512,7 +438,6 @@ namespace F76ManagerApp.Managers.Esp
             if (!float.IsFinite(r) || !float.IsFinite(g) || !float.IsFinite(b))
                 return false;
 
-            // Colors above 1 are extra glow. Clamping each channel would change the hue.
             float peak = Math.Max(1f, Math.Max(r, Math.Max(g, b)));
             r /= peak; g /= peak; b /= peak;
             int rb = (int)MathF.Round(Clamp01(r) * 255f);
@@ -522,9 +447,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Confirm a handmade glow BGEM walks end-to-end with the versioned layout.
-        /// </summary>
         public static bool TryValidateGlowBgem(byte[] data, out string? error)
         {
             error = null;
@@ -562,9 +484,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Handmade through-walls glow BGEM (version 20). Depth write/test off.
-        /// </summary>
         public static byte[] CreateGlowBgem(GlowOptions opt)
         {
             if (opt == null) throw new ArgumentNullException(nameof(opt));
@@ -573,35 +492,33 @@ namespace F76ManagerApp.Managers.Esp
 
             bw.Write(Encoding.ASCII.GetBytes("BGEM"));
             bw.Write(GlowBgemVersion);
-            bw.Write((uint)3); // tile U+V
-            bw.Write(0f); // uOffset
-            bw.Write(0f); // vOffset
+            bw.Write((uint)3);
+            bw.Write(0f);
+            bw.Write(0f);
             float uvScale = opt.UvScale > 0f ? Math.Clamp(opt.UvScale, 0.1f, 32f) : 1f;
-            bw.Write(uvScale); // uScale
-            bw.Write(uvScale); // vScale
+            bw.Write(uvScale);
+            bw.Write(uvScale);
             bw.Write(Clamp01(opt.Alpha));
-            bw.Write((byte)1); // alphaBlend
-            bw.Write(6u); // SrcAlpha
-            // PintSize blue.bgem uses destination One (additive) for a solid marker glow.
-            bw.Write(opt.Additive ? 0u : 7u); // One vs InvSrcAlpha
-            bw.Write((byte)128); // alphaTestRef
-            bw.Write((byte)0); // alphaTest
-            bw.Write((byte)(opt.ZBufferWrite && !opt.ThroughWalls ? 1 : 0)); // zBufferWrite
-            bw.Write((byte)(opt.ThroughWalls ? 0 : 1)); // zBufferTest
-            bw.Write((byte)0); // SSR
-            bw.Write((byte)0); // wet SSR
-            bw.Write((byte)0); // decal
+            bw.Write((byte)1);
+            bw.Write(6u);
+            bw.Write(opt.Additive ? 0u : 7u);
+            bw.Write((byte)128);
+            bw.Write((byte)0);
+            bw.Write((byte)(opt.ZBufferWrite && !opt.ThroughWalls ? 1 : 0));
+            bw.Write((byte)(opt.ThroughWalls ? 0 : 1));
+            bw.Write((byte)0);
+            bw.Write((byte)0);
+            bw.Write((byte)0);
             bw.Write((byte)(opt.TwoSided ? 1 : 0));
-            bw.Write((byte)0); // decalNoFade
-            bw.Write((byte)1); // nonOccluder
-            bw.Write((byte)0); // refraction
-            bw.Write((byte)0); // refractionFalloff
-            bw.Write(0f); // refractionPower
-            bw.Write((byte)0); // environmentMapping (shared, ver >= 10)
-            bw.Write((byte)0); // grayscaleToPaletteColor
-            bw.Write((byte)63); // maskWrites
+            bw.Write((byte)0);
+            bw.Write((byte)1);
+            bw.Write((byte)0);
+            bw.Write((byte)0);
+            bw.Write(0f);
+            bw.Write((byte)0);
+            bw.Write((byte)0);
+            bw.Write((byte)63);
 
-            // 8 texture slots (ver >= 10 / >= 11). Markers stay empty — color is RGB only.
             string diffuse = string.IsNullOrWhiteSpace(opt.DiffusePath)
                 ? ""
                 : NormalizeMaterialTexture(opt.DiffusePath);
@@ -609,16 +526,15 @@ namespace F76ManagerApp.Managers.Esp
             for (int i = 1; i < 8; i++)
                 WriteBgsmString(bw, "");
 
-            // No glass block — that starts at version 21.
-            bw.Write((byte)0); // environmentMapping (effect)
-            bw.Write(1f); // env mask scale
+            bw.Write((byte)0);
+            bw.Write(1f);
 
-            bw.Write((byte)0); // blood
-            bw.Write((byte)0); // effect lighting off — unlit
+            bw.Write((byte)0);
+            bw.Write((byte)0);
             bw.Write((byte)(opt.Falloff ? 1 : 0));
             bw.Write((byte)(opt.FalloffColor ? 1 : 0));
-            bw.Write((byte)0); // grayscaleToPaletteAlpha
-            bw.Write((byte)0); // soft
+            bw.Write((byte)0);
+            bw.Write((byte)0);
 
             bw.Write(Clamp01(opt.R));
             bw.Write(Clamp01(opt.G));
@@ -629,32 +545,25 @@ namespace F76ManagerApp.Managers.Esp
             bw.Write(opt.FalloffStopAngle);
             bw.Write(opt.FalloffStartOpacity);
             bw.Write(opt.FalloffStopOpacity);
-            bw.Write(0f); // lighting influence
-            bw.Write((byte)0); // envmap min LOD
-            bw.Write(100f); // soft depth
+            bw.Write(0f);
+            bw.Write((byte)0);
+            bw.Write(100f);
 
-            // ver >= 11 emittance
             bw.Write(Clamp01(opt.R));
             bw.Write(Clamp01(opt.G));
             bw.Write(Clamp01(opt.B));
 
-            // ver >= 15 adaptive emissive
             bw.Write(13.5f);
             bw.Write(2f);
             bw.Write(3f);
 
-            // ver >= 16 glowmap
             bw.Write((byte)0);
 
-            // ver >= 20 effect PBR specular
             bw.Write((byte)0);
 
             return ms.ToArray();
         }
 
-        /// <summary>
-        /// PintSize-style marker BGEM: unlit additive selected RGB, no textures, no glass.
-        /// </summary>
         public static byte[] CreateMarkerBgem(GlowOptions opt)
         {
             if (opt == null) throw new ArgumentNullException(nameof(opt));
@@ -694,11 +603,6 @@ namespace F76ManagerApp.Managers.Esp
             return n;
         }
 
-        /// <summary>
-        /// Build a glow BGEM from the real weapons-rack glass material shipped with
-        /// the game. Texture slots are replaced when <paramref name="source"/> is
-        /// a readable BGSM or BGEM. Length changes only when a texture path changes.
-        /// </summary>
         public static bool TryCreateItemGlowBgem(byte[]? source, GlowOptions opt, out byte[] painted, out string? error)
         {
             painted = Array.Empty<byte>();
@@ -717,8 +621,6 @@ namespace F76ManagerApp.Managers.Esp
 
             if (opt.FlatColor)
             {
-                // Keep the template white glass diffuse so the rim/marker draws.
-                // Only override when a caller names an explicit flat texture.
                 if (!string.IsNullOrWhiteSpace(opt.DiffusePath))
                     slots[0] = NormalizeMaterialTexture(opt.DiffusePath);
             }
@@ -730,12 +632,10 @@ namespace F76ManagerApp.Managers.Esp
                     if (!string.IsNullOrWhiteSpace(fromSource[i]))
                         slots[i] = fromSource[i];
                 }
-                // Outline prefers a NoGlow albedo when the caller names one.
                 if (!string.IsNullOrWhiteSpace(opt.DiffusePath))
                     slots[0] = NormalizeMaterialTexture(opt.DiffusePath);
             }
 
-            // Vendor outline BGEMs are diffuse-only (see alien01.bgem).
             if (opt.DiffuseOnly)
             {
                 for (int i = 1; i < slots.Count; i++)
@@ -748,10 +648,6 @@ namespace F76ManagerApp.Managers.Esp
             return TryPaintGlowFields(spliced, opt, out painted, out error);
         }
 
-        /// <summary>
-        /// Read the painted color, alpha, depth-test flag, and base texture.
-        /// Fails when the versioned walk does not consume the whole file.
-        /// </summary>
         public static bool TryReadGlowPaint(
             byte[] data,
             out float r, out float g, out float b,
@@ -773,10 +669,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// BGSM slots 0/1/2/3 map onto BGEM base, normal, specular, and lighting.
-        /// A source BGEM copies its eight slots across.
-        /// </summary>
         public static bool TryReadSourceTextures(byte[] material, out List<string> bgemSlots, out string? error)
         {
             bgemSlots = new List<string>();
@@ -839,7 +731,6 @@ namespace F76ManagerApp.Managers.Esp
             public string Diffuse;
         }
 
-        /// <summary>Look settings of any BGEM, including ones other tools wrote.</summary>
         internal static bool TryReadBgemPaint(byte[] data, out BgemPaint paint)
         {
             paint = default;
@@ -854,7 +745,6 @@ namespace F76ManagerApp.Managers.Esp
             return float.IsFinite(paint.R + paint.G + paint.B + paint.Alpha + paint.Scale);
         }
 
-        /// <summary>Recolor a material another tool wrote, keeping how bright it was.</summary>
         internal static byte[] RetintImported(
             byte[] source, (float R, float G, float B)? color, bool? throughWalls,
             float? alpha = null, float? strength = null)
@@ -925,11 +815,9 @@ namespace F76ManagerApp.Managers.Esp
                         WriteFloat(data, 24, uvScale);
                     }
                     WriteFloat(data, 28, Clamp01(opt.Alpha));
-                    // Depth write stays off for through-walls and rim overlays, on only when requested for opaque meshes.
                     data[ZBufferWriteOffset] = (byte)(opt.ZBufferWrite && !opt.ThroughWalls ? 1 : 0);
                     data[ZBufferTestOffset] = (byte)(opt.ThroughWalls ? 0 : 1);
                     data[48] = (byte)(opt.TwoSided ? 1 : 0);
-                    // Destination blend: InvSrcAlpha (7) normally, One (0) for additive outline.
                     if (opt.Additive && data.Length >= 41)
                         BitConverter.TryWriteBytes(data.AsSpan(37, 4), 0u);
                     info.Alpha = Clamp01(opt.Alpha);
@@ -971,8 +859,7 @@ namespace F76ManagerApp.Managers.Esp
             info.Falloff = data[p - 4] != 0;
             if (paint && opt != null)
             {
-                // blood, effectLighting, falloff, falloffColor, grayscaleToPaletteAlpha, soft
-                data[p - 5] = 0; // effect lighting off — unlit
+                data[p - 5] = 0;
                 data[p - 4] = (byte)(opt.Falloff ? 1 : 0);
                 data[p - 3] = (byte)(opt.FalloffColor ? 1 : 0);
             }
@@ -1011,7 +898,7 @@ namespace F76ManagerApp.Managers.Esp
 
             if (!Need(data, ref p, 4, out error)) return false;
             if (paint)
-                WriteFloat(data, p - 4, 0f); // lighting influence
+                WriteFloat(data, p - 4, 0f);
 
             if (!Need(data, ref p, 1 + 4, out error)) return false;
 

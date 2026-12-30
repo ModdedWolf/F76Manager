@@ -330,8 +330,6 @@ function watchDpr() {
 const BOOT_LOGO_KEY = 'f76_boot_logo';
 const PREVIEW_THEME_ID = '__draft';
 
-// index.html paints this cached render before the bundle loads, so it must match
-// what setSharpLogo would produce for the same theme and DPR.
 async function persistBootLogo(img, display, sharp) {
     try {
         const theme = document.documentElement.dataset.theme || '';

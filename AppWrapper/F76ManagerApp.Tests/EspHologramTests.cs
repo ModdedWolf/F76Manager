@@ -6,7 +6,6 @@ using F76ManagerApp.Managers;
 using F76ManagerApp.Managers.Esp;
 using Xunit;
 
-/// <summary>Hologram look, modelled on the game's own hologram helmet.</summary>
 public class EspHologramTests : IDisposable
 {
     private const string Material = "materials/setdressing/test.bgsm";
@@ -47,7 +46,6 @@ public class EspHologramTests : IDisposable
         return false;
     }
 
-    /// <summary>Controllers of the first shader that has any, in chain order.</summary>
     private static List<(int Variable, float Stop, byte[] Data)> Animations(byte[] bytes)
     {
         Assert.True(EspNifWriter.TryOpen(bytes, out var nif));
@@ -138,7 +136,6 @@ public class EspHologramTests : IDisposable
         Assert.Equal(new[] { 16f, 16f, 4f }, animations.Select(a => MathF.Round(a.Stop * 30f * used, 2)));
         foreach (var (_, stop, data) in animations)
         {
-            // The last key has to land on the end of the loop, or the animation hitches.
             int keys = BitConverter.ToInt32(data, 0), size = (data.Length - 8) / keys;
             Assert.Equal(stop, BitConverter.ToSingle(data, 8 + (keys - 1) * size), 4);
         }

@@ -7,10 +7,6 @@ using System.Text;
 
 namespace F76ManagerApp.Managers
 {
-    /// <summary>
-    /// Indexes Fallout 76's built-in animation BA2 archives into beginner-friendly actors and categories,
-    /// and packs custom/replaced animations into ready-to-use Fallout 76 .ba2 mods.
-    /// </summary>
     public static class AnimationStudioService
     {
         public sealed class AnimationEntry
@@ -173,7 +169,6 @@ namespace F76ManagerApp.Managers
                 }
             }
 
-            // Sort actors with Player & popular creatures first, then alphabetically
             var actorCounts = entries
                 .GroupBy(e => e.ActorId, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new ActorSummary
@@ -225,7 +220,6 @@ namespace F76ManagerApp.Managers
             if (at < 0) return "";
             string[] seg = lower.Substring(at + marker.Length).Split('/');
             if (seg.Length < 2 || seg[0].Length == 0) return "";
-            // DLC and ATX folders bundle many creatures (dlc03/angler, atx/robotdog): list them by creature.
             bool group = seg[0] == "atx" || (seg[0].Length > 3 && seg[0].StartsWith("dlc", StringComparison.Ordinal) && seg[0].Substring(3).All(char.IsDigit));
             if (group && seg.Length > 2 && seg[1] != "animations" && seg[1] != "characterassets") return seg[1];
             return seg[0];
@@ -299,9 +293,6 @@ namespace F76ManagerApp.Managers
             return CultureInfo.InvariantCulture.TextInfo.ToTitleCase(spaced.ToLowerInvariant());
         }
 
-        /// <summary>
-        /// Packs a single .hkx animation (at its exact game internal path) into a valid Fallout 76 General .ba2 mod.
-        /// </summary>
         public static string BuildStandaloneBa2(
             byte[] hkxBytes,
             string internalPath,

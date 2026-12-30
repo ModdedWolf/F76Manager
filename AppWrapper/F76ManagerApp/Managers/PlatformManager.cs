@@ -264,7 +264,6 @@ namespace F76ManagerApp.Managers
             if (targetPlatform == GamePlatform.Steam && !targetPts && LooksLikePtsGamePath(candidate))
                 return fallback;
 
-            // Live's strings folder is never reused for PTS. Any other folder the player picked is kept.
             if (targetPlatform == GamePlatform.Steam && targetPts &&
                 !LooksLikePtsGamePath(candidate) &&
                 !string.IsNullOrEmpty(gp) &&
@@ -577,7 +576,6 @@ namespace F76ManagerApp.Managers
             try
             {
                 if (!Directory.Exists(dir)) return false;
-                // WindowsApps folders can exist as restricted junctions; verify we can actually read inside.
                 using var enumerator = Directory.EnumerateFileSystemEntries(dir).GetEnumerator();
                 _ = enumerator.MoveNext();
                 hasExe = File.Exists(Path.Combine(dir, "Project76_GamePass.exe"));

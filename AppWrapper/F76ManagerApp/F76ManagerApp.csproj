@@ -9,10 +9,10 @@
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ApplicationIcon>Icon.ico</ApplicationIcon>
-    <Version>1.1.6</Version>
-    <FileVersion>1.1.6</FileVersion>
-    <AssemblyVersion>1.1.6</AssemblyVersion>
-    <InformationalVersion>1.1.6</InformationalVersion>
+    <Version>1.1.7</Version>
+    <FileVersion>1.1.7</FileVersion>
+    <AssemblyVersion>1.1.7</AssemblyVersion>
+    <InformationalVersion>1.1.7</InformationalVersion>
     <Product>F76 Manager</Product>
     <AssemblyTitle>F76 Manager</AssemblyTitle>
     <Description>Fallout 76 mod manager and config tool</Description>
@@ -51,7 +51,7 @@
     <EmbeddedResource Include="..\..\WebSrc\*.html" Condition="'$(Configuration)' == 'Release'">
       <Link>www\%(Filename)%(Extension)</Link>
     </EmbeddedResource>
-    <EmbeddedResource Include="..\..\WebSrc\css\style.bundle.css" Condition="'$(Configuration)' == 'Release'">
+    <EmbeddedResource Include="..\..\WebSrc\css\style.bundle.css;..\..\WebSrc\css\phone.css" Condition="'$(Configuration)' == 'Release'">
       <Link>www\css\%(Filename)%(Extension)</Link>
     </EmbeddedResource>
     <EmbeddedResource Include="..\..\WebSrc\css\fonts\**" Condition="'$(Configuration)' == 'Release'">

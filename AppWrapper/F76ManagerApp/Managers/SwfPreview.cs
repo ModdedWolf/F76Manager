@@ -143,7 +143,6 @@ namespace F76ManagerApp.Managers
                 return output.ToArray();
             }
 
-            // ZWS: UI32 compressed length, 5-byte LZMA props, then payload.
             if (file.Length < 17)
                 throw new InvalidDataException("ZWS header too short.");
             int propsOffset = 12;
@@ -161,7 +160,7 @@ namespace F76ManagerApp.Managers
             movie.StageTwipsW = Math.Max(0, xMax - xMin);
             movie.StageTwipsH = Math.Max(0, yMax - yMin);
             br.Align();
-            int rateFixed = br.ReadUI16(); // 8.8 fixed: low byte fraction, high byte integer
+            int rateFixed = br.ReadUI16();
             movie.Fps = Math.Clamp((rateFixed & 0xFF) / 256f + (rateFixed >> 8), 1f, 60f);
             movie.FrameCount = br.ReadUI16();
 
@@ -188,7 +187,7 @@ namespace F76ManagerApp.Managers
                     log?.Invoke($"[SWF] Tag {kind} skipped: {ex.Message}");
                 }
 
-                if (kind == 0) break; // End
+                if (kind == 0) break;
             }
 
             if (movie.RootFrames.Count == 0 && movie.Places.Count > 0)
@@ -199,66 +198,66 @@ namespace F76ManagerApp.Managers
         {
             switch (kind)
             {
-                case 1: // ShowFrame — snapshot the current display list
+                case 1:
                     if (movie.RootFrames.Count < MaxStageFrames)
                         movie.RootFrames.Add(SnapshotPlaces(movie.Places));
                     break;
                 case 2:
                 case 22:
                 case 32:
-                case 83: // DefineShape*
+                case 83:
                     ReadShape(kind, data, movie);
                     break;
-                case 4: // PlaceObject
+                case 4:
                     ReadPlaceObject1(data, movie.Places);
                     break;
-                case 5: // RemoveObject
+                case 5:
                     ReadRemoveObject1(data, movie.Places);
                     break;
-                case 6: // DefineBits
+                case 6:
                     ReadDefineBits(data, movie);
                     break;
-                case 8: // JPEGTables
+                case 8:
                     movie.JpegTables = data;
                     break;
-                case 9: // SetBackgroundColor
+                case 9:
                     if (data.Length >= 3) movie.BgColor = new[] { data[0], data[1], data[2] };
                     break;
                 case 11:
-                case 33: // DefineText / DefineText2
+                case 33:
                     ReadDefineText(data, movie, kind == 33);
                     break;
-                case 12: // DoAction
+                case 12:
                     movie.As2Blocks.Add(data);
                     break;
-                case 20: // DefineBitsLossless
+                case 20:
                     ReadLossless(data, movie, withAlpha: false);
                     break;
-                case 21: // DefineBitsJPEG2
+                case 21:
                     ReadJpeg2(data, movie);
                     break;
-                case 26: // PlaceObject2
+                case 26:
                     ReadPlaceObject2(data, movie.Places);
                     break;
-                case 28: // RemoveObject2
+                case 28:
                     ReadRemoveObject2(data, movie.Places);
                     break;
-                case 35: // DefineBitsJPEG3
+                case 35:
                     ReadJpeg3(data, movie, jpeg4: false);
                     break;
-                case 36: // DefineBitsLossless2
+                case 36:
                     ReadLossless(data, movie, withAlpha: true);
                     break;
-                case 37: // DefineEditText
+                case 37:
                     ReadEditText(data, movie);
                     break;
-                case 39: // DefineSprite
+                case 39:
                     ReadDefineSprite(data, movie);
                     break;
-                case 56: // ExportAssets
+                case 56:
                     ReadExportAssets(data, movie);
                     break;
-                case 59: // DoInitAction
+                case 59:
                     if (data.Length > 2)
                     {
                         var action = new byte[data.Length - 2];
@@ -266,19 +265,19 @@ namespace F76ManagerApp.Managers
                         movie.As2Blocks.Add(action);
                     }
                     break;
-                case 70: // PlaceObject3
+                case 70:
                     ReadPlaceObject3(data, movie.Places);
                     break;
-                case 76: // SymbolClass
+                case 76:
                     ReadSymbolClass(data, movie);
                     break;
-                case 72: // DoABC (Flash 9 — raw ABC blob)
+                case 72:
                     if (data.Length > 0) movie.AbcBlocks.Add(data);
                     break;
-                case 82: // DoABC2
+                case 82:
                     ReadDoAbc(data, movie);
                     break;
-                case 90: // DefineBitsJPEG4
+                case 90:
                     ReadJpeg3(data, movie, jpeg4: true);
                     break;
             }
@@ -297,7 +296,7 @@ namespace F76ManagerApp.Managers
             int spriteId = data[0] | (data[1] << 8);
             var places = new List<PlaceRecord>();
             var frames = new List<List<PlaceRecord>>();
-            var br = new BitReader(data, 4); // skip SpriteID + FrameCount
+            var br = new BitReader(data, 4);
             while (br.RemainingBytes() >= 2)
             {
                 int codeAndLength = br.ReadUI16();
@@ -315,9 +314,9 @@ namespace F76ManagerApp.Managers
                 {
                     switch (kind)
                     {
-                        case 0: // End
+                        case 0:
                             goto spriteDone;
-                        case 1: // ShowFrame
+                        case 1:
                             if (frames.Count < MaxStageFrames)
                                 frames.Add(SnapshotPlaces(places));
                             break;
@@ -340,7 +339,6 @@ namespace F76ManagerApp.Managers
                 }
                 catch
                 {
-                    // keep reading remaining sprite tags
                 }
             }
         spriteDone:
@@ -424,7 +422,6 @@ namespace F76ManagerApp.Managers
             var place = new PlaceRecord { Depth = depth };
             if (placeFlagHasCharacter) place.CharacterId = br.ReadUI16();
             if (placeFlagHasMatrix) ReadMatrix(br, place);
-            // Remaining fields ignored for stage preview.
             _ = placeFlagHasClipActions;
             _ = placeFlagHasClipDepth;
             _ = placeFlagHasName;
@@ -446,7 +443,7 @@ namespace F76ManagerApp.Managers
             bool placeFlagHasMatrix = br.ReadBit();
             bool placeFlagHasCharacter = br.ReadBit();
             bool placeFlagMove = br.ReadBit();
-            br.ReadBit(); // reserved
+            br.ReadBit();
             bool placeFlagOpaqueBackground = br.ReadBit();
             bool placeFlagHasVisible = br.ReadBit();
             bool placeFlagHasImage = br.ReadBit();
@@ -557,10 +554,9 @@ namespace F76ManagerApp.Managers
         private static void ReadDoAbc(byte[] data, ParsedMovie movie)
         {
             if (data.Length < 4) return;
-            // flags UI32 + name STRING + ABCData
             int offset = 4;
             while (offset < data.Length && data[offset] != 0) offset++;
-            if (offset < data.Length) offset++; // skip NUL
+            if (offset < data.Length) offset++;
             if (offset >= data.Length) return;
             var abc = new byte[data.Length - offset];
             Buffer.BlockCopy(data, offset, abc, 0, abc.Length);
@@ -573,7 +569,6 @@ namespace F76ManagerApp.Managers
             var br = new BitReader(data, 2);
             ReadRect(br, out _, out _, out _, out _);
             br.Align();
-            // Matrix
             var dummy = new PlaceRecord();
             ReadMatrix(br, dummy);
             int glyphBits = br.ReadUI8();
@@ -618,21 +613,21 @@ namespace F76ManagerApp.Managers
             ReadRect(br, out _, out _, out _, out _);
             br.Align();
             bool hasText = br.ReadBit();
-            br.ReadBit(); // wordWrap
-            br.ReadBit(); // multiline
-            br.ReadBit(); // password
-            br.ReadBit(); // readOnly
+            br.ReadBit();
+            br.ReadBit();
+            br.ReadBit();
+            br.ReadBit();
             bool hasColor = br.ReadBit();
             bool hasMaxLength = br.ReadBit();
             bool hasFont = br.ReadBit();
-            br.ReadBit(); // fontClass
-            br.ReadBit(); // autoSize
+            br.ReadBit();
+            br.ReadBit();
             bool hasLayout = br.ReadBit();
-            br.ReadBit(); // noSelect
-            br.ReadBit(); // border
-            br.ReadBit(); // wasStatic
-            br.ReadBit(); // html
-            br.ReadBit(); // useOutlines
+            br.ReadBit();
+            br.ReadBit();
+            br.ReadBit();
+            br.ReadBit();
+            br.ReadBit();
             br.Align();
             if (hasFont)
             {

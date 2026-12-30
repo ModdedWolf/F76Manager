@@ -32,17 +32,8 @@ namespace F76ManagerApp.Managers
         public string SourceDir { get; set; } = "";
         public string BaseName { get; set; } = "";
         public List<string> OldFiles { get; set; } = new List<string>();
-        /// <summary>
-        /// When true, rewrite archives in place as a normal mod (Mods tab) instead of a creation.
-        /// </summary>
         public bool KeepAsMod { get; set; }
-        /// <summary>
-        /// When true, rewrite archives onto an existing loose pack without promoting it to a creation or plain mod.
-        /// </summary>
         public bool KeepAsLoose { get; set; }
-        /// <summary>
-        /// Absolute paths of packable loose assets to delete after a successful loose-pack edit.
-        /// </summary>
         public List<string> LooseAssetsToRemove { get; set; } = new List<string>();
     }
 
@@ -480,10 +471,6 @@ namespace F76ManagerApp.Managers
             return FolderJunkNames.Contains(name) || Path.GetExtension(name).Equals(".dll", StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>
-        /// Builds a mapper from a source folder's relative file paths to Data-relative paths (forward slashes).
-        /// The mapper returns null for files that should not be bundled.
-        /// </summary>
         internal static Func<string, string?> CreateFolderDataMapper(string sourceFolder, IEnumerable<string> relPaths)
         {
             var segs = Path.GetFullPath(sourceFolder)
@@ -515,7 +502,6 @@ namespace F76ManagerApp.Managers
             };
         }
 
-        /// <summary>Where the selected folder itself sits under Data, e.g. "textures/interface" for ...\Data\Textures\Interface.</summary>
         private static string GetFolderPathDataPrefix(string[] segs)
         {
             if (segs.Length == 0) return "";
@@ -529,7 +515,6 @@ namespace F76ManagerApp.Managers
             return DataTopLevelDirs.Contains(segs[^1]) ? segs[^1].ToLowerInvariant() : "";
         }
 
-        /// <summary>For a folder like ...\textures\armor that is not under a Data folder and holds no Data root of its own.</summary>
         private static string GetAssetRootAncestorPrefix(string[] segs)
         {
             for (int i = Math.Max(0, segs.Length - 5); i < segs.Length; i++)
@@ -542,7 +527,6 @@ namespace F76ManagerApp.Managers
         private static string JoinSegments(string[] segs, int from) =>
             string.Join("/", segs.Skip(from)).ToLowerInvariant();
 
-        /// <summary>Wrapper folders to strip so the contents start at the Data root, e.g. "ModName v1.2/Data/".</summary>
         private static string FindDataRootPrefix(List<string> rels, out bool foundRoot)
         {
             foundRoot = false;

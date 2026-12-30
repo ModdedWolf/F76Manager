@@ -6,11 +6,6 @@ using WmaDecoder;
 
 namespace F76ManagerApp.Managers
 {
-    /// <summary>
-    /// Converts one sound (or silence) into the format each chosen BA2 sound needs, or changes the volume
-    /// of the sounds themselves. The results are written to a staging folder and packed later as normal
-    /// replacement files.
-    /// </summary>
     internal sealed class SoundReplacer
     {
         public const int MaxSourceMinutes = 30;
@@ -42,7 +37,6 @@ namespace F76ManagerApp.Managers
         public static bool CanReplace(string path) =>
             System.IO.Path.GetExtension(path).ToLowerInvariant() is ".xwm" or ".fuz" or ".wav";
 
-        /// <param name="readOriginal">Returns the bytes of the sound being replaced.</param>
         public Result Run(IReadOnlyList<string> paths, Options options, string stagingDir,
             Func<string, byte[]> readOriginal, Action<int>? progress, CancellationToken cancel)
         {
@@ -53,7 +47,6 @@ namespace F76ManagerApp.Managers
                 : DecodeSource(options.SourcePath!, stagingDir).Convert(options.SampleRate, options.Channels)
                     .WithVolume(volume);
 
-            // Targets that need identical audio share one converted file.
             var converted = new ConcurrentDictionary<(bool Wav, int Frames), Lazy<string>>();
             var outputs = new Output?[paths.Count];
             var failures = new ConcurrentBag<Failure>();
@@ -112,7 +105,6 @@ namespace F76ManagerApp.Managers
             return fuz == null ? audio : WriteFuz(original!, fuz, audio, index, stagingDir);
         }
 
-        /// <summary>Makes a sound louder or quieter and keeps its own format and quality.</summary>
         private string ChangeVolume(string path, int index, double volume, string stagingDir, Func<string, byte[]> readOriginal)
         {
             if (!CanReplace(path)) throw new NotSupportedException("This sound type cannot be replaced.");
@@ -126,7 +118,6 @@ namespace F76ManagerApp.Managers
             if (!isWav && sound.Channels > 2)
                 throw new NotSupportedException("The volume of surround sounds cannot be changed.");
 
-            // The decoder can round off the last few milliseconds. Put them back so the length stays the same.
             int frames = (int)Math.Round(PcmSound.HeaderDuration(audio) * sound.SampleRate);
             string changed = WriteAudio(sound.WithVolume(volume).PadTo(frames), isWav, stagingDir, PcmSound.HeaderBitrate(audio));
             return fuz == null ? changed : WriteFuz(original, fuz, changed, index, stagingDir);
@@ -139,7 +130,6 @@ namespace F76ManagerApp.Managers
             return fuzPath;
         }
 
-        /// <summary>Keeps the header and lip-sync data of the original voice file and swaps the audio.</summary>
         internal static byte[] BuildFuz(byte[] original, FuzInfo info, byte[] xwm)
         {
             var result = new byte[info.AudioOffset + xwm.Length];
@@ -161,7 +151,6 @@ namespace F76ManagerApp.Managers
             return xwmPath;
         }
 
-        // Bitrates the encoder supports natively. Anything else makes it resample the sound.
         private static int[] BitratesFor(PcmSound pcm) => (pcm.SampleRate, pcm.Channels) switch
         {
             (22050 or 32000, 1) => new[] { 20000 },
@@ -172,12 +161,10 @@ namespace F76ManagerApp.Managers
             _ => new[] { 48000, 64000, 96000, 160000, 192000 }
         };
 
-        /// <summary>The lowest bitrate that is no worse than the original, or a good default without one.</summary>
         private static int BitrateFor(PcmSound pcm, int originalBitrate)
         {
             int[] rates = BitratesFor(pcm);
             int wanted = originalBitrate > 0 ? originalBitrate : 96000;
-            // Headers round the bitrate to whole bytes, so allow for a small difference.
             int match = rates.FirstOrDefault(rate => rate >= wanted - 500);
             return match > 0 ? match : rates[^1];
         }
@@ -192,7 +179,7 @@ namespace F76ManagerApp.Managers
                 {
                     FileName = _encoder,
                     Arguments = args,
-                    WorkingDirectory = workDir, // plain file names avoid the tool's trouble with non-English paths
+                    WorkingDirectory = workDir,
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardOutput = true,
@@ -262,7 +249,6 @@ namespace F76ManagerApp.Managers
                 : DecodeWithEncoder(xwm, workDir);
         }
 
-        // The encoder also unpacks XWM types the built-in decoder cannot read, such as WMA Pro.
         private PcmSound? DecodeWithEncoder(byte[] xwm, string workDir)
         {
             Directory.CreateDirectory(workDir);

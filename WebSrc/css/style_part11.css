@@ -3343,7 +3343,6 @@ body.theme-creator-body {
     border-radius: 10px;
 }
 
-/* Inset by the corner radius so the track stays on the straight top edge and the thumb can overflow unclipped. */
 #content-area[data-active-section="bundle"] .ba2-audio-dock .ba2-audio-seek {
     position: absolute;
     top: 0;
@@ -3749,7 +3748,6 @@ body.theme-creator-body {
     }
 }
 
-/* BA2 text preview / editor (inspector pane and preview pop-out window) */
 .ba2-text-view {
     flex: 1;
     min-height: 0;
@@ -3883,7 +3881,6 @@ body.theme-creator-body {
     gap: 8px;
 }
 
-/* Preview pop-out window */
 .preview-popout-body {
     margin: 0;
     padding: 0;
@@ -4093,7 +4090,6 @@ body.theme-creator-body {
     overflow: auto;
 }
 
-/* Top tab bar (Tweaks + Settings, replaces the left sidebar nav) */
 .page-tabs {
     display: flex;
     flex-wrap: wrap;
@@ -4137,7 +4133,6 @@ body.theme-creator-body {
     color: var(--primary-green);
 }
 
-/* Tweaks: tabs on top, content full width below */
 .tweaks-layout {
     flex-direction: column;
     gap: 12px;
@@ -4147,7 +4142,6 @@ body.theme-creator-body {
     padding: 0;
 }
 
-/* Settings: tabs on top, content full width below (ThemeCreator keeps its sidebar) */
 .settings-inner--tabs {
     flex-direction: column;
     gap: 12px;
@@ -4158,7 +4152,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     padding: 0 0 8px !important;
 }
 
-/* ESP highlight builder — matches Mods / Configs toolbar + panes */
 .esp-page.esp-root,
 .esp-page {
     display: flex;
@@ -4388,7 +4381,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     min-height: 28px;
     flex-shrink: 0;
 }
-/* Collapsible Subcategories Tree under Left Sidebar Categories */
 .esp-cat-group {
     display: flex;
     flex-direction: column;
@@ -4482,7 +4474,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     flex-shrink: 0;
 }
 
-/* Crafting Recipe Ingredients Card in ESP Details */
 .esp-recipe-box {
     display: flex;
     flex-direction: column;
@@ -5148,7 +5139,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     }
 }
 
-/* Sound replacer (BA2 Studio) */
 .custom-modal.sound-replacer-modal {
     width: min(540px, calc(100vw - 32px));
     max-height: calc(100dvh - 32px);
@@ -5376,7 +5366,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     color: var(--text-main);
 }
 
-/* Select Internal Mods (BA2 Studio): the mod list without drag handles or actions */
 .mods-page.mod-picker-page {
     padding-bottom: 20px;
     box-sizing: border-box;
@@ -5437,7 +5426,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
 }
 
 
-/* === Animation Studio Full Page === */
 .anim-studio-page {
     display: flex;
     flex-direction: column;
@@ -5589,7 +5577,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     overflow: hidden;
 }
 
-/* Picker View */
 .anim-picker-wrap {
     flex: 1 1 auto;
     min-height: 0;
@@ -5829,7 +5816,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     color: var(--danger-red);
 }
 
-/* Main Studio Split Layout */
 .anim-studio-workspace {
     flex: 1 1 auto;
     min-height: 0;
@@ -5916,7 +5902,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     color: var(--text-muted);
 }
 
-/* Right Controls Column */
 .anim-controls-col {
     display: flex;
     flex-direction: column;
@@ -6219,7 +6204,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     flex: 0 0 auto;
 }
 
-/* Keyframe Strip & Body Parts */
 .anim-kf-strip {
     display: flex;
     gap: 6px;
@@ -6331,7 +6315,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     padding: 7px 10px;
 }
 
-/* Camera Presets */
 .anim-cam-presets {
     display: inline-flex;
     align-items: center;
@@ -6344,7 +6327,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     font-size: 0.72rem !important;
 }
 
-/* Frame-by-Frame Stepper & Speed Controls */
 .anim-timeline-top {
     gap: 8px;
 }
@@ -6421,7 +6403,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
 
 
 
-/* Interactive Dopesheet / Frame Timeline */
 .anim-dopesheet {
     display: flex;
     flex-direction: column;
@@ -6551,7 +6532,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     flex: 1 1 180px;
 }
 
-/* Precision Numeric Axis Inputs */
 .anim-num-wrap {
     display: inline-flex;
     align-items: center;
@@ -6588,7 +6568,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     color: var(--text-muted);
 }
 
-/* Drag-to-pose tools (Make tab) */
 .anim-pose-bar {
     display: flex;
     align-items: center;
@@ -6614,7 +6593,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     white-space: nowrap;
 }
 
-/* Frame-by-frame strip */
 .anim-filmstrip {
     display: flex;
     flex-direction: column;
@@ -6707,8 +6685,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     color: var(--primary-green);
 }
 
-/* Quick poses + hands */
-
 .anim-library-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
@@ -6739,7 +6715,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     gap: 4px;
 }
 
-/* Pose check */
 .anim-pose-ok {
     display: flex;
     align-items: center;
@@ -6797,8 +6772,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
         max-height: 160px;
     }
 }
-
-/* ---- Settings page: left menu, sub-options and search ---- */
 
 .st-page {
     gap: 14px;
@@ -6960,7 +6933,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     gap: 16px;
 }
 
-/* Left menu. The name opens the page, the arrow only opens or closes the list. */
 .st-nav {
     display: flex;
     flex-direction: column;
@@ -7141,7 +7113,6 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     opacity: 0.4;
 }
 
-/* Right side */
 .st-main {
     min-width: 0;
     min-height: 0;
@@ -7415,7 +7386,90 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     color: var(--primary-green);
 }
 
-/* Backup list */
+.st-nxm-note {
+    max-width: none;
+    margin: 0;
+    padding: 12px 16px 4px;
+}
+
+.st-nxm {
+    display: grid;
+    align-items: center;
+    gap: 6px 8px;
+    padding: 6px 16px;
+    font-size: 0.85rem;
+    color: var(--text-main);
+}
+
+.st-nxm-app {
+    grid-template-columns: minmax(110px, 1fr) minmax(0, 2.4fr) auto 38px;
+}
+
+.st-nxm-game {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 38px;
+}
+
+.st-nxm b {
+    height: 36px;
+    padding: 0 12px;
+    line-height: 36px;
+    font-weight: 500;
+}
+
+.st-nxm-head {
+    padding-bottom: 0;
+    font-size: 0.78rem;
+    color: var(--text-muted);
+}
+
+.st-nxm input {
+    width: 100%;
+    min-width: 0;
+    height: 36px;
+    box-sizing: border-box;
+    padding: 0 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 7px;
+    background: var(--bg-dark);
+    color: var(--text-main);
+    font: inherit;
+    font-size: 0.83rem;
+    text-overflow: ellipsis;
+    outline: none;
+}
+
+.st-nxm input::placeholder {
+    color: var(--text-muted);
+}
+
+.st-nxm input:focus {
+    border-color: var(--primary-green);
+}
+
+.st-nxm .st-select {
+    width: 100%;
+    min-width: 0;
+}
+
+.st-nxm .st-btn.danger {
+    padding: 0;
+}
+
+.st-nxm-warn {
+    grid-column: 2 / -1;
+    font-size: 0.78rem;
+    color: var(--danger-red);
+}
+
+.st-nxm-foot {
+    padding: 8px 16px 14px;
+}
+
+.st-nxm-foot .st-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
 .st-table {
     display: flex;
     flex-direction: column;
@@ -7497,6 +7551,59 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
     .settings-page.st-page > .settings-header-bar {
         flex-wrap: wrap;
     }
+
+    .settings-page:not(.theme-creator-page) > .settings-header-bar {
+        display: grid;
+        grid-template-columns: auto max-content 1fr auto auto;
+        column-gap: 10px;
+        row-gap: 10px;
+        align-items: center;
+    }
+
+    .settings-page:not(.theme-creator-page) > .settings-header-bar .settings-header-left,
+    .settings-page:not(.theme-creator-page) > .settings-header-bar .settings-header-actions,
+    .settings-page:not(.theme-creator-page) > .settings-header-bar .settings-lang-wrap {
+        display: contents;
+    }
+
+    .settings-page:not(.theme-creator-page) > .settings-header-bar .settings-lang-wrap:not(.settings-theme-picker) > label {
+        grid-row: 1;
+        grid-column: 1;
+    }
+
+    .settings-page:not(.theme-creator-page) > .settings-header-bar #language-select {
+        grid-row: 1;
+        grid-column: 2;
+    }
+
+    .settings-page:not(.theme-creator-page) > .settings-header-bar .settings-theme-picker > label {
+        grid-row: 2;
+        grid-column: 1;
+    }
+
+    .settings-page:not(.theme-creator-page) > .settings-header-bar #ui-theme-select {
+        grid-row: 2;
+        grid-column: 2;
+    }
+
+    .settings-page:not(.theme-creator-page) > .settings-header-bar #save-settings {
+        grid-row: 1;
+        grid-column: 4;
+    }
+
+    .settings-page:not(.theme-creator-page) > .settings-header-bar .settings-theme-actions-wrap {
+        grid-row: 1;
+        grid-column: 5;
+    }
+
+    .settings-page:not(.theme-creator-page) > .settings-header-bar .settings-nexus-wrap {
+        grid-row: 2;
+        grid-column: 4 / 6;
+        justify-self: end;
+        padding-right: 0;
+        margin-right: 0;
+        border-right: 0;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -7504,3 +7611,207 @@ body[data-ui-section="settings"] .settings-inner--tabs .settings-inner-content,
         transition: none !important;
     }
 }
+
+@media (max-width: 820px) {
+    .mods-toolbar {
+        padding: 10px 14px;
+        gap: 10px;
+    }
+
+    .mods-toolbar > .toolbar-left {
+        gap: 8px;
+        min-width: 0;
+    }
+
+    .mods-toolbar .search-box {
+        min-width: 100px;
+    }
+
+    .mods-toolbar > .mods-toolbar-actions {
+        gap: 8px;
+    }
+
+    .mods-toolbar > .mods-toolbar-actions > .btn-secondary {
+        padding: 8px 12px;
+        gap: 6px;
+        font-size: 0.85rem;
+    }
+}
+
+@media (max-width: 820px) {
+    .tweaks-actions .btn-label {
+        display: none;
+    }
+
+    .tweaks-actions .btn {
+        width: 38px;
+        padding-left: 0;
+        padding-right: 0;
+        justify-content: center;
+        gap: 0;
+    }
+}
+
+.mods-actions-dropdown:not(.mods-actions-dropdown--fixed) {
+    max-height: min(70vh, 480px, calc(100vh - 170px));
+}
+
+.pipboy-page .presets-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.pipboy-page .preset-swatch {
+    position: relative;
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    background: var(--chip-color);
+    box-shadow: 0 0 10px color-mix(in srgb, var(--chip-color) 45%, transparent);
+    cursor: pointer;
+    overflow: visible;
+    transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pipboy-page .preset-swatch:hover {
+    transform: scale(1.1);
+    border-color: rgba(255, 255, 255, 0.5);
+    background: var(--chip-color);
+}
+
+.pipboy-page .preset-swatch.active {
+    border-color: #fff;
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.18), 0 0 14px var(--chip-color);
+}
+
+.pipboy-page .preset-swatch-custom {
+    display: inline-block;
+    background: conic-gradient(#ff3b3b, #ffd23b, #3bff5c, #3bdcff, #4b5bff, #ff3bd8, #ff3b3b);
+    box-shadow: none;
+}
+
+.pipboy-page .preset-swatch-custom:hover {
+    background: conic-gradient(#ff3b3b, #ffd23b, #3bff5c, #3bdcff, #4b5bff, #ff3bd8, #ff3b3b);
+}
+
+.pipboy-page .preset-swatch-custom::after {
+    content: '';
+    position: absolute;
+    inset: 7px;
+    border-radius: 50%;
+    background: var(--chip-color);
+    border: 1px solid rgba(0, 0, 0, 0.4);
+    pointer-events: none;
+}
+
+.pipboy-page .preset-custom-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.pipboy-page .pipboy-layout {
+    align-items: stretch;
+}
+
+.pipboy-page .pipboy-controls {
+    justify-content: flex-start;
+}
+
+.pipboy-page .pipboy-preview-container {
+    align-items: stretch;
+    justify-content: center;
+    padding-top: 0;
+    min-height: 0;
+}
+
+.pipboy-page .pipboy-wrapper {
+    display: flex;
+    max-width: 640px;
+}
+
+.pipboy-page .fo76-screen {
+    width: 100%;
+    height: auto;
+    min-height: 360px;
+}
+
+@media (max-width: 900px) {
+    .pipboy-page .pipboy-layout {
+        grid-template-columns: minmax(260px, 1fr) minmax(0, 1.3fr);
+        gap: 16px;
+    }
+
+    .pipboy-page .glass-panel-unified {
+        padding: 20px;
+    }
+
+    .pipboy-page .presets-chips {
+        gap: 8px;
+    }
+
+    .pipboy-page .preset-swatch {
+        width: 28px;
+        height: 28px;
+    }
+
+    .pipboy-page .preset-swatch-custom::after {
+        inset: 6px;
+    }
+
+    .pipboy-page .fo76-mt {
+        padding-left: 8px;
+        padding-right: 8px;
+        white-space: nowrap;
+    }
+}
+
+@media (max-width: 1100px) {
+    .esp-page .esp-layout {
+        overflow-x: auto;
+        overflow-y: hidden;
+    }
+
+    .anim-studio-page .anim-studio-workspace {
+        overflow-x: auto;
+    }
+
+    #content-area[data-active-section="bundle"] .bundle-create-panel {
+        flex-wrap: wrap;
+        row-gap: 6px;
+    }
+
+    #content-area[data-active-section="bundle"] .bundle-create-grid {
+        flex: 1 1 416px;
+    }
+}
+
+@media (max-width: 960px) {
+    .anim-studio-page .anim-studio-workspace {
+        grid-template-columns: minmax(380px, 1.08fr) minmax(420px, 1.12fr);
+        overflow: auto;
+    }
+
+    .anim-studio-page .anim-stage-wrap {
+        flex: 1 1 auto;
+        min-height: 280px;
+    }
+
+    .anim-studio-page .anim-picker-grid {
+        grid-template-columns: 260px minmax(0, 1fr);
+    }
+
+    .anim-studio-page .anim-picker-actors {
+        max-height: none;
+    }
+}
+

@@ -1,7 +1,3 @@
-// Pure managed port of FFmpeg's WMA v1/v2 decoder
-// (libavcodec/wma.c + libavcodec/wmadec.c, LGPL-2.1-or-later).
-// See LICENSE-LGPL.txt. Only the decoding path is ported; WMA Pro
-// (0x0162) and WMA Lossless (0x0163) are reported as unsupported.
 using System.Buffers.Binary;
 
 namespace WmaDecoder;
@@ -32,7 +28,7 @@ public sealed class WmaV2Decoder
     private const int MaxCodedSuperframeSize = 32768;
     private const int VlcBits = 9;
 
-    private readonly int _version; // 1 = 0x160, 2 = 0x161
+    private readonly int _version;
     private readonly int _channels;
     private readonly int _sampleRate;
     private readonly int _bitRate;
@@ -159,7 +155,7 @@ public sealed class WmaV2Decoder
         if (_version == 2 && extradata.Length >= 8 &&
             BinaryPrimitives.ReadUInt16LittleEndian(extradata.AsSpan(4)) == 0xd && _useVariableBlockLen)
         {
-            _useVariableBlockLen = false; // FFmpeg issue1503 workaround
+            _useVariableBlockLen = false;
         }
 
         _frameLenBits = GetFrameLenBits(_sampleRate, _version);
@@ -380,8 +376,6 @@ public sealed class WmaV2Decoder
         _levelTable[index] = levelTable;
     }
 
-    // ---- LSP helpers -------------------------------------------------
-
     private void LspToCurveInit(int frameLen)
     {
         double wdel = Math.PI / frameLen;
@@ -481,8 +475,6 @@ public sealed class WmaV2Decoder
         return true;
     }
 
-    // ---- coefficient RLE ----------------------------------------------
-
     private uint GetLargeVal()
     {
         int nBits = 8;
@@ -517,7 +509,7 @@ public sealed class WmaV2Decoder
             }
             else if (code == 1)
             {
-                break; // EOB
+                break;
             }
             else
             {
@@ -539,8 +531,6 @@ public sealed class WmaV2Decoder
         if (totalGain < 45) return 10;
         return 9;
     }
-
-    // ---- windowing ------------------------------------------------------
 
     private void WmaWindow(float[] outArr, int outOffset)
     {
@@ -592,9 +582,6 @@ public sealed class WmaV2Decoder
         }
     }
 
-    // ---- block / frame / superframe -------------------------------------
-
-    /// <returns>0 = more blocks, 1 = last block of frame.</returns>
     private int DecodeBlock()
     {
         int channels = _channels;
@@ -866,8 +853,6 @@ public sealed class WmaV2Decoder
         return samples;
     }
 
-    /// <summary>Decode one packet (block_align bytes). Returns zero or more frames;
-    /// each frame is [channel][frameLength] planar float samples.</summary>
     public List<float[][]> DecodePacket(byte[] packet)
     {
         var frames = new List<float[][]>();
@@ -956,7 +941,6 @@ public sealed class WmaV2Decoder
         return frames;
     }
 
-    /// <summary>Flush the final (delayed) frame, mirroring FFmpeg's EOF path.</summary>
     public float[][]? Flush()
     {
         if (_eofDone) return null;

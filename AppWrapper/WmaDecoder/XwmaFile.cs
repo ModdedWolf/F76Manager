@@ -1,5 +1,3 @@
-// xWMA RIFF container parsing, modelled on FFmpeg's libavformat/xwma.c
-// (LGPL-2.1-or-later), plus whole-file decoding to interleaved PCM16.
 using System.Buffers.Binary;
 using System.Text;
 
@@ -36,7 +34,6 @@ public static class XwmaFile
     private static string FourCc(byte[] data, int offset) =>
         offset + 4 <= data.Length ? Encoding.ASCII.GetString(data, offset, 4) : "";
 
-    /// <summary>Parse an xWMA (RIFF/XWMA) or plain WMA RIFF file.</summary>
     public static XwmaInfo Parse(byte[] data)
     {
         if (data == null || data.Length < 20)
@@ -86,10 +83,10 @@ public static class XwmaFile
             {
                 info.DataOffset = chunkData;
                 info.DataLength = (int)Math.Min(size, data.Length - chunkData);
-                break; // data is assumed last, as in FFmpeg's demuxer
+                break;
             }
 
-            long next = chunkEnd + (size & 1); // RIFF chunks are word aligned
+            long next = chunkEnd + (size & 1);
             if (next <= pos) break;
             pos = (int)Math.Min(next, data.Length);
         }
@@ -99,7 +96,6 @@ public static class XwmaFile
         return info;
     }
 
-    // FFmpeg's xWMA demuxer normalises fake bitrates produced by some encoders.
     internal static int NormalizeByteRate(XwmaInfo info)
     {
         int br = info.ByteRate * 8;
@@ -121,7 +117,6 @@ public static class XwmaFile
         return br / 8;
     }
 
-    /// <summary>Decode a whole xWMA file to interleaved PCM16.</summary>
     public static AudioDecodeResult Decode(byte[] data)
     {
         var result = new AudioDecodeResult();
@@ -156,7 +151,6 @@ public static class XwmaFile
             byte[] extra = info.ExtraData;
             if (extra.Length == 0)
             {
-                // xWMA carries no extradata; FFmpeg synthesises 6 bytes with flags2 = 31.
                 extra = new byte[6];
                 extra[4] = 31;
             }
@@ -207,8 +201,6 @@ public static class XwmaFile
             }
 
             int frameLen = decoder.FrameLength;
-            // FFmpeg reports a delay of two frames for WMA; drop them so the
-            // preview lines up with (and is as long as) a reference decode.
             int skipFrames = Math.Min(2, totalFrames - 1);
             int outFrames = totalFrames - skipFrames;
             var pcm = new short[outFrames * frameLen * info.Channels];

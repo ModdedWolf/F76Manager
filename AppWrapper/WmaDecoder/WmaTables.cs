@@ -1,4 +1,3 @@
-// Ported from FFmpeg wmadata.h / aactab.c (LGPL-2.1-or-later). See LICENSE-LGPL.txt.
 namespace WmaDecoder;
 
 internal static class WmaTables

@@ -21,7 +21,6 @@ namespace F76ManagerApp.Managers
             }
             catch
             {
-                // fall through to bytecode
             }
 
             sb.Append(indent).AppendLine("/* bytecode */");
@@ -47,31 +46,31 @@ namespace F76ManagerApp.Managers
                 int op = code[pos++];
                 switch (op)
                 {
-                    case 0x20: // pushnull
+                    case 0x20:
                         stack.Push("null"); break;
-                    case 0x21: // pushundefined
+                    case 0x21:
                         stack.Push("undefined"); break;
-                    case 0x24: // pushbyte
+                    case 0x24:
                         stack.Push(((sbyte)ReadU8(code, ref pos)).ToString(CultureInfo.InvariantCulture)); break;
-                    case 0x25: // pushshort
+                    case 0x25:
                         stack.Push(ReadS24(code, ref pos).ToString(CultureInfo.InvariantCulture)); break;
-                    case 0x26: // pushtrue
+                    case 0x26:
                         stack.Push("true"); break;
-                    case 0x27: // pushfalse
+                    case 0x27:
                         stack.Push("false"); break;
-                    case 0x28: // pushnan
+                    case 0x28:
                         stack.Push("NaN"); break;
-                    case 0x29: // pop
+                    case 0x29:
                         if (stack.Count > 0)
                         {
                             string v = stack.Pop();
                             if (!IsSimple(v)) lines.Add(v + ";");
                         }
                         break;
-                    case 0x2A: // dup
+                    case 0x2A:
                         if (stack.Count > 0) stack.Push(stack.Peek());
                         break;
-                    case 0x2B: // swap
+                    case 0x2B:
                         if (stack.Count >= 2)
                         {
                             string a = stack.Pop();
@@ -80,25 +79,25 @@ namespace F76ManagerApp.Managers
                             stack.Push(b);
                         }
                         break;
-                    case 0x2C: // pushstring
+                    case 0x2C:
                         {
                             int idx = ReadU30(code, ref pos);
                             stack.Push("\"" + Escape(StringAt(abc, idx)) + "\"");
                             break;
                         }
-                    case 0x2D: // pushint
+                    case 0x2D:
                         {
                             int idx = ReadU30(code, ref pos);
                             stack.Push(idx < abc.Ints.Count ? abc.Ints[idx].ToString(CultureInfo.InvariantCulture) : "0");
                             break;
                         }
-                    case 0x2E: // pushuint
+                    case 0x2E:
                         {
                             int idx = ReadU30(code, ref pos);
                             stack.Push(idx < abc.Uints.Count ? abc.Uints[idx].ToString(CultureInfo.InvariantCulture) : "0");
                             break;
                         }
-                    case 0x2F: // pushdouble
+                    case 0x2F:
                         {
                             int idx = ReadU30(code, ref pos);
                             stack.Push(idx < abc.Doubles.Count
@@ -106,21 +105,21 @@ namespace F76ManagerApp.Managers
                                 : "0");
                             break;
                         }
-                    case 0x30: // pushscope
+                    case 0x30:
                         if (stack.Count > 0) stack.Pop();
                         break;
-                    case 0x1D: // popscope
+                    case 0x1D:
                         break;
-                    case 0x32: // pushwith
+                    case 0x32:
                         if (stack.Count > 0) stack.Pop();
                         break;
-                    case 0x40: // newfunction
+                    case 0x40:
                         {
                             int mid = ReadU30(code, ref pos);
                             stack.Push($"function#{mid}");
                             break;
                         }
-                    case 0x41: // call
+                    case 0x41:
                         {
                             int argc = ReadU30(code, ref pos);
                             var args = PopArgs(stack, argc);
@@ -129,9 +128,9 @@ namespace F76ManagerApp.Managers
                             stack.Push($"{func}({args}) /* on {receiver} */");
                             break;
                         }
-                    case 0x46: // callproperty
-                    case 0x4F: // callpropvoid
-                    case 0x4A: // constructprop
+                    case 0x46:
+                    case 0x4F:
+                    case 0x4A:
                         {
                             int mn = ReadU30(code, ref pos);
                             int argc = ReadU30(code, ref pos);
@@ -145,15 +144,15 @@ namespace F76ManagerApp.Managers
                             else stack.Push(expr);
                             break;
                         }
-                    case 0x49: // constructsuper
+                    case 0x49:
                         {
                             int argc = ReadU30(code, ref pos);
                             var args = PopArgs(stack, argc);
-                            Pop(stack); // object
+                            Pop(stack);
                             lines.Add($"super({args});");
                             break;
                         }
-                    case 0x42: // construct
+                    case 0x42:
                         {
                             int argc = ReadU30(code, ref pos);
                             var args = PopArgs(stack, argc);
@@ -161,7 +160,7 @@ namespace F76ManagerApp.Managers
                             stack.Push($"new {obj}({args})");
                             break;
                         }
-                    case 0x55: // newobject
+                    case 0x55:
                         {
                             int count = ReadU30(code, ref pos);
                             var parts = new List<string>();
@@ -175,14 +174,14 @@ namespace F76ManagerApp.Managers
                             stack.Push("{ " + string.Join(", ", parts) + " }");
                             break;
                         }
-                    case 0x56: // newarray
+                    case 0x56:
                         {
                             int count = ReadU30(code, ref pos);
                             var parts = PopArgsList(stack, count);
                             stack.Push("[" + string.Join(", ", parts) + "]");
                             break;
                         }
-                    case 0x58: // newclass
+                    case 0x58:
                         {
                             int idx = ReadU30(code, ref pos);
                             string bas = Pop(stack);
@@ -193,27 +192,27 @@ namespace F76ManagerApp.Managers
                             _ = bas;
                             break;
                         }
-                    case 0x5D: // findpropstrict
-                    case 0x5E: // findproperty
+                    case 0x5D:
+                    case 0x5E:
                         {
                             int mn = ReadU30(code, ref pos);
                             stack.Push(MultinameToString(abc, mn));
                             break;
                         }
-                    case 0x5F: // finddef
+                    case 0x5F:
                         {
                             int mn = ReadU30(code, ref pos);
                             stack.Push(MultinameToString(abc, mn));
                             break;
                         }
-                    case 0x60: // getlex
+                    case 0x60:
                         {
                             int mn = ReadU30(code, ref pos);
                             stack.Push(MultinameToString(abc, mn));
                             break;
                         }
-                    case 0x61: // setproperty
-                    case 0x68: // initproperty
+                    case 0x61:
+                    case 0x68:
                         {
                             int mn = ReadU30(code, ref pos);
                             string value = Pop(stack);
@@ -222,28 +221,28 @@ namespace F76ManagerApp.Managers
                             lines.Add($"{obj}.{name} = {value};");
                             break;
                         }
-                    case 0x62: // getlocal
+                    case 0x62:
                         {
                             int idx = ReadU30(code, ref pos);
                             stack.Push(Local(locals, idx));
                             break;
                         }
-                    case 0x63: // setlocal
+                    case 0x63:
                         {
                             int idx = ReadU30(code, ref pos);
                             string value = Pop(stack);
                             lines.Add($"{Local(locals, idx)} = {value};");
                             break;
                         }
-                    case 0x64: // getglobalscope
+                    case 0x64:
                         stack.Push("global"); break;
-                    case 0x65: // getscopeobject
+                    case 0x65:
                         {
                             int idx = ReadU8(code, ref pos);
                             stack.Push(idx == 0 ? "this" : $"scope{idx}");
                             break;
                         }
-                    case 0x66: // getproperty
+                    case 0x66:
                         {
                             int mn = ReadU30(code, ref pos);
                             string obj = Pop(stack);
@@ -251,7 +250,7 @@ namespace F76ManagerApp.Managers
                             stack.Push($"{obj}.{name}");
                             break;
                         }
-                    case 0x6A: // deleteproperty
+                    case 0x6A:
                         {
                             int mn = ReadU30(code, ref pos);
                             string obj = Pop(stack);
@@ -259,14 +258,14 @@ namespace F76ManagerApp.Managers
                             lines.Add($"delete {obj}.{name};");
                             break;
                         }
-                    case 0x6C: // getslot
+                    case 0x6C:
                         {
                             int slot = ReadU30(code, ref pos);
                             string obj = Pop(stack);
                             stack.Push($"{obj}.slot{slot}");
                             break;
                         }
-                    case 0x6D: // setslot
+                    case 0x6D:
                         {
                             int slot = ReadU30(code, ref pos);
                             string value = Pop(stack);
@@ -274,69 +273,68 @@ namespace F76ManagerApp.Managers
                             lines.Add($"{obj}.slot{slot} = {value};");
                             break;
                         }
-                    case 0x70: // convert_s
-                    case 0x73: // convert_i
-                    case 0x74: // convert_u
-                    case 0x75: // convert_d
-                    case 0x76: // convert_b
-                    case 0x77: // convert_o
-                    case 0x80: // coerce
-                    case 0x82: // coerce_a
-                    case 0x85: // coerce_s
+                    case 0x70:
+                    case 0x73:
+                    case 0x74:
+                    case 0x75:
+                    case 0x76:
+                    case 0x77:
+                    case 0x80:
+                    case 0x82:
+                    case 0x85:
                         if (op == 0x80) ReadU30(code, ref pos);
-                        // leave value as-is
                         break;
-                    case 0x87: // astype
+                    case 0x87:
                         {
                             int mn = ReadU30(code, ref pos);
                             string v = Pop(stack);
                             stack.Push($"{v} as {MultinameToString(abc, mn)}");
                             break;
                         }
-                    case 0x90: // negate
+                    case 0x90:
                         stack.Push("-(" + Pop(stack) + ")"); break;
-                    case 0x91: // increment
+                    case 0x91:
                         stack.Push("(" + Pop(stack) + " + 1)"); break;
-                    case 0x93: // decrement
+                    case 0x93:
                         stack.Push("(" + Pop(stack) + " - 1)"); break;
-                    case 0xA0: // add
+                    case 0xA0:
                         Bin(stack, "+"); break;
-                    case 0xA1: // subtract
+                    case 0xA1:
                         Bin(stack, "-"); break;
-                    case 0xA2: // multiply
+                    case 0xA2:
                         Bin(stack, "*"); break;
-                    case 0xA3: // divide
+                    case 0xA3:
                         Bin(stack, "/"); break;
-                    case 0xA4: // modulo
+                    case 0xA4:
                         Bin(stack, "%"); break;
-                    case 0xA8: // bitand
+                    case 0xA8:
                         Bin(stack, "&"); break;
-                    case 0xA9: // bitor
+                    case 0xA9:
                         Bin(stack, "|"); break;
-                    case 0xAA: // bitxor
+                    case 0xAA:
                         Bin(stack, "^"); break;
-                    case 0xAB: // equals
+                    case 0xAB:
                         Bin(stack, "=="); break;
-                    case 0xAC: // strictequals
+                    case 0xAC:
                         Bin(stack, "==="); break;
-                    case 0xAD: // lessthan
+                    case 0xAD:
                         Bin(stack, "<"); break;
-                    case 0xAE: // lessequals
+                    case 0xAE:
                         Bin(stack, "<="); break;
-                    case 0xAF: // greaterthan
+                    case 0xAF:
                         Bin(stack, ">"); break;
-                    case 0xB0: // greaterequals
+                    case 0xB0:
                         Bin(stack, ">="); break;
-                    case 0x96: // not
+                    case 0x96:
                         stack.Push("!(" + Pop(stack) + ")"); break;
-                    case 0x97: // bitnot
+                    case 0x97:
                         stack.Push("~(" + Pop(stack) + ")"); break;
-                    case 0xD0: // getlocal_0
+                    case 0xD0:
                     case 0xD1:
                     case 0xD2:
                     case 0xD3:
                         stack.Push(Local(locals, op - 0xD0)); break;
-                    case 0xD4: // setlocal_0
+                    case 0xD4:
                     case 0xD5:
                     case 0xD6:
                     case 0xD7:
@@ -345,26 +343,26 @@ namespace F76ManagerApp.Managers
                             lines.Add($"{Local(locals, op - 0xD4)} = {value};");
                             break;
                         }
-                    case 0xEF: // debug
+                    case 0xEF:
                         ReadU8(code, ref pos);
                         ReadU30(code, ref pos);
                         ReadU8(code, ref pos);
                         ReadU30(code, ref pos);
                         break;
-                    case 0xF0: // debugline
+                    case 0xF0:
                         ReadU30(code, ref pos);
                         break;
-                    case 0xF1: // debugfile
+                    case 0xF1:
                         ReadU30(code, ref pos);
                         break;
-                    case 0x10: // jump
+                    case 0x10:
                         {
                             int offset = ReadS24(code, ref pos);
                             lines.Add($"// goto +{offset}");
                             break;
                         }
-                    case 0x11: // iftrue
-                    case 0x12: // iffalse
+                    case 0x11:
+                    case 0x12:
                         {
                             int offset = ReadS24(code, ref pos);
                             string cond = Pop(stack);
@@ -373,14 +371,14 @@ namespace F76ManagerApp.Managers
                             lines.Add($"{kw} ({cond}{close}) {{ /* +{offset} */ }}");
                             break;
                         }
-                    case 0x13: // ifeq
-                    case 0x14: // ifne
-                    case 0x15: // iflt
-                    case 0x16: // ifle
-                    case 0x17: // ifgt
-                    case 0x18: // ifge
-                    case 0x19: // ifstricteq
-                    case 0x1A: // ifstrictne
+                    case 0x13:
+                    case 0x14:
+                    case 0x15:
+                    case 0x16:
+                    case 0x17:
+                    case 0x18:
+                    case 0x19:
+                    case 0x1A:
                         {
                             int offset = ReadS24(code, ref pos);
                             string rhs = Pop(stack);
@@ -399,7 +397,7 @@ namespace F76ManagerApp.Managers
                             lines.Add($"if ({lhs} {opsym} {rhs}) {{ /* +{offset} */ }}");
                             break;
                         }
-                    case 0x1B: // lookupswitch
+                    case 0x1B:
                         {
                             Pop(stack);
                             ReadS24(code, ref pos);
@@ -408,26 +406,26 @@ namespace F76ManagerApp.Managers
                             lines.Add("switch (...) { /* cases */ }");
                             break;
                         }
-                    case 0x47: // returnvoid
+                    case 0x47:
                         lines.Add("return;");
                         break;
-                    case 0x48: // returnvalue
+                    case 0x48:
                         lines.Add("return " + Pop(stack) + ";");
                         break;
-                    case 0x09: // label
-                    case 0x02: // nop
+                    case 0x09:
+                    case 0x02:
                         break;
-                    case 0x03: // throw
+                    case 0x03:
                         lines.Add("throw " + Pop(stack) + ";");
                         break;
-                    case 0x04: // getsuper
+                    case 0x04:
                         {
                             int mn = ReadU30(code, ref pos);
                             string obj = Pop(stack);
                             stack.Push($"super.{MultinameToString(abc, mn)} /* of {obj} */");
                             break;
                         }
-                    case 0x05: // setsuper
+                    case 0x05:
                         {
                             int mn = ReadU30(code, ref pos);
                             string value = Pop(stack);
@@ -435,7 +433,7 @@ namespace F76ManagerApp.Managers
                             lines.Add($"super.{MultinameToString(abc, mn)} = {value}; // {obj}");
                             break;
                         }
-                    case 0x1C: // pushnamespace
+                    case 0x1C:
                         {
                             int idx = ReadU30(code, ref pos);
                             stack.Push(idx < abc.Namespaces.Count
@@ -443,34 +441,32 @@ namespace F76ManagerApp.Managers
                                 : "null");
                             break;
                         }
-                    case 0x08: // kill
+                    case 0x08:
                         ReadU30(code, ref pos);
                         break;
-                    case 0x92: // inclocal
-                    case 0x94: // declocal
+                    case 0x92:
+                    case 0x94:
                         {
                             int idx = ReadU30(code, ref pos);
                             string opx = op == 0x92 ? "++" : "--";
                             lines.Add($"{opx}{Local(locals, idx)};");
                             break;
                         }
-                    case 0xC0: // increment_i
+                    case 0xC0:
                         stack.Push("((" + Pop(stack) + " as int) + 1)"); break;
-                    case 0xC1: // decrement_i
+                    case 0xC1:
                         stack.Push("((" + Pop(stack) + " as int) - 1)"); break;
-                    case 0xC5: // add_i
+                    case 0xC5:
                         Bin(stack, "+"); break;
-                    case 0xC6: // subtract_i
+                    case 0xC6:
                         Bin(stack, "-"); break;
-                    case 0xC7: // multiply_i
+                    case 0xC7:
                         Bin(stack, "*"); break;
                     default:
-                        // Unknown / complex op — fall back to full bytecode listing.
                         return "";
                 }
             }
 
-            // flush leftover expressions
             while (stack.Count > 0)
             {
                 string v = stack.Pop();
@@ -518,7 +514,6 @@ namespace F76ManagerApp.Managers
                 var grown = new string[idx + 1];
                 Array.Copy(locals, grown, locals.Length);
                 for (int i = locals.Length; i < grown.Length; i++) grown[i] = $"local{i}";
-                // can't replace caller's array — just return synthetic
                 return $"local{idx}";
             }
             return locals[idx];
@@ -808,7 +803,7 @@ namespace F76ManagerApp.Managers
                     string detail = "";
                     if (length > 0 && pos + length <= data.Length)
                     {
-                        if (action == 0x83) // ActionGetURL
+                        if (action == 0x83)
                         {
                             int end = pos + length;
                             string url = ReadCString(data, ref pos, end - pos);
@@ -817,12 +812,12 @@ namespace F76ManagerApp.Managers
                             pos = end;
                             length = 0;
                         }
-                        else if (action == 0x88) // ConstantPool
+                        else if (action == 0x88)
                         {
                             int count = data[pos] | (data[pos + 1] << 8);
                             detail = $" [{count} strings]";
                         }
-                        else if (action == 0x96) // Push
+                        else if (action == 0x96)
                         {
                             detail = " " + DescribeAs2Push(data, pos, length);
                         }

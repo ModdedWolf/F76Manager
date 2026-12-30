@@ -55,7 +55,6 @@ namespace F76ManagerApp.Tests
                 Assert.True(editable.BoneNames.Count > 20);
                 Assert.True(editable.BoneFrames.Count > 10);
 
-                // 1) Custom short keyframe animation (single block, 61 frames, 2.0s)
                 var parts = AnimationImporter.DetectBodyParts(editable.BoneNames);
                 Assert.Contains(parts, p => p.Id == "head");
                 Assert.Contains(parts, p => p.Id == "l_arm" || p.Id == "r_arm");
@@ -96,13 +95,11 @@ namespace F76ManagerApp.Tests
                 Assert.Equal(61, decoded.FrameCount);
                 Assert.InRange(decoded.Duration, 1.98f, 2.02f);
 
-                // Verify the hop actually lifted the body bone Z at the midpoint frame!
                 int bones = decoded.Bones.Count;
                 float z0 = decoded.WorldPositions[(0 * bones + bodyIdx) * 3 + 2];
                 float zMid = decoded.WorldPositions[(30 * bones + bodyIdx) * 3 + 2];
                 Assert.True(MathF.Abs(zMid - z0) > 6f, $"Expected noticeable body hop, got delta {zMid - z0:0.00}");
 
-                // 2) Long multi-block animation (320 frames -> 2 Havok spline blocks!)
                 var (longFrames, longDur) = AnimationImporter.EvaluateKeyframes(editable.BoneFrames[0], keyframes, 10.6f, smoothLoop: true);
                 Assert.True(longFrames.Count > 260);
                 byte[] encodedLong = HkxAnimationWriter.EncodeFromBoneFrames(animBytes, editable, longFrames, longDur);
@@ -203,7 +200,6 @@ namespace F76ManagerApp.Tests
                 var check = HkxAnimationReader.Read(encoded, entry, tempDir);
                 Assert.True(check.Ok, check.Message);
 
-                // Pack standalone BA2 mod and verify the entry exists inside the archive!
                 string outDir = Path.Combine(tempDir, "out_ba2");
                 string ba2Path = AnimationStudioService.BuildStandaloneBa2(encoded, entry, "Test Custom Wave", outDir);
                 Assert.True(File.Exists(ba2Path));
@@ -229,7 +225,6 @@ namespace F76ManagerApp.Tests
                 var editable = HkxAnimationReader.ReadEditable(animBytes, entry, tempDir);
                 Assert.True(editable.Ok);
 
-                // Build a minimal valid binary GLB containing Mixamo bone names + a 3-keyframe rotation animation
                 float[] times = { 0f, 0.5f, 1.0f };
                 float[] rots =
                 {
@@ -285,15 +280,15 @@ namespace F76ManagerApp.Tests
                 using (var bw = new BinaryWriter(glb, Encoding.UTF8, leaveOpen: true))
                 {
                     int totalLen = 12 + 8 + jsonBytes.Length + jsonPad + 8 + binBytes.Length;
-                    bw.Write(0x46546C67u); // "glTF"
+                    bw.Write(0x46546C67u);
                     bw.Write(2u);
                     bw.Write((uint)totalLen);
                     bw.Write((uint)(jsonBytes.Length + jsonPad));
-                    bw.Write(0x4E4F534Au); // "JSON"
+                    bw.Write(0x4E4F534Au);
                     bw.Write(jsonBytes);
                     for (int i = 0; i < jsonPad; i++) bw.Write((byte)0x20);
                     bw.Write((uint)binBytes.Length);
-                    bw.Write(0x004E4942u); // "BIN"
+                    bw.Write(0x004E4942u);
                     bw.Write(binBytes);
                 }
 
@@ -319,7 +314,6 @@ namespace F76ManagerApp.Tests
             if (!File.Exists(f76AnimBa2) || !Directory.Exists(fo4Dir))
                 return;
 
-            // 1) Real Fallout 4 hk_2014.1.0-r1 packfile (loose, NO skeleton next to it!) -> Fallout 76 Character TAG0
             string fo4Turn = Path.Combine(fo4Dir, "RifleIdleAltTurnAroundFull_01.hkx");
             string fo4Death = Path.Combine(fo4Dir, "Death1.hkx");
             string looseDir = Path.Combine(Path.GetTempPath(), "f76_fo4_loose_" + Guid.NewGuid().ToString("N")[..8]);
@@ -339,7 +333,6 @@ namespace F76ManagerApp.Tests
                 var f76CharTarget = HkxAnimationReader.ReadEditable(f76CharBytes, f76CharEntry, f76AnimBa2);
                 Assert.True(f76CharTarget.Ok, f76CharTarget.Message);
 
-                // Import loose FO4 HKX (no sibling skeleton!) -> must succeed cleanly!
                 var impLoose = AnimationImporter.ImportFile(looseFo4, f76CharTarget);
                 Assert.True(impLoose.Ok, impLoose.Error);
                 Assert.True(impLoose.MatchedBones >= 40, $"Expected >=40 matched bones from loose FO4 HKX, got {impLoose.MatchedBones}");
@@ -351,7 +344,6 @@ namespace F76ManagerApp.Tests
                 var decFo4ToF76 = HkxAnimationReader.Read(encodedFo4ToF76, f76CharEntry, f76AnimBa2, _ => { }, withMatrices: true);
                 Assert.True(decFo4ToF76.Ok, decFo4ToF76.Message);
 
-                // 2) Real Fallout 4 packfile (Death1.hkx) -> Fallout 76 Deathclaw (cross-species retargeting!)
                 string dcIdleEntry = "meshes/actors/deathclaw/animations/deathclaw_idle.hkx";
                 byte[] dcIdleBytes = BA2Utility.ReadEntryBytes(f76AnimBa2, dcIdleEntry);
                 var dcIdleTarget = HkxAnimationReader.ReadEditable(dcIdleBytes, dcIdleEntry, f76AnimBa2);
@@ -365,7 +357,6 @@ namespace F76ManagerApp.Tests
                 var decFo4OnDc = HkxAnimationReader.Read(encodedFo4OnDc, dcIdleEntry, f76AnimBa2, _ => { }, withMatrices: true);
                 Assert.True(decFo4OnDc.Ok, decFo4OnDc.Message);
 
-                // 3) Real Wild Deathclaw Attack/Taunt -> Camp Pet Deathclaw emote_sitting.hkx (cross-actor Deathclaw -> DeathclawPet!)
                 string dcAttackEntry = "meshes/actors/deathclaw/animations/deathclaw_idletaunttwist.hkx";
                 string dcPetSitEntry = "meshes/actors/deathclawpet/animations/emote/emote_sitting.hkx";
                 byte[] dcAttackBytes = BA2Utility.ReadEntryBytes(f76AnimBa2, dcAttackEntry);
@@ -382,7 +373,6 @@ namespace F76ManagerApp.Tests
                 Assert.True(decDcToPet.Ok, decDcToPet.Message);
                 Assert.Equal(impDcToPet.BoneFrames.Count, decDcToPet.FrameCount);
 
-                // Compare source wild Deathclaw world positions vs converted DeathclawPet world positions!
                 var srcDcRead = HkxAnimationReader.Read(dcAttackBytes, dcAttackEntry, f76AnimBa2);
                 Assert.True(srcDcRead.Ok);
                 int sharedChecked = 0;
@@ -410,14 +400,12 @@ namespace F76ManagerApp.Tests
                 Assert.True(sharedChecked >= 7, $"Expected >=7 key Deathclaw bones compared, got {sharedChecked}");
                 Assert.True(maxErr < 2.5f, $"Expected smooth Deathclaw -> DeathclawPet transfer (<2.5u error), got {maxErr:0.00}u");
 
-                // Save visual audit JSON data for rendering side-by-side contact sheets!
                 string auditOutDir = Path.Combine(fo4Dir, "results");
                 Directory.CreateDirectory(auditOutDir);
                 File.WriteAllBytes(Path.Combine(auditOutDir, "fo4_rifle_converted_f76.hkx"), encodedFo4ToF76);
                 File.WriteAllBytes(Path.Combine(auditOutDir, "fo4_death1_on_f76_deathclaw.hkx"), encodedFo4OnDc);
                 File.WriteAllBytes(Path.Combine(auditOutDir, "deathclaw_taunt_on_pet.hkx"), encodedDcToPet);
 
-                // Dump skeleton frames for visual verification PNGs & interactive viewer
                 void DumpFrames(string name, HkxAnimationReader.Result res, string? sourcePath = null)
                 {
                     int samples = 13;
@@ -473,7 +461,6 @@ namespace F76ManagerApp.Tests
                 new() { Tx = 0, Ty = 0, Tz = 0, Rx = 0, Ry = 0, Rz = 0, Rw = 1, Sx = 1, Sy = 1, Sz = 1 }
             };
 
-            // Step easing holds the first pose until the next keyframe.
             var stepKfs = new List<AnimationImporter.KeyframePose>
             {
                 new() { Time = 0f, Easing = "step", Bones = new() { new() { BoneIndex = 0, Tz = 0f } } },
@@ -484,7 +471,6 @@ namespace F76ManagerApp.Tests
             Assert.InRange(stepFrames[15][0].Tz, -0.001f, 0.001f);
             Assert.InRange(stepFrames[30][0].Tz, 19.99f, 20.01f);
 
-            // Linear easing hits exact midpoint at t = 0.5, while easeIn is lower and easeOut is higher.
             Assert.InRange(AnimationImporter.ApplyEasing(0.5f, "linear"), 0.499f, 0.501f);
             Assert.True(AnimationImporter.ApplyEasing(0.5f, "easeIn") < 0.2f);
             Assert.True(AnimationImporter.ApplyEasing(0.5f, "easeOut") > 0.8f);
@@ -545,7 +531,6 @@ namespace F76ManagerApp.Tests
                 var editable = HkxAnimationReader.ReadEditable(animBytes, entry, tempDir);
                 Assert.True(editable.Ok, editable.Message);
 
-                // Unreal mannequin standing, facing +Y, left side at +X (raw left-handed Unreal space).
                 var bones = new List<(string Name, float[] T)>
                 {
                     ("root", new[] { 0f, 0f, 0f }), ("pelvis", new[] { 0f, 0f, 92f }),
@@ -576,7 +561,6 @@ namespace F76ManagerApp.Tests
                     tw.Write(1); tw.Write(0); tw.Write(t[0]); tw.Write(t[1]); tw.Write(t[2]);
                     if (name == "upperarm_l")
                     {
-                        // Raise the left arm out to the side over the clip.
                         tw.Write(2);
                         tw.Write(0); tw.Write(0f); tw.Write(0f); tw.Write(0f); tw.Write(1f);
                         tw.Write(frames - 1); tw.Write(0f); tw.Write(-0.70710678f); tw.Write(0f); tw.Write(0.70710678f);

@@ -14,7 +14,8 @@ export class PipBoy {
             { name: 'preset_classic', color: '#1eff00', r: 30, g: 255, b: 0 },
             { name: 'preset_amber', color: '#ffb642', r: 255, g: 182, b: 66 },
             { name: 'preset_blue', color: '#46c7ff', r: 70, g: 199, b: 255 },
-            { name: 'preset_white', color: '#ffffff', r: 255, g: 255, b: 255 }
+            { name: 'preset_white', color: '#ffffff', r: 255, g: 255, b: 255 },
+            { name: 'preset_red', color: '#ff4b3a', r: 255, g: 75, b: 58 }
         ];
 
         this.tabConfig = {
@@ -112,13 +113,18 @@ export class PipBoy {
         }
 
         var presetsHtml = '';
+        var matchedPreset = false;
         for (var i = 0; i < this.presets.length; i++) {
             var p = this.presets[i];
-            presetsHtml += '<button class="preset-chip" data-r="' + p.r + '" data-g="' + p.g + '" data-b="' + p.b + '" style="--chip-color: ' + p.color + '">'
-                + '<div class="chip-glow"></div>'
-                + '<span class="chip-name">' + t(p.name) + '</span>'
-                + '</button>';
+            var isActive = p.r === r && p.g === g && p.b === b;
+            if (isActive) matchedPreset = true;
+            presetsHtml += '<button type="button" class="preset-chip preset-swatch' + (isActive ? ' active' : '') + '" data-r="' + p.r + '" data-g="' + p.g + '" data-b="' + p.b + '"'
+                + ' style="--chip-color: ' + p.color + '" title="' + t(p.name) + '" aria-label="' + t(p.name) + '"></button>';
         }
+        presetsHtml += '<label class="preset-swatch preset-swatch-custom' + (matchedPreset ? '' : ' active') + '" title="' + t('preset_custom_color') + '"'
+            + ' style="--chip-color: #' + currentHex + '">'
+            + '<input type="color" class="preset-custom-input" id="custom-color-' + tab + '" value="#' + currentHex + '" aria-label="' + t('preset_custom_color') + '">'
+            + '</label>';
 
         var sliderBlock = function(channel, label, cssClass, val) {
             return '<div class="slider-row">'
@@ -316,6 +322,23 @@ export class PipBoy {
         var tab = this.activeTab;
         var self = this;
 
+        var markActiveSwatch = function(cR, cG, cB) {
+            var matched = false;
+            document.querySelectorAll('.preset-swatch[data-r]').forEach(function(sw) {
+                var on = parseInt(sw.dataset.r) === cR && parseInt(sw.dataset.g) === cG && parseInt(sw.dataset.b) === cB;
+                sw.classList.toggle('active', on);
+                if (on) matched = true;
+            });
+            var custom = document.querySelector('.preset-swatch-custom');
+            if (custom) {
+                var hex = '#' + self.rgbToHex(cR, cG, cB);
+                custom.classList.toggle('active', !matched);
+                custom.style.setProperty('--chip-color', hex);
+                var picker = custom.querySelector('.preset-custom-input');
+                if (picker && document.activeElement !== picker) picker.value = hex;
+            }
+        };
+
         var updatePreviews = function(fromHex) {
             var cR, cG, cB;
             var hexInput = document.getElementById('hex-' + tab);
@@ -342,6 +365,7 @@ export class PipBoy {
             }
 
             if (!fromHex && hexInput) hexInput.value = self.rgbToHex(cR, cG, cB);
+            markActiveSwatch(cR, cG, cB);
 
             var rVal = document.getElementById('val-' + tab + '-r');
             var gVal = document.getElementById('val-' + tab + '-g');
@@ -376,6 +400,14 @@ export class PipBoy {
 
         var hexInput = document.getElementById('hex-' + tab);
         if (hexInput) hexInput.addEventListener('input', function() { updatePreviews(true); });
+
+        var customPicker = document.getElementById('custom-color-' + tab);
+        if (customPicker) customPicker.addEventListener('input', function() {
+            var hex = (customPicker.value || '').replace('#', '');
+            if (!/^[0-9A-Fa-f]{6}$/.test(hex)) return;
+            if (hexInput) hexInput.value = hex.toUpperCase();
+            updatePreviews(true);
+        });
 
         document.querySelectorAll('.preset-chip').forEach(function(btn) {
             btn.addEventListener('click', function() {

@@ -1,10 +1,3 @@
-// FFT-based inverse MDCT matching FFmpeg's AV_TX_FLOAT_MDCT inverse
-// with AV_TX_FULL_IMDCT (libavutil/tx_template.c, LGPL-2.1-or-later):
-//   y[n] = -sum_k X[k] * cos((pi/N) * (n + 0.5 + N/2) * (k + 0.5)),
-//   n = 0..2N-1, times FFmpeg's MDCT scale of 1/32768.
-// Evaluated with one size-2N FFT:
-//   B[k] = X[k] * exp(i*pi*k/(2N)) (zero past N),  S = DFT+(B),
-//   y[n] = -Re( exp(i*(pi/(4N) + pi*m/(2N))) * S[m mod 2N] ),  m = n + N/2.
 using System.Numerics;
 
 namespace WmaDecoder;
@@ -22,7 +15,6 @@ internal sealed class Mdct
         _fftBuffer = new Complex[inputSize * 2];
     }
 
-    /// <summary>Inverse MDCT: input has N coefficients, output 2N samples.</summary>
     public void Inverse(float[] input, float[] output)
     {
         int n = _n;
@@ -44,7 +36,6 @@ internal sealed class Mdct
         }
     }
 
-    // Iterative radix-2 FFT. inverse=true uses the + exponent and no scaling.
     internal static void Fft(Complex[] data, bool inverse)
     {
         int n = data.Length;

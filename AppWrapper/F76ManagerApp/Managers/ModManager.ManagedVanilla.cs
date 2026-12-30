@@ -182,7 +182,6 @@ public partial class ModManager
                              installRootFull,
                              StringComparison.OrdinalIgnoreCase))
                 {
-                    // Config beside a game-folder DLL mod (e.g. XSFE.ini next to Fallout76.exe).
                     relative = $"GameRoot/{Path.GetFileName(liveFull)}";
                 }
                 else
@@ -377,7 +376,6 @@ public partial class ModManager
 
             if (!string.IsNullOrWhiteSpace(gameRoot) && Directory.Exists(gameRoot))
             {
-                // Injectors plus every file of an enabled game-folder DLL mod.
                 var gameRootNames = CollectTrackedGameRootFileNames(metadata, enabledOnly: true);
                 gameRootNames.UnionWith(GameRootInjectorBaseNames);
 

@@ -2,7 +2,6 @@ using System.Text;
 
 namespace WmaDecoder;
 
-/// <summary>Minimal RIFF/WAV writer for 16-bit PCM output.</summary>
 public static class WavWriter
 {
     public static byte[] WritePcm16(int sampleRate, int channels, ReadOnlySpan<short> interleaved)
@@ -15,7 +14,7 @@ public static class WavWriter
         bw.Write(Encoding.ASCII.GetBytes("WAVE"));
         bw.Write(Encoding.ASCII.GetBytes("fmt "));
         bw.Write(16);
-        bw.Write((short)1); // PCM
+        bw.Write((short)1);
         bw.Write((short)channels);
         bw.Write(sampleRate);
         bw.Write(sampleRate * channels * 2);

@@ -7,7 +7,6 @@ using System.Text.Json;
 using F76ManagerApp.Managers;
 using Xunit;
 
-// Runs on its own: it points the shared game paths at a temporary folder.
 [CollectionDefinition("Game paths", DisableParallelization = true)]
 public class GamePathsCollection { }
 
@@ -324,7 +323,6 @@ public class ArchiveNameTests : IDisposable
         _mods.RedeployDirect();
         Assert.Equal("BTDX walls on!", File.ReadAllText(copy));
 
-        // Nothing changed, so the copy is left alone.
         using (File.Open(copy, FileMode.Open, FileAccess.Read, FileShare.Read)) _mods.RedeployDirect();
         Assert.Equal("BTDX walls on!", File.ReadAllText(copy));
     }

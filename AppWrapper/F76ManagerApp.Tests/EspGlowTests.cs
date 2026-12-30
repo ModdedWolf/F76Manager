@@ -143,7 +143,6 @@ public class EspGlowTests
         Assert.Equal(0, prepared[EspMaterialWriter.ZBufferWriteOffset]);
         Assert.Equal(0, prepared[EspMaterialWriter.ZBufferTestOffset]);
 
-        // Re-tint the prepared file; emit is now on so length must stay put.
         Assert.True(EspMaterialWriter.TryPrepareOriginal(
             prepared, 0f, 1f, 0f, strength: 1.5f, throughWalls: false,
             out var again, out err), err);
@@ -168,7 +167,6 @@ public class EspGlowTests
         Assert.True(EspNifWriter.TryValidateGeometryShaderRefs(edited.Bytes, out err), err);
 
         var after = EspNifWriter.ListShaderLinks(edited.Bytes);
-        // Body converted in place + marker shape.
         Assert.Equal(2, after.Count);
         Assert.Equal(before[0].ShaderBlock, after[0].ShaderBlock);
         Assert.Equal(-1, after[0].SkinRef);
@@ -177,7 +175,6 @@ public class EspGlowTests
         Assert.Equal("BSEffectShaderProperty", after[1].ShaderType);
         Assert.Equal(-1, after[1].SkinRef);
         Assert.Contains("m_test.bgem", after[1].Material, StringComparison.OrdinalIgnoreCase);
-        // Marker hangs under an esp_marker NiNode on the root (spin uses an esp_spin child).
         var rootKids = EspNifWriter.ListNodeChildren(edited.Bytes!, 0);
         Assert.Contains(rootKids, node => NodeOwnsShape(edited.Bytes!, node, after[1].ShapeBlock));
     }
@@ -205,7 +202,6 @@ public class EspGlowTests
         Assert.Equal(-1, after[1].SkinRef);
         Assert.EndsWith("g_test.bgem", after[1].Material, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(EspNifWriter.ListNodeChildren(edited.Bytes, 0), c => c == after[1].ShapeBlock);
-        // Box: 12 creases × 2 strips = 24 strips → 96 verts / 48 tris.
         Assert.True(TryReadTriShapeVerticesFromNif(edited.Bytes, after[0].ShapeBlock, out var bodyPos, out int bodyTris));
         Assert.True(TryReadTriShapeVerticesFromNif(edited.Bytes, after[1].ShapeBlock, out var stripPos, out int stripTris));
         Assert.Equal(8, bodyPos.Length / 3);
@@ -222,7 +218,6 @@ public class EspGlowTests
         var before = EspNifWriter.ListShaderLinks(nif);
         Assert.True(TryExtractShapeBlock(nif, before[0].ShapeBlock, out var body));
         Assert.True(EspNifWriter.TrySetShapeScale(body, 0.01f));
-        // Rewrite the nif with the scaled body shape.
         Assert.True(TryReplaceShapeBlock(nif, before[0].ShapeBlock, body, out var scaledNif));
 
         var edited = EspNifWriter.ApplyItemGlow(scaledNif, OneMaterial, "none", outlineRim: true);
@@ -278,7 +273,6 @@ public class EspGlowTests
         Assert.Equal("BSLightingShaderProperty", outlineLinks[0].ShaderType);
         Assert.Equal(0, outlineLinks[0].SkinRef);
         Assert.Equal("BSEffectShaderProperty", outlineLinks[1].ShaderType);
-        // Fixture uses a fake skin index (no BSSkin::Instance), so strips keep ref 0.
         Assert.Equal(0, outlineLinks[1].SkinRef);
         Assert.EndsWith("g_test.bgem", outlineLinks[1].Material, StringComparison.OrdinalIgnoreCase);
         Assert.True(TryReadTriShapeVerticesFromNif(outline.Bytes!, outlineLinks[1].ShapeBlock, out var stripPos, out int stripTris));
@@ -294,7 +288,6 @@ public class EspGlowTests
         int stride = (int)((desc & 0xF) * 4);
         int uvOff = (int)(((desc >> 8) & 0xF) * 4);
         int nrmOff = (int)(((desc >> 16) & 0xF) * 4);
-        // PintSize Arrow layout: half-float stride 20, tangent, no FULLPREC.
         Assert.Equal(EspMarkerFactory.Fo76VertexStride, stride);
         Assert.Equal(20, stride);
         Assert.Equal(EspMarkerFactory.Fo76UvOffset, uvOff);
@@ -307,7 +300,6 @@ public class EspGlowTests
         Assert.True(TryReadTriShapeVertices(shape, 155, out var positions, out int triCount));
         Assert.Equal(4, positions.Length / 3);
         Assert.Equal(2, triCount);
-        // Local verts sit on Z; translation carries the height above the mesh.
         for (int i = 0; i < positions.Length; i += 3)
             Assert.True(positions[i + 2] >= -0.01f, $"vertex Z {positions[i + 2]} should be upright");
     }
@@ -404,7 +396,7 @@ public class EspGlowTests
         Assert.True(EspMaterialWriter.TryReadGlowPaint(painted, out _, out _, out _, out float alpha, out bool depth, out _, out err), err);
         Assert.False(depth);
         Assert.Equal(0.5f, alpha, 2);
-        Assert.Equal(0, BitConverter.ToInt32(painted, 37)); // dst blend One (additive)
+        Assert.Equal(0, BitConverter.ToInt32(painted, 37));
         Assert.Equal(0, painted[EspMaterialWriter.ZBufferWriteOffset]);
         Assert.Equal(0, painted[EspMaterialWriter.ZBufferTestOffset]);
     }
@@ -432,7 +424,6 @@ public class EspGlowTests
             Assert.Equal(facing, startOpacity, 3);
             Assert.Equal(1f, stopOpacity, 3);
 
-            // Same texture and look in one pack: the item and the creature need their own material.
             string other = facing > 0f ? "meshes/actors/test/test.nif" : "meshes/props/test.nif";
             Assert.True(EspBuilder.ProcessMesh(other, nif, look, work, written).Ok);
             Assert.Equal(2, written.Count);
@@ -448,7 +439,6 @@ public class EspGlowTests
     {
         byte[] nif = EspMarkerFactory.CreateLightingFixture(
             @"materials\setdressing\test.bgsm", "BSTriShape", skinRef: -1);
-        // Letters may spin; arrows stay static (PintSize style).
         var edited = EspNifWriter.ApplyItemGlow(
             nif, OneMaterial, "letter", outlineRim: false,
             markerMaterial: @"materials\f76manager\esp\m_test.bgem",
@@ -461,7 +451,6 @@ public class EspGlowTests
         var links = EspNifWriter.ListShaderLinks(edited.Bytes!);
         Assert.Equal(2, links.Count);
         Assert.True(TryExtractShapeBlock(edited.Bytes!, links[1].ShapeBlock, out var shape));
-        // Shape sits at identity under the spin wrapper.
         Assert.Equal(0f, BitConverter.ToSingle(shape, 16));
         Assert.Equal(0f, BitConverter.ToSingle(shape, 20));
         Assert.Equal(0f, BitConverter.ToSingle(shape, 24));
@@ -469,7 +458,7 @@ public class EspGlowTests
         var rootKids = EspNifWriter.ListNodeChildren(edited.Bytes!, 0);
         int markerNode = rootKids.First(n => NodeOwnsShape(edited.Bytes!, n, links[1].ShapeBlock));
         Assert.True(TryExtractShapeBlock(edited.Bytes!, markerNode, out var markerBlk));
-        Assert.Equal(-1, BitConverter.ToInt32(markerBlk, 8)); // placement node has no controller
+        Assert.Equal(-1, BitConverter.ToInt32(markerBlk, 8));
 
         var markerKids = EspNifWriter.ListNodeChildren(edited.Bytes!, markerNode);
         Assert.Single(markerKids);
@@ -477,21 +466,18 @@ public class EspGlowTests
         Assert.True(TryGetBlockType(edited.Bytes!, spinNode, out string spinType));
         Assert.Equal("NiNode", spinType);
         Assert.True(TryExtractShapeBlock(edited.Bytes!, spinNode, out var spinBlk));
-        // Identity transform on esp_spin.
         Assert.Equal(0f, BitConverter.ToSingle(spinBlk, 16));
         Assert.Equal(0f, BitConverter.ToSingle(spinBlk, 20));
         Assert.Equal(0f, BitConverter.ToSingle(spinBlk, 24));
-        Assert.Equal(1f, BitConverter.ToSingle(spinBlk, 28)); // R0
+        Assert.Equal(1f, BitConverter.ToSingle(spinBlk, 28));
         int ctrl = BitConverter.ToInt32(spinBlk, 8);
         Assert.True(ctrl >= 0);
 
-        // Controller 30, interpolator 36, data ~120+
         Assert.True(TryGetBlockSize(edited.Bytes!, ctrl, out int ctrlSize));
         Assert.Equal(30, ctrlSize);
         Assert.True(TryGetBlockSize(edited.Bytes!, ctrl + 1, out int interpSize));
         Assert.Equal(36, interpSize);
         Assert.True(TryExtractShapeBlock(edited.Bytes!, ctrl + 1, out var interp));
-        // Vanilla unset sentinels: -FLT_MAX for T/R, scale = 1 (never +FLT_MAX).
         for (int i = 0; i < 7; i++)
             Assert.Equal(-float.MaxValue, BitConverter.ToSingle(interp, i * 4));
         Assert.Equal(1f, BitConverter.ToSingle(interp, 28));
@@ -552,7 +538,6 @@ public class EspGlowTests
         Assert.True(EspNifWriter.TryCountOutlineHardEdges(box, boxIdx, out int boxEdges));
         Assert.Equal(12, boxEdges);
 
-        // Square pyramid: 4 base + 4 to apex = 8 (base diagonal is coplanar, dropped).
         float[] pyr =
         {
             -50, -50, 0,  50, -50, 0,  50, 50, 0, -50, 50, 0,
@@ -570,7 +555,6 @@ public class EspGlowTests
     [Fact]
     public void Outline_box_with_button_still_12()
     {
-        // Big box + tiny button cube (detail edges must drop).
         var pos = new List<float>
         {
             -64, -64, -64,  64, -64, -64,  64,  64, -64, -64,  64, -64,
@@ -645,7 +629,6 @@ public class EspGlowTests
     [Fact]
     public void Outline_cylinder_keeps_both_rim_loops()
     {
-        // Open cylinder (no caps): top and bottom rims are open-edge loops.
         const int sides = 16;
         const float r = 40f, h = 80f;
         var pos = new List<float>();
@@ -667,7 +650,6 @@ public class EspGlowTests
             idx.Add(b0); idx.Add(t1); idx.Add(t0);
         }
         Assert.True(EspNifWriter.TryGetOutlineHardEdges(pos.ToArray(), idx.ToArray(), 0f, out var segs));
-        // Two rims × sides segments; verticals may also crease depending on normals.
         Assert.True(segs.Count >= sides * 2,
             $"expected ≥ {sides * 2} rim segments, got {segs.Count}");
         int onBottom = 0, onTop = 0;
@@ -737,7 +719,6 @@ public class EspGlowTests
         var links = EspNifWriter.ListShaderLinks(edited.Bytes!);
         Assert.Equal(2, links.Count);
         Assert.True(TryExtractShapeBlock(edited.Bytes!, links[1].ShapeBlock, out var marker));
-        // Shape is identity under the marker node; the node carries the offset.
         Assert.True(TryReadShapeTranslation(marker, out float stx, out float sty, out float stz));
         Assert.InRange(stx, -0.01f, 0.01f);
         Assert.InRange(sty, -0.01f, 0.01f);
@@ -746,18 +727,17 @@ public class EspGlowTests
             out float tx, out float ty, out float tz));
         Assert.InRange(tx, -1f, 1f);
         Assert.InRange(ty, -1f, 1f);
-        // Box top 192 + tip clearance 32 → tip sits just above the mesh.
         Assert.InRange(tz, 221f, 228f);
         Assert.True(TryReadTriShapeVertices(marker, 155, out var tipLocal, out _));
-        Assert.Equal(14, tipLocal.Length / 3); // flat chevron: 7+7 verts
-        Assert.InRange(tipLocal[0], -0.5f, 0.5f); // tip on local X center
-        Assert.InRange(tipLocal[2], -0.5f, 0.5f); // tip at local Z 0 (aims down)
+        Assert.Equal(14, tipLocal.Length / 3);
+        Assert.InRange(tipLocal[0], -0.5f, 0.5f);
+        Assert.InRange(tipLocal[2], -0.5f, 0.5f);
         float maxLocalZ = float.MinValue;
         for (int i = 0; i < tipLocal.Length; i += 3)
             if (tipLocal[i + 2] > maxLocalZ) maxLocalZ = tipLocal[i + 2];
-        Assert.InRange(maxLocalZ, 185f, 195f); // shaft up +Z ~127 × 1.5
+        Assert.InRange(maxLocalZ, 185f, 195f);
         float arrowLen = ExtentOf(tipLocal);
-        Assert.InRange(arrowLen, 185f, 195f); // ~127 × 1.5
+        Assert.InRange(arrowLen, 185f, 195f);
     }
 
     [Fact]
@@ -768,7 +748,7 @@ public class EspGlowTests
         var edited = EspNifWriter.ApplyItemGlow(
             nif, OneMaterial, "arrow", outlineRim: false,
             markerMaterial: @"materials\f76manager\esp\m_test.bgem",
-            markerHeight: 0.15f, // old gap fraction → scale 1.5
+            markerHeight: 0.15f,
             markerSpin: false);
         Assert.Null(edited.Error);
         var links = EspNifWriter.ListShaderLinks(edited.Bytes!);
@@ -806,7 +786,6 @@ public class EspGlowTests
 
         Assert.True(EspNifWriter.TryMeasureSkinnedArrowAnchor(nif,
             out float torsoX, out float torsoY, out float boneZ, out float posedTop));
-        // Posed skin must clear the joint cloud; tip uses that top + gap, not joint alone.
         Assert.True(posedTop > boneZ + 4f,
             $"posed skin top {posedTop} should clear highest joint {boneZ}");
 
@@ -820,13 +799,13 @@ public class EspGlowTests
         Assert.True(TryExtractShapeBlock(edited.Bytes!, links[^1].ShapeBlock, out var arrowShape));
         Assert.True(TryReadTriShapeVertices(arrowShape, 155, out var tipLocal, out _));
         Assert.InRange(tipLocal[0], -0.5f, 0.5f);
-        Assert.InRange(tipLocal[2], -0.5f, 0.5f); // tip-down at local Z 0
+        Assert.InRange(tipLocal[2], -0.5f, 0.5f);
 
         var rootKids = EspNifWriter.ListNodeChildren(edited.Bytes!, 0);
         int markerNode = rootKids.First(n =>
             NodeOwnsShape(edited.Bytes!, n, links[^1].ShapeBlock));
         Assert.True(TryExtractShapeBlock(edited.Bytes!, markerNode, out var node));
-        Assert.Equal(-1, BitConverter.ToInt32(node, 8)); // arrow never spins
+        Assert.Equal(-1, BitConverter.ToInt32(node, 8));
     }
 
     [Fact]
@@ -906,7 +885,6 @@ public class EspGlowTests
         Assert.True(TryExtractShapeBlock(edited.Bytes!, links[^1].ShapeBlock, out var marker));
         Assert.True(TryReadMarkerNodeTranslation(edited.Bytes!, links[^1].ShapeBlock,
             out _, out _, out float tz));
-        // Fixture minZ = -64.
         Assert.InRange(tz, -70f, -58f);
         Assert.True(TryReadTriShapeVertices(marker, 155, out var beamPos, out _));
         float minZ = float.MaxValue, maxZ = float.MinValue;
@@ -927,7 +905,7 @@ public class EspGlowTests
             nif, OneMaterial, "letter", outlineRim: false,
             markerMaterial: @"materials\f76manager\esp\m_test.bgem",
             markerText: "A",
-            markerHeight: 0.9f, // scale sizes the glyph; letters stay AABB-centered
+            markerHeight: 0.9f,
             markerSpin: false);
         Assert.Null(edited.Error);
         var links = EspNifWriter.ListShaderLinks(edited.Bytes!);
@@ -935,7 +913,6 @@ public class EspGlowTests
             out float tx, out float ty, out float tz));
         Assert.InRange(tx, -1f, 1f);
         Assert.InRange(ty, -1f, 1f);
-        // Fixture middle Z = 64; letterH = 34 * 0.9 → tz ≈ 64 - 15.3 ≈ 48.7
         Assert.InRange(tz, 40f, 55f);
     }
 
@@ -952,7 +929,7 @@ public class EspGlowTests
         var links = EspNifWriter.ListShaderLinks(edited.Bytes!);
         Assert.Equal(2, links.Count);
         Assert.True(TryReadTriShapeVerticesFromNif(edited.Bytes!, links[1].ShapeBlock, out var icon, out _));
-        Assert.Equal(4, icon.Length / 3); // generated card glyph
+        Assert.Equal(4, icon.Length / 3);
         Assert.True(TryExtractShapeBlock(edited.Bytes!, links[1].ShapeBlock, out var shape));
         Assert.True(TryReadShapeTranslation(shape, out float tx, out float ty, out float tz));
         Assert.InRange(tx, -0.01f, 0.01f);
@@ -986,7 +963,6 @@ public class EspGlowTests
     [Fact]
     public void Icon_marker_caps_under_65535_when_mesh_is_huge()
     {
-        // Two dense shapes (~35k verts each) would merge past 65k without the cap.
         byte[] nif = EspMarkerFactory.CreateDenseMultiShapeFixture(
             @"materials\setdressing\test.bgsm", shapeCount: 2, vertsPerShape: 35000);
         var edited = EspNifWriter.ApplyItemGlow(
@@ -1049,7 +1025,6 @@ public class EspGlowTests
             return tz;
         }
 
-        // Default gap keeps AABB-centered placement: midZ 64 − letterH/2 (34*1.5/2) ≈ 38.5.
         float atDefault = NodeZ(EspMarkerFactory.DefaultMarkerGap);
         Assert.InRange(atDefault, 36f, 42f);
 
@@ -1071,7 +1046,6 @@ public class EspGlowTests
         Assert.True(eight.Positions.Length / 3 > 4);
         Assert.NotEqual(b.Positions.Length, eight.Positions.Length);
 
-        // B keeps a straight left spine near x≈0.16*cell; 8 pinches both sides at the waist.
         float Cell = 20f * 1.5f;
         float leftB = float.MaxValue, left8 = float.MaxValue;
         float rightAtWaistB = float.MinValue, leftAtWaist8 = float.MaxValue, rightAtWaist8 = float.MinValue;
@@ -1097,9 +1071,7 @@ public class EspGlowTests
             }
         }
 
-        // B's leftmost verts sit on the spine (cell-centered around 0).
         Assert.True(leftB < -Cell * 0.25f, $"B spine should reach left edge ({leftB})");
-        // 8's waist is pinched on both sides — narrower than B's right bowl tip.
         Assert.True(rightAtWaistB > 0f, "B waist should reach into the right bowl");
         Assert.True(leftAtWaist8 > left8 + Cell * 0.05f,
             $"8 waist should pinch inward from its left edge ({leftAtWaist8} vs {left8})");
@@ -1123,15 +1095,12 @@ public class EspGlowTests
             var links = EspNifWriter.ListShaderLinks(edited.Bytes!);
             Assert.True(TryReadMarkerNodeTranslation(edited.Bytes!, links[^1].ShapeBlock,
                 out _, out _, out float tz));
-            // Node is text bottom; mid = tz + letterH/2. letterH = 34*1.5 = 51 → +25.5
             return tz + 34f * 1.5f * 0.5f;
         }
 
         float midDefault = LetterMidZ(EspMarkerFactory.DefaultMarkerGap);
         float midRaised = LetterMidZ(EspMarkerFactory.DefaultMarkerGap + 80f);
-        // Fixture AABB mid Z = 64 at default gap.
         Assert.InRange(midDefault, 60f, 68f);
-        // Height slider still nudges a centered letter.
         Assert.InRange(midRaised - midDefault, 78f, 82f);
     }
 
@@ -1149,7 +1118,6 @@ public class EspGlowTests
         var links = EspNifWriter.ListShaderLinks(edited.Bytes!);
         Assert.True(TryReadMarkerNodeTranslation(edited.Bytes!, links[^1].ShapeBlock,
             out _, out _, out float tz));
-        // Billboard node sits at text center ≈ AABB mid 64.
         Assert.InRange(tz, 60f, 68f);
         Assert.True(TryGetBlockType(edited.Bytes!,
             EspNifWriter.ListNodeChildren(edited.Bytes!, 0)
@@ -1198,9 +1166,8 @@ public class EspGlowTests
         Assert.True(TryGetBlockSize(edited.Bytes!, markerNode, out int nodeSize));
         Assert.Equal(82, nodeSize);
         Assert.True(TryExtractShapeBlock(edited.Bytes!, markerNode, out var node));
-        Assert.Equal(-1, BitConverter.ToInt32(node, 8)); // no spin even when markerSpin requested
+        Assert.Equal(-1, BitConverter.ToInt32(node, 8));
         Assert.Equal((ushort)4, BitConverter.ToUInt16(node, node.Length - 2));
-        // Identity rotation — FO76 ignores extra Rx on NiBillboardNode.
         float[] expectedRot = { 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f };
         for (int i = 0; i < 9; i++)
             Assert.Equal(expectedRot[i], BitConverter.ToSingle(node, 28 + i * 4), 3);
@@ -1209,7 +1176,7 @@ public class EspGlowTests
         float minY = float.MaxValue, maxY = float.MinValue;
         for (int i = 0; i + 2 < pos.Length; i += 3)
         {
-            Assert.InRange(pos[i + 2], -0.05f, 0.05f); // vanilla XY card, z ≈ 0
+            Assert.InRange(pos[i + 2], -0.05f, 0.05f);
             minY = Math.Min(minY, pos[i + 1]);
             maxY = Math.Max(maxY, pos[i + 1]);
         }
@@ -1217,7 +1184,7 @@ public class EspGlowTests
         Assert.InRange((minY + maxY) * 0.5f, -2f, 2f);
 
         Assert.True(TryGetRootBsxFlags(edited.Bytes!, out uint bsx), "root should carry BSXFlags");
-        Assert.Equal(1u, bsx & 1u); // Animated — FO76 skips billboard updates without it
+        Assert.Equal(1u, bsx & 1u);
     }
 
     [Fact]
@@ -1277,13 +1244,12 @@ public class EspGlowTests
         float minZ = float.MaxValue, maxZ = float.MinValue;
         for (int i = 0; i + 2 < pos.Length; i += 3)
         {
-            Assert.InRange(pos[i + 1], -0.05f, 0.05f); // upright XZ plane, y ≈ 0
+            Assert.InRange(pos[i + 1], -0.05f, 0.05f);
             minZ = Math.Min(minZ, pos[i + 2]);
             maxZ = Math.Max(maxZ, pos[i + 2]);
         }
         Assert.True(maxZ > minZ + 10f);
         Assert.True(minZ < 10f && maxZ > 20f, $"static letter should stand on XZ (z {minZ}..{maxZ})");
-        // Static letter (no billboard, no spin) leaves BSXFlags alone.
         Assert.False(TryGetRootBsxFlags(edited.Bytes!, out uint bsx) && (bsx & 1u) != 0);
     }
 
@@ -1305,7 +1271,7 @@ public class EspGlowTests
         int p = 4 + 4;
         uint extra = BitConverter.ToUInt32(shape, 4);
         p += (int)extra * 4;
-        p += 4 + 4; // controller + flags
+        p += 4 + 4;
         if (p + 12 > shape.Length) return false;
         tx = BitConverter.ToSingle(shape, p);
         ty = BitConverter.ToSingle(shape, p + 4);
@@ -1327,8 +1293,8 @@ public class EspGlowTests
         Assert.True(TryReadTriShapeVertices(taller, 155, out var tallPos, out _));
         Assert.Equal(14, tinyPos.Length / 3);
         Assert.Equal(ExtentOf(tinyPos), ExtentOf(bigPos), 2);
-        Assert.InRange(ExtentOf(tinyPos), 185f, 195f); // ~127 × 1.5
-        Assert.InRange(ExtentOf(tallPos), 375f, 387f); // ~127 × 3
+        Assert.InRange(ExtentOf(tinyPos), 185f, 195f);
+        Assert.InRange(ExtentOf(tallPos), 375f, 387f);
         Assert.Equal(15, EspMarkerFactory.BuildAlphaProperty().Length);
     }
 
@@ -1347,7 +1313,7 @@ public class EspGlowTests
         Assert.Equal(1f, alpha, 3);
         Assert.False(depth);
         Assert.True(string.IsNullOrEmpty(diffuse));
-        Assert.Equal(0u, BitConverter.ToUInt32(painted, 37)); // destination One
+        Assert.Equal(0u, BitConverter.ToUInt32(painted, 37));
     }
 
     [Fact]
@@ -1368,7 +1334,7 @@ public class EspGlowTests
         Assert.False(string.IsNullOrWhiteSpace(diffuse));
         Assert.Equal(0, solid[EspMaterialWriter.ZBufferWriteOffset]);
         Assert.Equal(1, solid[EspMaterialWriter.ZBufferTestOffset]);
-        Assert.Equal(0, solid[48]); // Fill is one-sided
+        Assert.Equal(0, solid[48]);
 
         var outline = new EspMaterialWriter.GlowOptions
         {
@@ -1378,16 +1344,15 @@ public class EspGlowTests
             DiffusePath = EspMaterialWriter.FlatWhiteDiffuse
         };
         Assert.True(EspMaterialWriter.TryCreateItemGlowBgem(null, outline, out var rim, out err), err);
-        Assert.Equal(1, rim[48]); // Outline hard-edge strips are two-sided
+        Assert.Equal(1, rim[48]);
         Assert.True(TryFindFalloffFlags(rim, out byte falloff, out byte falloffColor), "falloff flags");
-        Assert.Equal((byte)0, falloff); // flat color, no falloff
+        Assert.Equal((byte)0, falloff);
         Assert.Equal((byte)0, falloffColor);
         Assert.True(EspMaterialWriter.TryReadGlowPaint(rim, out _, out _, out _, out _, out _, out string rimDiffuse, out err), err);
         Assert.Equal(EspMaterialWriter.FlatWhiteDiffuse, rimDiffuse.Replace('\\', '/'),
             StringComparer.OrdinalIgnoreCase);
         Assert.DoesNotContain("noglow", rimDiffuse, StringComparison.OrdinalIgnoreCase);
 
-        // Flat color must refuse a vendor source photo and keep the glass diffuse.
         Assert.True(EspMaterialWriter.TryCreateItemGlowBgem(null, fill, out var glassOnly, out err), err);
         Assert.True(EspMaterialWriter.TryReadGlowPaint(glassOnly, out _, out _, out _, out _, out _, out string glassDiffuse, out err), err);
         var vendorish = (byte[])glassOnly.Clone();
@@ -1424,16 +1389,16 @@ public class EspGlowTests
         if (bgem == null || bgem.Length < 64) return false;
         uint version = BitConverter.ToUInt32(bgem, 4);
         int p = 8;
-        p += 4 + 16 + 4; // tile + uv + alpha
-        p += 1 + 4 + 4; // blend
-        p += 4; // alphaTestRef, alphaTest, zWrite, zTest
-        p += 2; // SSR
-        p += 4; // decal/twoSided/decalNoFade/nonOccluder
-        p += 2 + 4; // refraction
-        p += 1; // env mapping shared
+        p += 4 + 16 + 4;
+        p += 1 + 4 + 4;
+        p += 4;
+        p += 2;
+        p += 4;
+        p += 2 + 4;
+        p += 1;
         if (version < 10) p += 4;
-        p += 1; // grayscale
-        if (version >= 6) p += 1; // maskWrites
+        p += 1;
+        if (version >= 6) p += 1;
         int texCount = version >= 10 ? 8 : 5;
         for (int i = 0; i < texCount; i++)
         {
@@ -1447,21 +1412,21 @@ public class EspGlowTests
             if (p + 4 > bgem.Length) return false;
             int len = BitConverter.ToInt32(bgem, p);
             if (len < 0 || p + 4 + len > bgem.Length) return false;
-            p += 4 + len; // roughness
+            p += 4 + len;
             if (p + 4 > bgem.Length) return false;
             len = BitConverter.ToInt32(bgem, p);
             if (len < 0 || p + 4 + len > bgem.Length) return false;
-            p += 4 + len; // dirt
+            p += 4 + len;
             if (p + 1 > bgem.Length) return false;
             byte glassEnabled = bgem[p++];
             if (glassEnabled != 0)
             {
-                p += 12 + 4; // fresnel + blur
+                p += 12 + 4;
                 if (version >= 22) p += 4;
-                p += 4; // refraction scale
+                p += 4;
             }
         }
-        if (version >= 10) p += 1 + 4; // effect env + scale
+        if (version >= 10) p += 1 + 4;
         if (p + 6 > bgem.Length) return false;
         falloff = bgem[p + 2];
         falloffColor = bgem[p + 3];
@@ -1504,9 +1469,9 @@ public class EspGlowTests
             }
         }
         if (version >= 10) p += 1 + 4;
-        p += 6; // flags
-        p += 12; // base color
-        p += 4; // baseColorScale
+        p += 6;
+        p += 12;
+        p += 4;
         if (p + 16 > bgem.Length) return false;
         startAngle = BitConverter.ToSingle(bgem, p);
         stopAngle = BitConverter.ToSingle(bgem, p + 4);
@@ -1563,7 +1528,6 @@ public class EspGlowTests
         alphaRef = -1;
         if (!EspMarkerFactory.TryReadVertexDesc(shape, bsVersion, out _, out int descOff))
             return false;
-        // desc sits after skin+shader+alpha (12 bytes)
         alphaRef = BitConverter.ToInt32(shape, descOff - 4);
         return true;
     }
@@ -1573,12 +1537,9 @@ public class EspGlowTests
         positions = Array.Empty<float>();
         triCount = 0;
         if (!EspNifWriter.TryValidate(nif, out _)) return false;
-        // Re-parse via shader links then pull the shape bytes from a round-trip list.
         var links = EspNifWriter.ListShaderLinks(nif);
         var link = links.FirstOrDefault(l => l.ShapeBlock == shapeBlock);
         if (link == null) return false;
-        // Extract the block by rebuilding offsets from TryValidate path — use ListNodeChildren host.
-        // Simpler: walk raw file through EspNifWriter public API isn't available; parse lightly.
         return TryExtractShapeBlock(nif, shapeBlock, out var shape) &&
                TryReadTriShapeVertices(shape, 155, out positions, out triCount);
     }
@@ -1638,10 +1599,6 @@ public class EspGlowTests
         }
     }
 
-    /// <summary>
-    /// True when <paramref name="node"/> owns the shape directly or via one
-    /// identity <c>esp_spin</c> child (spin wrappers sit between marker and shape).
-    /// </summary>
     private static bool NodeOwnsShape(byte[] nif, int node, int shapeBlock)
     {
         var kids = EspNifWriter.ListNodeChildren(nif, node);
@@ -1695,7 +1652,7 @@ public class EspGlowTests
             pos += blockCount * 2;
             pos += blockCount * 4;
             int stringCount = BitConverter.ToInt32(nif, pos); pos += 4;
-            pos += 4; // maxLen
+            pos += 4;
             for (int i = 0; i < stringCount; i++)
             {
                 int len = BitConverter.ToInt32(nif, pos); pos += 4;
@@ -1729,9 +1686,9 @@ public class EspGlowTests
             int pos = 0;
             while (pos < nif.Length && nif[pos] != 10) pos++;
             if (pos < nif.Length) pos++;
-            pos += 4; // version
+            pos += 4;
             if (nif[pos++] != 1) return false;
-            pos += 4; // user
+            pos += 4;
             int blockCount = BitConverter.ToInt32(nif, pos); pos += 4;
             uint bsVersion = BitConverter.ToUInt32(nif, pos); pos += 4;
             _ = bsVersion;
@@ -1744,7 +1701,7 @@ public class EspGlowTests
             {
                 int len = BitConverter.ToInt32(nif, pos); pos += 4 + len;
             }
-            pos += blockCount * 2; // type index
+            pos += blockCount * 2;
             var sizes = new int[blockCount];
             for (int i = 0; i < blockCount; i++)
             {
@@ -1752,7 +1709,7 @@ public class EspGlowTests
                 pos += 4;
             }
             int stringCount = (int)BitConverter.ToUInt32(nif, pos); pos += 4;
-            pos += 4; // max
+            pos += 4;
             for (int i = 0; i < stringCount; i++)
             {
                 int len = BitConverter.ToInt32(nif, pos); pos += 4 + len;
@@ -1830,8 +1787,6 @@ public class EspGlowTests
 
             var result = EspBuilder.Build(catalog, request);
             Assert.True(result.Ok, result.Error + " " + string.Join(" ", result.Warnings));
-            // Bobble: solid in-place convert + arrow. Skinned bot: lighting body +
-            // bind-pose edge lines + beam marker.
             Assert.Equal(2, result.MeshCount);
             Assert.True(result.MaterialCount >= 1);
             Assert.DoesNotContain(result.Warnings, w => w.Contains("Beam, Arrow, and Icon", StringComparison.OrdinalIgnoreCase));
@@ -1856,7 +1811,6 @@ public class EspGlowTests
             Assert.True(botLinks.Count(l => l.ShaderType == "BSEffectShaderProperty") >= 2,
                 "bot outline needs edge lines plus the beam marker");
 
-            // Outline BGEMs must sample solid white, not the glass template / NoGlow.
             bool foundFlatWhite = false;
             foreach (var bgemPath in paths.Where(p => p.EndsWith(".bgem") && p.Contains("f76manager/esp/")))
             {
@@ -2112,7 +2066,6 @@ public class EspGlowTests
             Assert.Equal(before[i].SkinRef, after[i].SkinRef);
             Assert.Equal(before[i].ShaderType, after[i].ShaderType);
         }
-        // Edge strips get their own skin instance; the beam marker stays unskinned.
         var bodySkins = before
             .Where(l => l.ShaderType == "BSLightingShaderProperty" && l.SkinRef != -1)
             .Select(l => l.SkinRef)
@@ -2130,7 +2083,6 @@ public class EspGlowTests
             c.SkinRef == -1 &&
             c.ShaderType == "BSEffectShaderProperty");
 
-        // Strips keep the body's skinned vertex layout (stride 32 on vendorbot).
         var body = before.First(l => l.SkinRef != -1 && l.ShaderType == "BSLightingShaderProperty");
         var strip = strips.First();
         Assert.True(TryExtractShapeBlock(edited.Bytes!, body.ShapeBlock, out var bodyShape));
@@ -2138,7 +2090,7 @@ public class EspGlowTests
         Assert.True(EspMarkerFactory.TryReadVertexDesc(bodyShape, 155, out ulong bodyDesc, out _));
         Assert.True(EspMarkerFactory.TryReadVertexDesc(stripShape, 155, out ulong stripDesc, out _));
         Assert.Equal(bodyDesc & 0xF, stripDesc & 0xF);
-        Assert.Equal(8u, bodyDesc & 0xF); // stride 32
+        Assert.Equal(8u, bodyDesc & 0xF);
         Assert.Equal((bodyDesc >> 44) & 0x7FF, (stripDesc >> 44) & 0x7FF);
         Assert.True(TryReadTriShapeVerticesFromNif(edited.Bytes!, strip.ShapeBlock, out var stripPos, out int stripTris));
         Assert.True(stripPos.Length / 3 >= 4);
@@ -2215,7 +2167,7 @@ public class EspGlowTests
                     new EspSelectionItem
                     {
                         EntryId = "plant_a_dup",
-                        Look = null // uncustomized duplicate sharing meshA must not clobber plant_a's red look
+                        Look = null
                     },
                     new EspSelectionItem
                     {
@@ -2293,8 +2245,6 @@ public class EspGlowTests
             Assert.True(EspNifWriter.TryValidate(edited.Bytes, out var err), err);
             Assert.True(EspNifWriter.TryValidateGeometryShaderRefs(edited.Bytes, out err), err);
 
-            // Parse edited NIF and assert zero BSLightingShaderProperty*Controller blocks target a non-lighting shader,
-            // and zero NiControllerSequence ControlledBlocks reference BSLightingShaderProperty on converted shapes.
             Assert.True(EspNifWriter.TryParseForTests(edited.Bytes, out var btypes, out var blocks, out var strings));
             for (int i = 0; i < btypes.Length; i++)
             {

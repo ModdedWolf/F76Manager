@@ -81,6 +81,10 @@
                     <img id="app-logo" src="assets/Icon-nobg.png" alt="Vault Logo" class="logo">
                     <script>
                         (function () {
+                            try {
+                                if (window.matchMedia('(max-width: 1100px)').matches)
+                                    document.getElementById('sidebar').classList.add('collapsed');
+                            } catch (e) { }
                             var el = document.getElementById('app-logo');
                             if (!el) return;
                             var cached = null;

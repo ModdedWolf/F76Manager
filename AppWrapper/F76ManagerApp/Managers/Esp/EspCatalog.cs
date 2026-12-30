@@ -9,10 +9,6 @@ using System.Text.Json.Serialization;
 
 namespace F76ManagerApp.Managers.Esp
 {
-    /// <summary>
-    /// Catalog search: plain case-insensitive substring, plus a match that ignores spaces,
-    /// underscores and dashes so "ghost boy" finds both "Ghost Boy" and "SDOW_SlasherGhostBoy".
-    /// </summary>
     public static class EspSearch
     {
         public static string Normalize(string? s)
@@ -52,7 +48,6 @@ namespace F76ManagerApp.Managers.Esp
             return haystack.Length > 0 && words.All(w => haystack.Contains(w, StringComparison.Ordinal));
         }
 
-        /// <summary>True when the entry has a real in-game name and is not cut or test content.</summary>
         public static bool IsNamedItem(string? name, string? editorId)
         {
             if (string.IsNullOrWhiteSpace(name) || name.Contains('_')) return false;
@@ -69,7 +64,6 @@ namespace F76ManagerApp.Managers.Esp
         public static bool IsExactName(EspQuery query, string? name) =>
             query.Words.Length > 0 && Words(name).SequenceEqual(query.Words);
 
-        /// <summary>Sort key for search results: lower is a better match.</summary>
         public static int Rank(EspQuery query, string? name, bool named)
         {
             if (!MatchesName(query, name)) return named ? 10 : 11;
@@ -91,7 +85,6 @@ namespace F76ManagerApp.Managers.Esp
         }
     }
 
-    /// <summary>A search text prepared once and matched against many entries.</summary>
     public sealed class EspQuery
     {
         public EspQuery(string? text)
@@ -107,7 +100,6 @@ namespace F76ManagerApp.Managers.Esp
         public bool IsEmpty => Text.Length == 0;
     }
 
-    /// <summary>One search split into the name filters, best matches first.</summary>
     public sealed class EspSearchResults
     {
         public List<EspEntry> All { get; }
@@ -121,7 +113,6 @@ namespace F76ManagerApp.Managers.Esp
             var rows = entries.Select(e => (Entry: e, Named: EspSearch.IsNamedItem(e.Name, e.EditorId))).ToList();
             if (!query.IsEmpty)
             {
-                // Shorter names are closer to the search text, so they win within a rank.
                 rows = rows
                     .Select(r => (Row: r, Rank: EspSearch.Rank(query, r.Entry.Name, r.Named)))
                     .OrderBy(x => x.Rank)
@@ -158,17 +149,9 @@ namespace F76ManagerApp.Managers.Esp
         [JsonIgnore]
         public Dictionary<string, List<string>> MeshUsers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>
-        /// Body/skin meshes belonging to the player human (or player-ghoul) race.
-        /// Editing these would tint every player; the builder refuses them.
-        /// </summary>
         [JsonIgnore]
         public HashSet<string> PlayerBodyMeshes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>
-        /// Worn meshes from playable ARMO records. Editing these would outline
-        /// any player wearing that armor; the builder refuses them.
-        /// </summary>
         [JsonIgnore]
         public HashSet<string> PlayerWearableMeshes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
@@ -188,7 +171,6 @@ namespace F76ManagerApp.Managers.Esp
         public string Name { get; set; } = "";
         public string RecordType { get; set; } = "";
         public string Category { get; set; } = "";
-        /// <summary>Race skeleton nif for modular robot attach-frame resolution.</summary>
         public string? SkeletonMesh { get; set; }
         public List<EspPart> Parts { get; set; } = new();
         public List<string> Components { get; set; } = new();
@@ -222,11 +204,9 @@ namespace F76ManagerApp.Managers.Esp
             "MISC", "ALCH", "WEAP", "BOOK", "NOTE", "KEYM", "AMMO",
             "FLOR", "TREE", "CONT", "FURN", "ACTI", "MSTT", "STAT",
             "NPC_", "ARMO", "ARMA", "OMOD", "CMPO", "HDPT", "OTFT", "INGR",
-            // Link-only: never become catalog entries.
             "RACE", "LVLN", "COBJ"
         };
 
-        /// <summary>Races whose body/skin meshes are shared with the player avatar.</summary>
         private static readonly HashSet<string> PlayerSharedRaceEditorIds = new(StringComparer.OrdinalIgnoreCase)
         {
             "HumanRace",
@@ -236,24 +216,16 @@ namespace F76ManagerApp.Managers.Esp
             "SCORE_S5_Inspector_HumanChildRace"
         };
 
-        // FO4/FO76 NPC ACBS template flag bits (uint16 at offset 16).
         private const ushort TemplateUseTraits = 0x0001;
         private const ushort TemplateUseModel = 0x0040;
         private const ushort TemplateUseInventory = 0x0100;
         private const uint AcbsFemale = 0x00000001;
 
-        /// <summary>FO4/FO76 ARMO record-header flag: armor is not player-wearable.</summary>
         private const uint ArmoNonPlayable = 0x00000004;
 
-        /// <summary>
-        /// Robot races whose body is assembled from Object Mods (no ARMA MOD2).
-        /// When skin resolution yields nothing, pull part meshes under these folders.
-        /// </summary>
         private static readonly Dictionary<string, string[]> ModularRobotMeshFolders =
             new(StringComparer.OrdinalIgnoreCase)
             {
-                // Exact paths for Assaultron match All Enemies' proven core parts
-                // (no DLC01 wasteland/construction variants — those crash packs).
                 ["AssaultronRace"] = new[]
                 {
                     "meshes/actors/robot/parts/headassaultron.nif",
@@ -270,7 +242,6 @@ namespace F76ManagerApp.Managers.Esp
                     "meshes/actors/robot/parts/legrightarmorassaultronlow.nif",
                     "meshes/actors/robot/parts/legrightarmorassaultronupper.nif"
                 },
-                // Prefix match OR filename must contain the race token (shared robot/parts tree).
                 ["ProtectronRace"] = new[]
                 {
                     "meshes/actors/dlc01/robot/parts/protectron/",
@@ -354,7 +325,7 @@ namespace F76ManagerApp.Managers.Esp
                         return cached;
                     }
                 }
-                catch { /* rebuild */ }
+                catch {  }
             }
 
             progress?.Invoke("Reading game strings...");
@@ -372,7 +343,6 @@ namespace F76ManagerApp.Managers.Esp
 
             Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
             string json = JsonSerializer.Serialize(catalog, JsonOpts);
-            // Parallel tests may race on catalog.json — retry a few times.
             for (int attempt = 0; ; attempt++)
             {
                 try
@@ -441,9 +411,6 @@ namespace F76ManagerApp.Managers.Esp
         {
             var map = new Dictionary<uint, string>();
 
-            // The game's own Localization.ba2 is updated with every patch. Loose extracted
-            // strings files go stale, so newer items (e.g. Ghost Boy) would lose their names.
-            // Prefer the archive unless a loose source is newer (a deliberate override).
             if (TryLoadArchiveStrings(dataPath, map)) return map;
 
             string json = Path.Combine(dataPath, "SeventySix_en.STRINGS.json");
@@ -568,7 +535,6 @@ namespace F76ManagerApp.Managers.Esp
             using var fs = File.OpenRead(esmPath);
             using var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
 
-            // Skip TES4
             if (!TryReadRecordHeader(br, out var recType, out var dataSize, out _, out _)) return catalog;
             if (recType == "TES4") fs.Position += dataSize;
             else fs.Position = 0;
@@ -583,15 +549,12 @@ namespace F76ManagerApp.Managers.Esp
 
                 if (recType == "GRUP")
                 {
-                    // GRUP header: type(4) + groupSize(4) + label(4) + groupType(4) + stamp(4) + unknown(4) = 24
-                    // dataSize field is total group size including header
                     long groupEnd = start + dataSize;
                     if (groupEnd < fs.Position || groupEnd > length)
                     {
                         fs.Position = Math.Min(length, start + 24);
                         continue;
                     }
-                    // Stay inside group; records follow. Do not skip the whole group.
                     continue;
                 }
 
@@ -653,15 +616,12 @@ namespace F76ManagerApp.Managers.Esp
                 byForm[raw.FormId] = raw;
             }
 
-            // Built once — ResolveActorMeshes skips these so NPC outfits don't
-            // glow armor the player can wear.
             var playerWearables = CollectPlayerWearableMeshes(byForm);
             var actorIndex = new ActorResolveIndex(byForm, playerWearables);
 
             var entries = new List<EspEntry>();
             foreach (var raw in scratch)
             {
-                // Link-only or head-part records: used while resolving actors/recipes, never listed.
                 if (raw.Type is "RACE" or "LVLN" or "HDPT" or "OTFT" or "COBJ")
                     continue;
 
@@ -686,7 +646,6 @@ namespace F76ManagerApp.Managers.Esp
 
                 if (parts.Count == 0 && raw.Type is not "NPC_")
                 {
-                    // Still include named records without meshes? Skip.
                     if (raw.Type is "MISC" or "ALCH" or "WEAP" or "BOOK" or "FLOR" or "CONT" or "ACTI" or "FURN" or "NOTE" or "AMMO" or "KEYM" or "INGR" or "MSTT" or "STAT" or "ARMO" or "ARMA" or "OMOD")
                         continue;
                 }
@@ -697,7 +656,6 @@ namespace F76ManagerApp.Managers.Esp
                     foreach (var cvpa in cvpaList)
                     {
                         if (cvpa.Length < 8) continue;
-                        // list of {int count, formId component}
                         for (int o = 0; o + 8 <= cvpa.Length; o += 8)
                         {
                             uint compId = BitConverter.ToUInt32(cvpa, o + 4);
@@ -731,7 +689,6 @@ namespace F76ManagerApp.Managers.Esp
                 });
             }
 
-            // Expand junk-by-component as virtual category membership via tags already set.
             catalog.Entries = entries
                 .GroupBy(e => e.Id, StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.First())
@@ -756,7 +713,6 @@ namespace F76ManagerApp.Managers.Esp
                     entryByForm[e.FormId] = e;
             }
 
-            // Map harvested item FormID (FLOR.PFIG) -> collectible world plant EspEntry.
             var floraByHarvestForm = new Dictionary<uint, EspEntry>();
             foreach (var raw in scratch)
             {
@@ -772,7 +728,6 @@ namespace F76ManagerApp.Managers.Esp
                 }
             }
 
-            // Parse COBJ records: CNAM = created item FormID, FVPA = { uint32 itemFormId, uint32 count } pairs.
             var recipeByCreatedForm = new Dictionary<uint, (List<EspRecipeIngredient> Ingredients, bool IsCut)>();
             foreach (var raw in scratch)
             {
@@ -872,7 +827,6 @@ namespace F76ManagerApp.Managers.Esp
                 }
             }
 
-            // Also attach recipes to matching "Recipe: X" / "Plan: X" entries so looking up either works.
             foreach (var e in catalog.Entries)
             {
                 if (e.Recipe != null || string.IsNullOrWhiteSpace(e.Name)) continue;
@@ -907,8 +861,6 @@ namespace F76ManagerApp.Managers.Esp
                     if (!string.IsNullOrWhiteSpace(n)) set.Add(n);
                 }
             }
-            // Always refuse the standard characterassets tree even if race skin
-            // parsing missed a part (hands, head, body).
             foreach (var entry in byForm.Values)
             {
                 if (entry.Type is not ("ARMA" or "ARMO" or "HDPT")) continue;
@@ -928,10 +880,6 @@ namespace F76ManagerApp.Managers.Esp
             return set;
         }
 
-        /// <summary>
-        /// Every worn mesh belonging to an ARMO the player can equip. Glowing these
-        /// would outline players in the same armor as NPC outfits.
-        /// </summary>
         private static HashSet<string> CollectPlayerWearableMeshes(Dictionary<uint, RawRecord> byForm)
         {
             var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -940,8 +888,6 @@ namespace F76ManagerApp.Managers.Esp
                 if (raw.Type != "ARMO") continue;
                 if ((raw.Flags & ArmoNonPlayable) != 0) continue;
 
-                // Collect for both sexes and every race the ARMA lists — a mesh
-                // shared with any player-wearable piece must stay untinted.
                 foreach (var armaId in GetFormIds(raw.Fields, "MODL"))
                 {
                     if (!byForm.TryGetValue(armaId, out var arma) || arma.Type != "ARMA")
@@ -979,10 +925,7 @@ namespace F76ManagerApp.Managers.Esp
             dataSize = br.ReadUInt32();
             flags = br.ReadUInt32();
             formId = br.ReadUInt32();
-            br.ReadUInt32(); // version control
-            // FO4/FO76 records have an extra uint16 unknown / version after VC info in some versions.
-            // Actually TES5/FO4 header is 24 bytes: type4 + size4 + flags4 + id4 + vc4 = 20... 
-            // FO4 adds uint16 form version + uint16 = 24 total.
+            br.ReadUInt32();
             br.ReadUInt16();
             br.ReadUInt16();
             return true;
@@ -993,7 +936,6 @@ namespace F76ManagerApp.Managers.Esp
             if (payload.Length < 4) return payload;
             uint uncompressed = BitConverter.ToUInt32(payload, 0);
             using var input = new MemoryStream(payload, 4, payload.Length - 4);
-            // Bethesda uses zlib (sometimes with 2-byte zlib header)
             try
             {
                 using var zlib = new ZLibStream(input, CompressionMode.Decompress);
@@ -1004,7 +946,6 @@ namespace F76ManagerApp.Managers.Esp
             catch
             {
                 input.Position = 0;
-                // Deflate without zlib header
                 using var deflate = new DeflateStream(input, CompressionMode.Decompress);
                 using var output = new MemoryStream();
                 deflate.CopyTo(output);
@@ -1029,9 +970,8 @@ namespace F76ManagerApp.Managers.Esp
                     if (pos + 6 > payload.Length) break;
                     type = Encoding.ASCII.GetString(payload, pos, 4);
                     pos += 4;
-                    pos += 2; // dummy size
+                    pos += 2;
                     size = (ushort)Math.Min(realSize, int.MaxValue);
-                    // real size may exceed ushort; use realSize
                     if (pos + realSize > payload.Length) break;
                     var big = new byte[realSize];
                     Buffer.BlockCopy(payload, pos, big, 0, (int)realSize);
@@ -1089,7 +1029,6 @@ namespace F76ManagerApp.Managers.Esp
                     int n = data.Length;
                     if (n > 0 && data[n - 1] == 0) n--;
                     if (n <= 0) continue;
-                    // 4-byte form ids are resolved after the full scan.
                     if (n == 4) continue;
                     string s = Encoding.UTF8.GetString(data, 0, n);
                     if (s.EndsWith(".nif", StringComparison.OrdinalIgnoreCase) &&
@@ -1117,10 +1056,6 @@ namespace F76ManagerApp.Managers.Esp
             return ids;
         }
 
-        /// <summary>
-        /// Follow MODL form-id references up to one further hop so CAMP vendor
-        /// furniture that points at a skin static still gets that static's nif.
-        /// </summary>
         private static List<string> ResolveMeshPaths(
             RawRecord raw,
             Dictionary<uint, List<string>> meshByForm,
@@ -1157,11 +1092,6 @@ namespace F76ManagerApp.Managers.Esp
             return result;
         }
 
-        /// <summary>
-        /// NPC_ body comes from race skin + outfit armor addons, not MODL.
-        /// Follows templates / leveled lists when traits, model, or inventory are inherited.
-        /// </summary>
-        /// <summary>Lookups shared by every NPC during one catalog build.</summary>
         private sealed class ActorResolveIndex
         {
             private readonly Dictionary<uint, RawRecord> _byForm;
@@ -1244,7 +1174,6 @@ namespace F76ManagerApp.Managers.Esp
                 bool female = (GetAcbsFlags(actor.Fields) & AcbsFemale) != 0;
                 ushort templateFlags = GetAcbsTemplateFlags(actor.Fields);
 
-                // Leveled templates: union meshes from member NPCs.
                 if (templateId != 0 && byForm.TryGetValue(templateId, out var template) && template.Type == "LVLN")
                 {
                     foreach (var memberId in GetLevelListMembers(template.Fields))
@@ -1263,7 +1192,6 @@ namespace F76ManagerApp.Managers.Esp
                     }
                 }
 
-                // Walk the NPC template chain to fill missing race / skin / outfit.
                 if (templateId != 0)
                 {
                     var walk = new HashSet<uint> { actor.FormId };
@@ -1332,8 +1260,6 @@ namespace F76ManagerApp.Managers.Esp
                         AddWornArmo(armoId);
                 }
 
-                // Robots (Assaultron, Protectron, …) wear body parts as inventory
-                // ARMO items, not an OTFT outfit. Pull those worn meshes too.
                 foreach (var itemId in GetInventoryItemIds(actor.Fields))
                 {
                     if (!byForm.TryGetValue(itemId, out var item)) continue;
@@ -1341,8 +1267,6 @@ namespace F76ManagerApp.Managers.Esp
                         AddWornArmo(itemId);
                 }
 
-                // Creature head-part / variant meshes (bubbles, tails, etc.) that
-                // share the race and live under the same actors/... folder as the skin.
                 if (!skipSkin && raceId != 0 && skinFolders.Count > 0 &&
                     index.HeadPartsByRace.TryGetValue(raceId, out var raceHeadParts))
                 {
@@ -1365,8 +1289,6 @@ namespace F76ManagerApp.Managers.Esp
                     }
                 }
 
-                // Assaultron / Protectron / etc.: skin ARMA has no MOD2 — body parts
-                // live as OMOD/ARMO meshes under actors/robot. Pull those folders.
                 if (seenPaths.Count == 0 && raceId != 0 &&
                     byForm.TryGetValue(raceId, out var raceForParts) &&
                     ModularRobotMeshFolders.TryGetValue(raceForParts.EditorId, out var folders))
@@ -1392,10 +1314,6 @@ namespace F76ManagerApp.Managers.Esp
             }
         }
 
-        /// <summary>
-        /// Folder rules: exact <c>.nif</c> path, plain prefix, or <c>path/*token*</c>
-        /// meaning under that directory and the file name contains the token.
-        /// </summary>
         private static bool MatchesModularFolder(string normalizedMesh, string[] rules)
         {
             foreach (var rule in rules)
@@ -1424,23 +1342,16 @@ namespace F76ManagerApp.Managers.Esp
             return false;
         }
 
-        /// <summary>True for creature/NPC meshes under <c>meshes/actors/</c>.</summary>
         public static bool IsActorWorldMesh(string? meshPath)
         {
             string n = NormalizeMesh(meshPath ?? "");
             return n.StartsWith("meshes/actors/", StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>
-        /// Marker host for actors: full creature bodies, or modular robot head/torso.
-        /// Attachable limb/armor parts must not grow an <c>esp_marker</c> (crashes).
-        /// </summary>
         public static bool IsActorMarkerHostMesh(string? meshPath)
         {
             string n = NormalizeMesh(meshPath ?? "");
             if (!IsActorWorldMesh(n)) return true;
-            // Modular robot / bot part trees — only core head/torso carry the arrow
-            // (not headarmor*, torsobackarmor*, satchels, etc.).
             if (n.Contains("/parts/", StringComparison.OrdinalIgnoreCase) ||
                 n.Contains("/robot/", StringComparison.OrdinalIgnoreCase))
             {
@@ -1453,23 +1364,19 @@ namespace F76ManagerApp.Managers.Esp
                     && !file.Contains("satchel", StringComparison.OrdinalIgnoreCase);
                 return head || torso;
             }
-            // Deathclaw / Trogg / etc. full-body NIFs.
             return true;
         }
 
         private static bool IsPlayerSharedRace(uint raceId, Dictionary<uint, RawRecord> byForm)
         {
             if (raceId == 0) return false;
-            // Fallout 76 HumanRace
             if (raceId == 0x00013746) return true;
             if (!byForm.TryGetValue(raceId, out var race)) return false;
             if (PlayerSharedRaceEditorIds.Contains(race.EditorId)) return true;
-            // SubGraph / variant races that reuse the human skin form.
             uint skin = GetFormId(race.Fields, "WNAM");
             return skin == 0x00000D64;
         }
 
-        /// <summary>True for naked player body/head/hand meshes under actors/character.</summary>
         public static bool IsPlayerBodyMeshPath(string? meshPath)
         {
             string n = (meshPath ?? "").Replace('\\', '/').Trim().TrimStart('/').ToLowerInvariant();
@@ -1479,17 +1386,12 @@ namespace F76ManagerApp.Managers.Esp
             return n.StartsWith("meshes/actors/character/", StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>
-        /// <c>meshes/actors/feralghoul</c> style folder used to attach race HDPT variants
-        /// to the same creature family as the skin mesh.
-        /// </summary>
         private static string ActorMeshFolder(string? meshPath)
         {
             string n = NormalizeMesh(meshPath ?? "");
             if (!n.StartsWith("meshes/actors/", StringComparison.OrdinalIgnoreCase))
                 return "";
             string[] parts = n.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            // meshes / actors / {name} / ...
             if (parts.Length < 3) return "";
             return $"meshes/actors/{parts[2]}".ToLowerInvariant();
         }
@@ -1514,7 +1416,6 @@ namespace F76ManagerApp.Managers.Esp
 
                 string mod2 = GetMeshString(arma.Fields, "MOD2");
                 string mod3 = GetMeshString(arma.Fields, "MOD3");
-                // MOD4/MOD5 are 1st-person — skip for world ESP.
                 if (female)
                 {
                     if (!string.IsNullOrWhiteSpace(mod3)) yield return mod3;
@@ -1527,7 +1428,6 @@ namespace F76ManagerApp.Managers.Esp
                 }
             }
 
-            // No armor-addon link: do not fall back to ARMO ground-object MOD2.
             _ = anyArma;
         }
 
@@ -1577,7 +1477,6 @@ namespace F76ManagerApp.Managers.Esp
         private static IEnumerable<uint> GetOutfitArmorIds(Dictionary<string, List<byte[]>> fields)
             => GetFormIds(fields, "INAM");
 
-        /// <summary>CNTO inventory entries: count(i32) + formId(u32), optionally repeated.</summary>
         private static IEnumerable<uint> GetInventoryItemIds(Dictionary<string, List<byte[]>> fields)
         {
             if (!fields.TryGetValue("CNTO", out var list)) yield break;
@@ -1601,8 +1500,6 @@ namespace F76ManagerApp.Managers.Esp
             if (!fields.TryGetValue("LVLO", out var list)) yield break;
             foreach (var data in list)
             {
-                // FO4/FO76 LVLO: level(2) + unk(2) + formId(4) + count(2) + unk(2) = 12
-                // Some truncated variants still place formId at offset 4.
                 if (data.Length >= 8)
                 {
                     uint id = BitConverter.ToUInt32(data, 4);
@@ -1688,8 +1585,6 @@ namespace F76ManagerApp.Managers.Esp
                 if (edid.Contains("nuka") || name.Contains("nuka")) return "aid_food";
                 return "aid_food";
             }
-            // CAMP stash vendors other players buy from. Match editor id only —
-            // display names and Atom Shop "GoldVendor" suffixes are not enough.
             if (raw.Type is "FURN" or "STAT" or "MSTT" or "CONT" or "ACTI" or "OMOD")
             {
                 if (IsPlayerVendorEditorId(edid))
@@ -1738,9 +1633,6 @@ namespace F76ManagerApp.Managers.Esp
             return "world_objects";
         }
 
-        /// <summary>
-        /// Editor ids for CAMP machines that sell from a player's stash.
-        /// </summary>
         public static bool IsPlayerVendorEditorId(string? editorId)
         {
             string edid = (editorId ?? "").ToLowerInvariant();
@@ -1749,10 +1641,6 @@ namespace F76ManagerApp.Managers.Esp
                    edid.Contains("playervendingstation");
         }
 
-        /// <summary>
-        /// Atom Shop / ATX CAMP workshop buildables. Sharing a mesh with these
-        /// only affects player CAMPs, not world objects across Appalachia.
-        /// </summary>
         public static bool IsCampBuildableEditorId(string? editorId)
         {
             string edid = (editorId ?? "").Trim();
@@ -1876,7 +1764,6 @@ namespace F76ManagerApp.Managers.Esp
                 })
                 .ToList();
 
-            // Junk-by-component virtual categories (Steel, Screws, Adhesive...).
             var byComponent = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var e in catalog.Entries)
             {

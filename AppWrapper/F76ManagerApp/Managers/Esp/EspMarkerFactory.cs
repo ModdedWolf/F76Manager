@@ -6,19 +6,12 @@ using System.Text;
 
 namespace F76ManagerApp.Managers.Esp
 {
-    /// <summary>
-    /// Builds FO76-compatible marker geometry. Vertex layout matches what the
-    /// game reads: stride/offsets in the desc, half-float UVs, byte normals.
-    /// Arrow / letter / icon proportions come from PintSize and vendor markers.
-    /// </summary>
     public static class EspMarkerFactory
     {
-        // PintSize Arrow / EspGlow: half xyz+bitangentX (8) + half UV (4) + packed normal (4) + packed tangent (4) = 20.
         public const int Fo76VertexStride = 20;
         public const int Fo76UvOffset = 8;
         public const int Fo76NormalOffset = 12;
         public const int Fo76TangentOffset = 16;
-        /// <summary>NiAVObject flags used by PintSize EspGlow (selective update).</summary>
         public const uint Fo76AvObjectFlags = 0x0Eu;
         public const float DefaultMarkerScale = 1.5f;
         public const float MinMarkerScale = 0.5f;
@@ -27,16 +20,11 @@ namespace F76ManagerApp.Managers.Esp
         public const float MinMarkerGap = 0f;
         public const float MaxMarkerGap = 512f;
         public const float BeamHeight = 30000f;
-        /// <summary>PintSize Arrow extents at scale 1 (flat chevron, tip down along −Z / shaft +Z).</summary>
         public const float ArrowBaseLength = 127f;
-        /// <summary>Shaft length from tip to tail (vertical when tip-down).</summary>
         public const float ArrowBaseHeight = 127f;
         public const float ArrowBaseWidth = 38f;
         public const float ArrowBaseThickness = 12f;
 
-        /// <summary>
-        /// Marker size scale. Legacy gap fractions under 0.5 become the default 1.5.
-        /// </summary>
         public static float NormalizeMarkerScale(float value)
         {
             if (!float.IsFinite(value) || value < MinMarkerScale)
@@ -44,7 +32,6 @@ namespace F76ManagerApp.Managers.Esp
             return Math.Clamp(value, MinMarkerScale, MaxMarkerScale);
         }
 
-        /// <summary>Gap from body top to marker tip. Non-finite values become the default.</summary>
         public static float NormalizeMarkerGap(float value)
         {
             if (!float.IsFinite(value))
@@ -65,12 +52,6 @@ namespace F76ManagerApp.Managers.Esp
             };
         }
 
-        /// <summary>
-        /// FO76 BSTriShape for a beam, arrow, icon, or letter. Geometry is Z-up so
-        /// it stands above the cabinet when parented on the mesh node.
-        /// <paramref name="meshExtent"/> drives beam pillar height. <paramref name="markerScale"/>
-        /// sizes arrow / icon / letter (and beam thickness).
-        /// </summary>
         public static byte[] BuildMarkerTriShape(
             string kind, int nameStringIndex, int shaderBlockIndex, uint bsVersion,
             float baseZ = 176f, float tx = 0f, float ty = 0f, float tz = 0f,
@@ -90,12 +71,6 @@ namespace F76ManagerApp.Managers.Esp
                 skinRef: -1, withNormalAndUv: true, tx, ty, tz, alphaRef);
         }
 
-        /// <summary>
-        /// Letter marker from typed text (A–Z, 0–9, spaces). Empty text uses a blank panel.
-        /// When <paramref name="billboardPlane"/> is true, glyphs are vertically centered on the
-        /// node origin for a FO76 NiBillboardNode child: flat XY card (z=0) when
-        /// <paramref name="billboardXY"/> is true (vanilla layout), otherwise upright XZ (y=0).
-        /// </summary>
         public static byte[] BuildLetterMarkerTriShape(
             string? text, int nameStringIndex, int shaderBlockIndex, uint bsVersion,
             float tx = 0f, float ty = 0f, float tz = 0f,
@@ -110,7 +85,6 @@ namespace F76ManagerApp.Managers.Esp
                 skinRef: -1, withNormalAndUv: true, tx, ty, tz, alphaRef);
         }
 
-        /// <summary>Normalize letter font style: block (default), rounded, or thin.</summary>
         public static string NormalizeLetterFont(string? font)
         {
             string f = (font ?? "").Trim().ToLowerInvariant();
@@ -124,11 +98,6 @@ namespace F76ManagerApp.Managers.Esp
             _ => Math.Max(1.4f, cell * 0.13f)
         };
 
-        /// <summary>
-        /// Custom marker geometry (icon mesh copy, etc.) with FO76 vertex layout.
-        /// Optional rotation is nine floats (row-major 3x3). Scale defaults to 1.
-        /// Returns an empty array when the mesh exceeds 65,535 verts or has bad indices.
-        /// </summary>
         public static byte[] BuildGeometryTriShape(
             int nameStringIndex, int shaderBlockIndex,
             float[] positions, uint[] indices, uint bsVersion,
@@ -138,41 +107,31 @@ namespace F76ManagerApp.Managers.Esp
                 nameStringIndex, shaderBlockIndex, positions, indices, bsVersion,
                 skinRef, withNormalAndUv: true, tx, ty, tz, alphaRef, rotation, scale);
 
-        /// <summary>FO76 BSTriShape vertex count is a ushort — never exceed this.</summary>
         public const int MaxTriShapeVertices = 65535;
 
-        /// <summary>
-        /// NiAlphaProperty with blending on (SrcAlpha / InvSrcAlpha). Size 15.
-        /// </summary>
         public static byte[] BuildAlphaProperty()
         {
             using var ms = new MemoryStream(15);
             using var bw = new BinaryWriter(ms);
-            bw.Write(-1); // name
-            bw.Write(0u); // extra
-            bw.Write(-1); // controller
-            bw.Write((ushort)203); // alpha blend, SrcAlpha, InvSrcAlpha
-            bw.Write((byte)0); // threshold
+            bw.Write(-1);
+            bw.Write(0u);
+            bw.Write(-1);
+            bw.Write((ushort)203);
+            bw.Write((byte)0);
             return ms.ToArray();
         }
 
-        /// <summary>
-        /// Small nif whose one shape uses a 12-byte lighting shader, matching FO76.
-        /// Used by tests and as a stand-in when a mesh cannot be read.
-        /// </summary>
         public static byte[] CreateLightingFixture(
             string materialPath, string shapeType, int skinRef, int shaderController = -1)
         {
             string shape = string.IsNullOrWhiteSpace(shapeType) ? "BSTriShape" : shapeType;
             string mat = (materialPath ?? "materials\\test.bgsm").Replace('/', '\\');
-            // Unit box so Outline can find hard edges. Bound: center Z=64, radius=128.
             var geo = BuildFixtureBox();
             var strings = new[] { "Item", "Shape", mat };
             var types = new[] { "NiNode", shape, "BSLightingShaderProperty" };
 
             byte[] node = BuildNiNode(nameIndex: 0, children: new[] { 1 });
             byte[] shader = BuildShader(nameIndex: 2, shaderController);
-            // Normals required so Outline can push the shell outward.
             byte[] tri = BuildTriShape(1, 2, geo.Positions, geo.Indices, bsVersion: 155, skinRef, withNormalAndUv: true);
 
             using var ms = new MemoryStream();
@@ -207,10 +166,6 @@ namespace F76ManagerApp.Managers.Esp
             return ms.ToArray();
         }
 
-        /// <summary>
-        /// Test nif with several dense lit shapes that share one material.
-        /// Used to verify the icon marker soft-caps under the ushort vertex limit.
-        /// </summary>
         public static byte[] CreateDenseMultiShapeFixture(
             string materialPath, int shapeCount, int vertsPerShape)
         {
@@ -226,7 +181,7 @@ namespace F76ManagerApp.Managers.Esp
 
             var children = new int[shapeCount];
             for (int i = 0; i < shapeCount; i++)
-                children[i] = 1 + i; // shapes start at block 1; shader is last
+                children[i] = 1 + i;
             int shaderBlock = 1 + shapeCount;
             byte[] node = BuildNiNode(nameIndex: 0, children: children);
             byte[] shader = BuildShader(nameIndex: 1, controller: -1);
@@ -249,7 +204,7 @@ namespace F76ManagerApp.Managers.Esp
             bw.Write(0x14020007u);
             bw.Write((byte)1);
             bw.Write(12u);
-            int blockCount = 2 + shapeCount; // node + shapes + shader
+            int blockCount = 2 + shapeCount;
             bw.Write((uint)blockCount);
             bw.Write(155u);
             WriteExport(bw, "F76Manager");
@@ -258,10 +213,10 @@ namespace F76ManagerApp.Managers.Esp
             WriteExport(bw, "");
             bw.Write((ushort)types.Length);
             foreach (var t in types) WriteSized(bw, t);
-            bw.Write((ushort)0); // node
+            bw.Write((ushort)0);
             for (int i = 0; i < shapeCount; i++)
-                bw.Write((ushort)1); // BSTriShape
-            bw.Write((ushort)2); // shader
+                bw.Write((ushort)1);
+            bw.Write((ushort)2);
             bw.Write((uint)node.Length);
             foreach (var tri in shapeBlocks)
                 bw.Write((uint)tri.Length);
@@ -281,7 +236,6 @@ namespace F76ManagerApp.Managers.Esp
 
         private static void BuildDenseGrid(int vertCount, float zOffset, out float[] positions, out uint[] indices)
         {
-            // Fan from vertex 0 so index count stays manageable.
             positions = new float[vertCount * 3];
             for (int v = 0; v < vertCount; v++)
             {
@@ -299,21 +253,18 @@ namespace F76ManagerApp.Managers.Esp
             }
         }
 
-        /// <summary>
-        /// Read the vertex-desc ulong from a BSTriShape we authored.
-        /// </summary>
         public static bool TryReadVertexDesc(byte[] shape, uint bsVersion, out ulong desc, out int descOffset)
         {
             desc = 0;
             descOffset = -1;
             if (shape == null || shape.Length < 64) return false;
-            int p = 4 + 4; // name + extraCount
+            int p = 4 + 4;
             uint extra = BitConverter.ToUInt32(shape, 4);
             p += (int)extra * 4;
-            p += 4 + 4 + 12 + 36 + 4 + 4; // controller through collision
-            p += 16; // bound
+            p += 4 + 4 + 12 + 36 + 4 + 4;
+            p += 16;
             if (bsVersion >= 155) p += 24;
-            p += 4 + 4 + 4; // skin, shader, alpha
+            p += 4 + 4 + 4;
             if (p + 8 > shape.Length) return false;
             descOffset = p;
             desc = BitConverter.ToUInt64(shape, p);
@@ -322,8 +273,6 @@ namespace F76ManagerApp.Managers.Esp
 
         private static (float[] Positions, uint[] Indices) BuildFixtureBox()
         {
-            // Box from z=-64..192 around the authored bound (0,0,64) r=128.
-            // Winding is outward so Outline shell push expands the mesh.
             float s = 40f;
             float z0 = -64f, z1 = 192f;
             float[] p =
@@ -333,20 +282,16 @@ namespace F76ManagerApp.Managers.Esp
             };
             uint[] idx =
             {
-                0, 2, 1, 0, 3, 2, // bottom (-Z)
-                4, 5, 6, 4, 6, 7, // top (+Z)
-                0, 1, 5, 0, 5, 4, // -Y
-                1, 2, 6, 1, 6, 5, // +X
-                2, 3, 7, 2, 7, 6, // +Y
-                3, 0, 4, 3, 4, 7  // -X
+                0, 2, 1, 0, 3, 2,
+                4, 5, 6, 4, 6, 7,
+                0, 1, 5, 0, 5, 4,
+                1, 2, 6, 1, 6, 5,
+                2, 3, 7, 2, 7, 6,
+                3, 0, 4, 3, 4, 7
             };
             return (p, idx);
         }
 
-        /// <summary>
-        /// Thin pillar from the item base up into the sky.
-        /// Height is BeamHeight. Thickness follows markerScale.
-        /// </summary>
         private static (float[] Positions, uint[] Indices) BuildBeamVertices(
             float baseZ = 0f, float meshExtent = 128f, float markerScale = DefaultMarkerScale)
         {
@@ -371,15 +316,10 @@ namespace F76ManagerApp.Managers.Esp
             return (p, idx);
         }
 
-        /// <summary>
-        /// PintSize-style flat chevron, tip at local Z 0 aiming down, shaft up +Z.
-        /// Scale 1 matches the reference size (~127 tall × 38 wide × 12 thick).
-        /// </summary>
         private static (float[] Positions, uint[] Indices) BuildArrowVertices(
             float baseZ = 0f, float scale = DefaultMarkerScale)
         {
             float s = NormalizeMarkerScale(scale);
-            // Tip at baseZ; proportions from the PintSize outline rotated tip-down.
             float tipZ = baseZ;
             float headZ = baseZ + 35f * s;
             float neckZ = baseZ + 47f * s;
@@ -388,10 +328,8 @@ namespace F76ManagerApp.Managers.Esp
             float shaftHalfX = 9f * s;
             float halfY = (ArrowBaseThickness * 0.5f) * s;
 
-            // 0 tip, 1 head+, 2 neck+, 3 tail+, 4 tail-, 5 neck-, 6 head- — then 7..13 on -Y.
             float[] p =
             {
-                // +Y face
                 0f, halfY, tipZ,
                 headHalfX, halfY, headZ,
                 shaftHalfX, halfY, neckZ,
@@ -399,7 +337,6 @@ namespace F76ManagerApp.Managers.Esp
                 -shaftHalfX, halfY, tailZ,
                 -shaftHalfX, halfY, neckZ,
                 -headHalfX, halfY, headZ,
-                // -Y face
                 0f, -halfY, tipZ,
                 headHalfX, -halfY, headZ,
                 shaftHalfX, -halfY, neckZ,
@@ -411,15 +348,12 @@ namespace F76ManagerApp.Managers.Esp
 
             uint[] idx =
             {
-                // +Y face
                 0, 1, 6,
                 2, 3, 4, 2, 4, 5,
                 1, 2, 5, 1, 5, 6,
-                // -Y face (opposite winding)
                 7, 13, 8,
                 9, 11, 10, 9, 12, 11,
                 8, 12, 9, 8, 13, 12,
-                // rim sides
                 0, 7, 8, 0, 8, 1,
                 1, 8, 9, 1, 9, 2,
                 2, 9, 10, 2, 10, 3,
@@ -431,10 +365,6 @@ namespace F76ManagerApp.Managers.Esp
             return (p, idx);
         }
 
-        /// <summary>
-        /// Bus-sign / marquee letter card (Bussignletterkit role): upright panel.
-        /// Billboard: centered on the origin, XY (z=0) when <paramref name="xy"/> else XZ (y=0).
-        /// </summary>
         private static (float[] Positions, uint[] Indices) BuildLetterVertices(
             float baseZ = 176f, float scale = DefaultMarkerScale, bool billboardPlane = false, bool xy = false)
         {
@@ -453,7 +383,6 @@ namespace F76ManagerApp.Managers.Esp
             return (pos.ToArray(), idx);
         }
 
-        /// <summary>Glyph-space (x, v) → XY (x, v, 0) when <paramref name="xy"/>, else XZ (x, 0, v).</summary>
         private static void AddVert(List<float> pos, float x, float v, bool xy)
         {
             pos.Add(x);
@@ -461,18 +390,11 @@ namespace F76ManagerApp.Managers.Esp
             else { pos.Add(0); pos.Add(v); }
         }
 
-        /// <summary>
-        /// Row of simple upright glyphs for A–Z / 0–9 / space. Empty → blank panel.
-        /// When <paramref name="billboardPlane"/> is true, glyphs are vertically centered on the
-        /// origin for a FO76 NiBillboardNode child: XY (z=0) when <paramref name="billboardXY"/>,
-        /// otherwise XZ (y=0).
-        /// </summary>
         public static (float[] Positions, uint[] Indices) BuildLetterTextGeometry(
             string? text, float baseZ = 0f, float scale = DefaultMarkerScale, float meshExtent = -1f,
             bool billboardPlane = false, string? font = null, bool billboardXY = false)
         {
             bool xy = billboardPlane && billboardXY;
-            // meshExtent kept for callers that still pass the old size argument.
             float s = meshExtent > 4f
                 ? NormalizeMarkerScale(meshExtent / 64f)
                 : NormalizeMarkerScale(scale >= 0f ? scale : DefaultMarkerScale);
@@ -494,7 +416,6 @@ namespace F76ManagerApp.Managers.Esp
             float thick = LetterStrokeThickness(style, cell);
             float totalW = chars.Count * cell + Math.Max(0, chars.Count - 1) * gap;
             float x0 = -totalW * 0.5f;
-            // Billboard: center glyphs on the origin. Static: grow along +Z from baseZ.
             float v0 = billboardPlane ? -h * 0.5f : baseZ;
 
             var pos = new List<float>();
@@ -532,7 +453,6 @@ namespace F76ManagerApp.Managers.Esp
             float dv = v1 - v0;
             float len = MathF.Sqrt(dx * dx + dv * dv);
             if (len < 1e-4f) return;
-            // Extend ends slightly so corner / curve joins close without notches.
             float cap = thick * 0.35f;
             float ux = dx / len;
             float uv = dv / len;
@@ -558,7 +478,6 @@ namespace F76ManagerApp.Managers.Esp
             }
         }
 
-        /// <summary>8-segment disc at a stroke end for the rounded font style.</summary>
         private static void AddRoundCap(
             List<float> pos, List<uint> idx, float cx, float cv, float radius, bool xy = false)
         {
@@ -593,7 +512,6 @@ namespace F76ManagerApp.Managers.Esp
 
         private static GlyphStroke[] GlyphStrokes(char c) => c switch
         {
-            // 0: beveled oval + diagonal slash (distinct from O).
             '0' => new[]
             {
                 S(0.28f, 0.9f, 0.72f, 0.9f), S(0.28f, 0.9f, 0.16f, 0.78f), S(0.72f, 0.9f, 0.84f, 0.78f),
@@ -628,7 +546,6 @@ namespace F76ManagerApp.Managers.Esp
                 S(0.84f, 0.24f, 0.84f, 0.42f), S(0.84f, 0.42f, 0.7f, 0.52f), S(0.18f, 0.52f, 0.7f, 0.52f)
             },
             '7' => new[] { S(0.15f, 0.9f, 0.85f, 0.9f), S(0.85f, 0.9f, 0.4f, 0.1f) },
-            // 8: two symmetric beveled loops, pinched on both sides at the waist.
             '8' => new[]
             {
                 S(0.28f, 0.9f, 0.72f, 0.9f), S(0.28f, 0.9f, 0.16f, 0.78f), S(0.72f, 0.9f, 0.84f, 0.78f),
@@ -645,7 +562,6 @@ namespace F76ManagerApp.Managers.Esp
                 S(0.18f, 0.76f, 0.18f, 0.58f), S(0.18f, 0.58f, 0.32f, 0.48f), S(0.32f, 0.48f, 0.82f, 0.48f)
             },
             'A' => new[] { S(0.15f, 0.1f, 0.5f, 0.9f), S(0.85f, 0.1f, 0.5f, 0.9f), S(0.3f, 0.4f, 0.7f, 0.4f) },
-            // B: straight left spine, sharp corners, pinched waist, beveled bowls (≠ 8).
             'B' => new[]
             {
                 S(0.16f, 0.1f, 0.16f, 0.9f),
@@ -685,7 +601,6 @@ namespace F76ManagerApp.Managers.Esp
             'L' => new[] { S(0.2f, 0.1f, 0.2f, 0.9f), S(0.2f, 0.1f, 0.85f, 0.1f) },
             'M' => new[] { S(0.15f, 0.1f, 0.15f, 0.9f), S(0.15f, 0.9f, 0.5f, 0.5f), S(0.5f, 0.5f, 0.85f, 0.9f), S(0.85f, 0.9f, 0.85f, 0.1f) },
             'N' => new[] { S(0.2f, 0.1f, 0.2f, 0.9f), S(0.2f, 0.9f, 0.8f, 0.1f), S(0.8f, 0.1f, 0.8f, 0.9f) },
-            // O: beveled oval, no slash (distinct from 0).
             'O' => new[]
             {
                 S(0.28f, 0.9f, 0.72f, 0.9f), S(0.28f, 0.9f, 0.16f, 0.78f), S(0.72f, 0.9f, 0.84f, 0.78f),
@@ -733,9 +648,6 @@ namespace F76ManagerApp.Managers.Esp
 
         private static GlyphStroke S(float x0, float z0, float x1, float z1) => new(x0, z0, x1, z1);
 
-        /// <summary>
-        /// Small upright billboard in the same family as the letter card.
-        /// </summary>
         private static (float[] Positions, uint[] Indices) BuildIconVertices(
             float baseZ = 176f, float scale = DefaultMarkerScale)
         {
@@ -830,7 +742,6 @@ namespace F76ManagerApp.Managers.Esp
                 return Array.Empty<byte>();
             int vertexCount = positions.Length / 3;
             int triCount = indices.Length / 3;
-            // FO76 stores vertex count and indices as ushort — refuse overflow.
             if (vertexCount > MaxTriShapeVertices || triCount <= 0)
                 return Array.Empty<byte>();
             for (int i = 0; i < indices.Length; i++)
@@ -839,11 +750,9 @@ namespace F76ManagerApp.Managers.Esp
                     return Array.Empty<byte>();
             }
 
-            // Generated markers match PintSize Arrow: half-float xyz, no FULLPREC.
             int stride = withNormalAndUv ? Fo76VertexStride : 16;
             uint dataSize = (uint)(vertexCount * stride + triCount * 6);
 
-            // Bound from positions so the game / our marker anchor see the real top.
             float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue;
             float maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
             for (int v = 0; v < vertexCount; v++)
@@ -884,14 +793,13 @@ namespace F76ManagerApp.Managers.Esp
                     bw.Write(FloatToHalf(positions[v * 3]));
                     bw.Write(FloatToHalf(positions[v * 3 + 1]));
                     bw.Write(FloatToHalf(positions[v * 3 + 2]));
-                    bw.Write(FloatToHalf(0f)); // bitangentX
+                    bw.Write(FloatToHalf(0f));
                     bw.Write(FloatToHalf(v % 2 == 0 ? 0f : 1f));
                     bw.Write(FloatToHalf(v < 2 || (v >= 4 && v % 4 < 2) ? 0f : 1f));
                     bw.Write(PackNormalByte(normals[v * 3]));
                     bw.Write(PackNormalByte(normals[v * 3 + 1]));
                     bw.Write(PackNormalByte(normals[v * 3 + 2]));
-                    bw.Write((byte)0); // pad / bitangentY
-                    // Packed tangent (PintSize Arrow has VF_TANGENT at offset 16).
+                    bw.Write((byte)0);
                     bw.Write((byte)128);
                     bw.Write((byte)128);
                     bw.Write((byte)255);
@@ -902,7 +810,7 @@ namespace F76ManagerApp.Managers.Esp
                     bw.Write(positions[v * 3]);
                     bw.Write(positions[v * 3 + 1]);
                     bw.Write(positions[v * 3 + 2]);
-                    bw.Write(0f); // bitangentX
+                    bw.Write(0f);
                 }
             }
             for (int i = 0; i < indices.Length; i++)
@@ -911,30 +819,24 @@ namespace F76ManagerApp.Managers.Esp
             return ms.ToArray();
         }
 
-        /// <summary>
-        /// Vertex desc matching PintSize Arrow / EspGlow (half-float, no FULLPREC).
-        /// </summary>
         public static ulong BuildVertexDesc(bool withNormalAndUv)
         {
             if (!withNormalAndUv)
             {
-                // xyz + bitangentX only (full float)
-                ulong plain = 4ul; // stride 16
+                ulong plain = 4ul;
                 plain |= 1ul << 44;
                 plain |= 1ul << 54;
                 return plain;
             }
 
-            // Matches PintSize Arrow / EspGlow: 0x0001B00000430205
             ulong desc = (ulong)(Fo76VertexStride / 4);
             desc |= ((ulong)(Fo76UvOffset / 4) & 0xF) << 8;
             desc |= ((ulong)(Fo76NormalOffset / 4) & 0xF) << 16;
             desc |= ((ulong)(Fo76TangentOffset / 4) & 0xF) << 20;
-            desc |= 1ul << 44; // VF_VERTEX
-            desc |= 1ul << 45; // VF_UV
-            desc |= 1ul << 47; // VF_NORMAL
-            desc |= 1ul << 48; // VF_TANGENT
-            // No VF_FULLPREC.
+            desc |= 1ul << 44;
+            desc |= 1ul << 45;
+            desc |= 1ul << 47;
+            desc |= 1ul << 48;
             return desc;
         }
 
@@ -989,7 +891,7 @@ namespace F76ManagerApp.Managers.Esp
             bw.Write(nameIndex);
             bw.Write(0u);
             bw.Write(-1);
-            bw.Write(Fo76AvObjectFlags); // match PintSize EspGlow / Arrow
+            bw.Write(Fo76AvObjectFlags);
             bw.Write(tx); bw.Write(ty); bw.Write(tz);
             if (rotation is { Length: >= 9 })
             {
@@ -1025,7 +927,6 @@ namespace F76ManagerApp.Managers.Esp
 
         public static ushort FloatToHalf(float value)
         {
-            // IEEE 754 binary16 conversion good enough for 0/1 UVs.
             int f = BitConverter.SingleToInt32Bits(value);
             int sign = (f >> 16) & 0x8000;
             int exp = ((f >> 23) & 0xFF) - 127 + 15;
@@ -1035,7 +936,6 @@ namespace F76ManagerApp.Managers.Esp
             return (ushort)(sign | (exp << 10) | (mant >> 13));
         }
 
-        /// <summary>IEEE 754 binary16 → float32 for half-float mesh positions.</summary>
         public static float HalfToFloat(ushort value)
         {
             int sign = (value >> 15) & 1;
@@ -1044,7 +944,6 @@ namespace F76ManagerApp.Managers.Esp
             if (exp == 0)
             {
                 if (mant == 0) return sign == 0 ? 0f : -0f;
-                // Subnormal: (-1)^s * 2^-14 * (mant/1024)
                 float f = (mant / 1024f) * (1f / 16384f);
                 return sign == 0 ? f : -f;
             }

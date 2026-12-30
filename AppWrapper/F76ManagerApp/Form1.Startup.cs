@@ -58,7 +58,6 @@ public partial class Form1
         this.Load += Form1_StartupLoad;
         this.Load += Form1_NxmStartupLoad;
         this.FormClosing += Form1_FormClosing;
-        // Coming back from File Explorer with the creations tab already open.
         this.Activated += (_, _) => { if (lastSection == "bundle") RefreshCreationsIfFilesChanged(); };
         Application.ApplicationExit += OnApplicationExit;
 
@@ -69,6 +68,7 @@ public partial class Form1
         {
             if (!Directory.Exists(logFolderPath)) Directory.CreateDirectory(logFolderPath);
             EnsureIpcServerStarted();
+            StartPhoneServer();
         }
         catch (Exception ex)
         {
@@ -466,6 +466,8 @@ public partial class Form1
 
                 {
 
+                    _essentialsBackgroundTask?.Wait();
+
                     CleanupLogs();
 
                     EnsurePipboyCrtOnDefaultMigration();
@@ -593,15 +595,85 @@ public partial class Form1
         ApplyWindowLayout();
     }
 
+    private const int DefaultWindowWidth = 1280;
+    private const int DefaultWindowHeight = 800;
+    private const int MinWindowWidth = 760;
+    private const int MinWindowHeight = 480;
+
+    private void FitWindowToScreen()
+    {
+        int dpi = DeviceDpi > 0 ? DeviceDpi : 96;
+        float scale = dpi / 96f;
+
+        bool hasSavedPosition = windowTop != -1 && windowLeft != -1;
+        Screen screen = hasSavedPosition
+            ? Screen.FromPoint(new Point(windowLeft + 40, windowTop + 20))
+            : Screen.FromPoint(Cursor.Position);
+        Rectangle work = screen.WorkingArea;
+
+        bool legacyDefault = windowDpi <= 0 && windowWidth == DefaultWindowWidth && windowHeight == DefaultWindowHeight;
+        bool useSavedSize = _windowSizeFromSettings && !legacyDefault && windowWidth > 0 && windowHeight > 0;
+
+        int width, height;
+        bool maximize = windowMaximized;
+        if (useSavedSize)
+        {
+            width = windowWidth;
+            height = windowHeight;
+            if (windowDpi > 0 && windowDpi != dpi)
+            {
+                width = (int)Math.Round(width * (float)dpi / windowDpi);
+                height = (int)Math.Round(height * (float)dpi / windowDpi);
+            }
+        }
+        else
+        {
+            width = (int)Math.Round(DefaultWindowWidth * scale);
+            height = (int)Math.Round(DefaultWindowHeight * scale);
+            if (width > work.Width || height > work.Height) maximize = true;
+        }
+
+        var minSize = new Size(
+            Math.Min((int)Math.Round(MinWindowWidth * scale), work.Width),
+            Math.Min((int)Math.Round(MinWindowHeight * scale), work.Height));
+        this.MinimumSize = minSize;
+
+        width = Math.Clamp(width, minSize.Width, work.Width);
+        height = Math.Clamp(height, minSize.Height, work.Height);
+
+        var bounds = new Rectangle(windowLeft, windowTop, width, height);
+        bool onScreen = hasSavedPosition && useSavedSize
+            && Screen.AllScreens.Any(s => s.WorkingArea.Contains(new Point(bounds.Left + Math.Min(100, width / 2), bounds.Top + 10)));
+        if (onScreen)
+        {
+            if (bounds.Right > work.Right) bounds.X = Math.Max(work.Left, work.Right - width);
+            if (bounds.Bottom > work.Bottom) bounds.Y = Math.Max(work.Top, work.Bottom - height);
+        }
+        else
+        {
+            bounds.X = work.Left + (work.Width - width) / 2;
+            bounds.Y = work.Top + (work.Height - height) / 2;
+        }
+
+        this.StartPosition = FormStartPosition.Manual;
+        this.Bounds = bounds;
+        if (maximize) this.WindowState = FormWindowState.Maximized;
+
+        windowWidth = width;
+        windowHeight = height;
+        windowLeft = bounds.X;
+        windowTop = bounds.Y;
+        windowMaximized = maximize;
+        windowDpi = dpi;
+        _windowLayoutApplied = true;
+    }
+
     private void ApplyWindowLayout()
     {
         this.Text = "F76 Manager";
         this.BackColor = Color.FromArgb(18, 18, 18);
 
-        if (windowWidth > 0 && windowHeight > 0) this.Size = new Size(windowWidth, windowHeight);
-        if (windowTop != -1 && windowLeft != -1) this.Location = new Point(windowLeft, windowTop);
-        if (windowMaximized) this.WindowState = FormWindowState.Maximized;
-        else this.StartPosition = FormStartPosition.CenterScreen;
+        FitWindowToScreen();
 
         try
         {

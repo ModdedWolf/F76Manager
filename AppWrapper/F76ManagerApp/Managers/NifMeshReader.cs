@@ -20,13 +20,9 @@ namespace F76ManagerApp.Managers
             public ushort[] Joints { get; init; }
             public float[] Weights { get; init; }
             public List<string> SkinBones { get; init; } = new List<string>();
-            // Per skin bone: shape space -> bone space (BSSkin::BoneData), 3x4 row-major. Null when unread.
             public List<float[]> SkinToBone { get; init; }
-            // NiAVObject hidden flag: the game only shows this shape on demand (gore, attack FX, variants).
             public bool Hidden { get; init; }
-            // Drawn with BSEffectShaderProperty (glows, blur planes, glass) rather than a lit surface.
             public bool IsEffect { get; init; }
-            // NiAlphaProperty: alpha-tested cutouts (fur, hair, feathers) and blended surfaces.
             public bool AlphaTest { get; init; }
             public float AlphaThreshold { get; init; }
             public bool AlphaBlend { get; init; }
@@ -732,11 +728,11 @@ namespace F76ManagerApp.Managers
             {
                 int start = blockOffset[alphaRef], end = start + blockSizes[alphaRef];
                 var block = new BinaryCursor(file) { Position = start };
-                block.ReadInt32(); // name
+                block.ReadInt32();
                 uint extra = block.ReadUInt32();
                 if (extra > 1000 || block.Position + extra * 4 + 4 + 3 > end) return (false, 0f, false);
                 for (uint i = 0; i < extra; i++) block.ReadInt32();
-                block.ReadInt32(); // controller
+                block.ReadInt32();
                 ushort flags = block.ReadUInt16();
                 byte threshold = file[block.Position];
                 return ((flags & 0x200) != 0, threshold / 255f, (flags & 1) != 0);
@@ -747,7 +743,6 @@ namespace F76ManagerApp.Managers
             }
         }
 
-        // BSSkin::BoneData: uint count, then per bone NiBound(16) + Matrix33(36) + Vector3(12) + scale(4).
         private static List<float[]> TryReadSkinBindData(byte[] file, int skinStart,
             int[] blockOffset, int[] blockSizes, int blockCount, int expected)
         {
@@ -1042,7 +1037,6 @@ namespace F76ManagerApp.Managers
             }
             if (!GameTextureIndex.TryResolve(texturePath, context, out GameTextureIndex.TextureSource source, vanillaOnly))
             {
-                // Character-creator materials point at Actors/Customization/...; the shipped textures drop that folder.
                 string fallback = Regex.Replace(texturePath ?? "", @"(^|[\\/])customization[\\/]", "$1", RegexOptions.IgnoreCase);
                 if (fallback == (texturePath ?? "") ||
                     !GameTextureIndex.TryResolve(fallback, context, out source, vanillaOnly))

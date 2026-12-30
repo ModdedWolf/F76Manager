@@ -10,26 +10,20 @@ using Xform = F76ManagerApp.Managers.Esp.EspAttachFrame.Xform;
 
 namespace F76ManagerApp.Managers.Esp
 {
-    /// <summary>One catalog entry matched by an imported BA2, with the look found in its mesh.</summary>
     public sealed class EspImportedPick
     {
         public string EntryId { get; set; } = "";
-        /// <summary>Parts the BA2 really changes. Null when it changes all of them.</summary>
         public List<string>? PartIds { get; set; }
         public EspLook? Look { get; set; }
-        /// <summary>Some of what the mod did to this entry can't be kept.</summary>
         public bool LostParts { get; set; }
     }
 
-    /// <summary>A shape a mod added to a mesh, kept as raw blocks so it can be written back unchanged.</summary>
     public sealed class EspImportedShape
     {
         public string Type { get; set; } = "BSTriShape";
         public byte[] Block { get; set; } = Array.Empty<byte>();
-        /// <summary>Pose inside the group: tx ty tz, 3x3 rotation, scale.</summary>
         public float[] Pose { get; set; } = Array.Empty<float>();
         public string ShaderType { get; set; } = "BSEffectShaderProperty";
-        /// <summary>Set when the colors live in the mesh itself instead of a material file.</summary>
         public byte[]? InlineShader { get; set; }
         public string? Material { get; set; }
         public byte[]? MaterialBytes { get; set; }
@@ -43,7 +37,6 @@ namespace F76ManagerApp.Managers.Esp
     {
         public float[] Pose { get; set; } = Array.Empty<float>();
         public bool Spin { get; set; }
-        /// <summary>Time for one full turn. Negative turns the other way.</summary>
         public float SpinSeconds { get; set; } = EspNifWriter.MarkerSpinSeconds;
         public bool Billboard { get; set; }
         public List<EspImportedShape> Shapes { get; set; } = new();
@@ -51,10 +44,8 @@ namespace F76ManagerApp.Managers.Esp
 
     public sealed class EspImportedMesh
     {
-        /// <summary>Depth setting the look started with. Markers keep their own until the user flips it.</summary>
         public bool ThroughWalls { get; set; } = true;
         public List<EspImportedGroup> Groups { get; set; } = new();
-        /// <summary>Shapes the mod laid over the item to make it glow.</summary>
         public List<EspImportedShape> Glow { get; set; } = new();
         public bool GlowFalloff { get; set; }
         public float R { get; set; }
@@ -64,11 +55,9 @@ namespace F76ManagerApp.Managers.Esp
         public float Strength { get; set; }
     }
 
-    /// <summary>Markers taken from another mod, saved next to the ESP projects.</summary>
     public sealed class EspImportedMarkers
     {
         public Dictionary<string, EspImportedMesh> Meshes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-        /// <summary>Textures the marker materials need that only exist in the source BA2.</summary>
         public Dictionary<string, byte[]> Files { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
         private static readonly object Gate = new();
@@ -77,7 +66,6 @@ namespace F76ManagerApp.Managers.Esp
 
         public static string Folder => Path.Combine(AppPaths.SettingsFolder, "esp", "imports");
 
-        /// <summary>Returns the id looks use to point at these markers.</summary>
         public string Save()
         {
             byte[] json = JsonSerializer.SerializeToUtf8Bytes(this);
@@ -126,24 +114,17 @@ namespace F76ManagerApp.Managers.Esp
         private static string PathFor(string id) => Path.Combine(Folder, id + ".json.gz");
     }
 
-    /// <summary>
-    /// Works out what a mod did to a game mesh: the glow on the item itself, and
-    /// any markers floating around it. The vanilla mesh tells the two apart.
-    /// </summary>
     public static class EspModReader
     {
-        /// <summary>Glow mode and marker kind that keep what the mod already had.</summary>
         public const string Original = "original";
 
         public sealed class MeshResult
         {
             public EspLook? Look { get; set; }
             public EspImportedMesh? Markers { get; set; }
-            /// <summary>The mod changed more than a glow or marker, and that part can't be kept.</summary>
             public bool LostParts { get; set; }
         }
 
-        /// <summary>Reads a material by path. Returns null when it does not exist.</summary>
         public delegate byte[]? FileReader(string path);
 
         private sealed class Geo
@@ -183,7 +164,6 @@ namespace F76ManagerApp.Managers.Esp
 
             var body = MatchBody(mod, modGeo, vanillaGeo, out var converted);
             var anchors = body.Concat(vanillaGeo).ToList();
-            // Skinned parts need the mod's own skeleton, and a swapped model has no vanilla body left.
             bool swapped = vanillaGeo.Count > 0 && body.Count == 0;
             result.LostParts = swapped ||
                                modGeo.Any(g => g.Skinned && !body.Contains(g) && g.ShaderType != "BSEffectShaderProperty");
@@ -212,8 +192,6 @@ namespace F76ManagerApp.Managers.Esp
             if (glow != null)
             {
                 var info = ReadShader(mod, glow.Shader, readFile);
-                // Our own glow has a matching mode. Anything else is kept as the mod made it,
-                // except skinned copies, which have to be rebuilt to follow the skeleton.
                 if (converted.Contains(glow)) look.Mode = info.Hologram ? "hologram" : "fill";
                 else if (glow.Name == "esp_outline") look.Mode = "outline";
                 else if (glow.Name == "esp_rim") look.Mode = "rim";
@@ -275,7 +253,6 @@ namespace F76ManagerApp.Managers.Esp
                 if (index < 0 || index >= nif.Blocks.Count || !seen.Add(index)) return;
                 string type = nif.TypeOf(index);
                 byte[] block = nif.Blocks[index];
-                // New markers are written under the root, so poses are relative to it.
                 Xform world = index == 0 ? Xform.Identity : EspAttachFrame.Mul(parent, EspNifWriter.ReadPose(block));
                 if (EspNifWriter.IsGeometry(type))
                 {
@@ -311,7 +288,6 @@ namespace F76ManagerApp.Managers.Esp
             return found;
         }
 
-        /// <summary>Find the game's own shapes inside the modded mesh.</summary>
         private static HashSet<Geo> MatchBody(
             EspNifWriter.NifFile nif, List<Geo> mod, List<Geo> vanilla, out List<Geo> converted)
         {
@@ -320,7 +296,6 @@ namespace F76ManagerApp.Managers.Esp
             if (vanilla.Count == 0)
             {
                 foreach (var g in mod.Where(g => g.ShaderType != "BSEffectShaderProperty")) body.Add(g);
-                // Without the game's mesh, our own mods can still be told apart by what we named.
                 if (mod.Any(g => g.Material.StartsWith(OwnMaterials, StringComparison.Ordinal)))
                 {
                     foreach (var g in mod.Where(g => !body.Contains(g) && !IsAddedByUs(nif, g)).ToList())
@@ -346,8 +321,6 @@ namespace F76ManagerApp.Managers.Esp
                 if (v.ShaderType == "BSLightingShaderProperty" && match.ShaderType == "BSEffectShaderProperty")
                     converted.Add(match);
             }
-            // The game may have changed the mesh since the mod was made. Lit shapes
-            // that keep a vanilla name are still the item itself.
             foreach (var g in mod)
             {
                 if (g.ShaderType != "BSEffectShaderProperty" &&
@@ -359,13 +332,8 @@ namespace F76ManagerApp.Managers.Esp
 
         private const string OwnMaterials = "materials/f76manager/esp/";
 
-        /// <summary>
-        /// A marker, outline or rim copy we put next to the item. Repainted item shapes keep
-        /// their own name and get a solid (g_) or hologram (h_) material.
-        /// </summary>
         private static bool IsAddedByUs(EspNifWriter.NifFile nif, Geo g)
         {
-            // Some items spin or face the camera by themselves, so only our own node names count.
             if (g.Name.StartsWith("esp_", StringComparison.Ordinal) ||
                 g.Path.Any(i => i != 0 && nif.NameOf(nif.Blocks[i]).StartsWith("esp_", StringComparison.Ordinal))) return true;
             return g.Material.StartsWith(OwnMaterials, StringComparison.Ordinal) &&
@@ -400,12 +368,10 @@ namespace F76ManagerApp.Managers.Esp
             var groups = new Dictionary<int, (EspImportedGroup Group, Xform World)>();
             foreach (var g in markers)
             {
-                // Shapes turn around the node that carries the animation.
                 int pivot = g.Path.LastOrDefault(i => i != 0 && IsSpinning(nif, i));
                 if (pivot == 0) pivot = g.Path.LastOrDefault(i => i != 0 && nif.TypeOf(i) == "NiBillboardNode");
                 if (pivot == 0) pivot = g.Path.FirstOrDefault(i => i != 0);
 
-                // A shape sitting straight under the root has no marker node of its own.
                 int key = pivot == 0 ? -1 - g.Block : pivot;
                 if (!groups.TryGetValue(key, out var entry))
                 {
@@ -487,7 +453,6 @@ namespace F76ManagerApp.Managers.Esp
                 info.Hologram = EspMaterialWriter.IsHologramDiffuse(paint.Diffuse);
             }
 
-            // Some tools write colors far above 1 for extra glow. Keep the hue, move the rest to strength.
             float peak = Math.Max(r, Math.Max(g, b));
             if (peak > 1f)
             {
@@ -520,10 +485,6 @@ namespace F76ManagerApp.Managers.Esp
             };
         }
 
-        /// <summary>
-        /// Where a group ends up in actor space after the user's size, height, move
-        /// and rotate changes. Everything turns and scales around the first group.
-        /// </summary>
         internal static Xform PoseGroup(EspImportedMesh mesh, int group, EspLook look, in Xform attachFrame)
         {
             var origin = EspAttachFrame.Mul(attachFrame, FromPose(mesh.Groups[0].Pose));
@@ -541,12 +502,10 @@ namespace F76ManagerApp.Managers.Esp
             return EspAttachFrame.Mul(edit, EspAttachFrame.Mul(back, pose));
         }
 
-        /// <summary>A marker that never turned starts to when the user switches Spin on.</summary>
         internal static bool ShouldSpin(EspImportedMesh mesh, int group, EspLook look) =>
             look.MarkerSpin && !mesh.Groups[group].Billboard &&
             (mesh.Groups[group].Spin || !mesh.Groups.Any(g => g.Spin));
 
-        /// <summary>Read every mesh in a BA2 and pair the results with the entries that use them.</summary>
         public static List<EspImportedPick> ReadArchive(
             string ba2Path, IReadOnlyCollection<string> entryPaths, EspCatalog catalog,
             Func<string, byte[]?>? vanillaMesh = null, FileReader? gameMaterial = null)
@@ -581,7 +540,7 @@ namespace F76ManagerApp.Managers.Esp
                     if (bytes == null) return;
                     read = Read(bytes, vanillaMesh(p.Mesh), ReadMaterial);
                 }
-                catch { return; } // one broken mesh must not stop the rest
+                catch { return; }
                 lock (found) found[p.Mesh] = read;
             });
 
@@ -636,8 +595,6 @@ namespace F76ManagerApp.Managers.Esp
                         found.TryGetValue(EspMeshResolver.NormalizeMesh(p.Mesh), out var r) && r.LostParts)
                 }, looks.Select(l => (l.Mode, l.Marker, l.R, l.G, l.B)).Distinct().Count()));
             }
-            // An entry has one look for all its parts, and the last entry using a mesh decides how it is
-            // built. Entries that mix looks go first, so the ones that match exactly get the final say.
             return picks.OrderByDescending(p => p.Looks).Select(p => p.Pick).ToList();
         }
     }

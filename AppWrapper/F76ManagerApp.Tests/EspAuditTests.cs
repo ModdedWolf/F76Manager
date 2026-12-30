@@ -11,10 +11,6 @@ using F76ManagerApp.Managers;
 using F76ManagerApp.Managers.Esp;
 using Xunit;
 
-/// <summary>
-/// Full ESP mesh audit. Opt-in only: set F76_ESP_AUDIT=1 and have a local Fallout 76 install.
-/// Writes audit.csv + audit-summary.md next to the test output directory.
-/// </summary>
 public class EspAuditTests
 {
     private static readonly string[] Looks = { "outline", "rim", "fill", "bright" };
@@ -38,7 +34,6 @@ public class EspAuditTests
         var catalog = EspCatalogBuilder.LoadOrBuild(force: true);
         Assert.NotEmpty(catalog.Entries);
 
-        // Unique mesh → categories that use it.
         var meshCats = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in catalog.Entries)
         {
@@ -76,12 +71,10 @@ public class EspAuditTests
         try
         {
             var pending = meshCats.Keys.Where(m => !done.Contains(m)).ToList();
-            // Optional sample limit for iterative fixes: F76_ESP_AUDIT_LIMIT=200
             if (int.TryParse(Environment.GetEnvironmentVariable("F76_ESP_AUDIT_LIMIT"), out int limit) &&
                 limit > 0 &&
                 pending.Count > limit)
             {
-                // Stratify: up to N/categories per category, then fill.
                 var byCat = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
                 foreach (var mesh in pending)
                 {
@@ -139,7 +132,6 @@ public class EspAuditTests
 
                     if (!EspMeshResolver.TryReadMesh(mesh, out var nifBytes, out string? _))
                     {
-                        // ESM references cut/test assets that are not packed in BA2s.
                         NoteSoft(softSkips, "missing_mesh");
                         Checkpoint(checkpointPath, mesh);
                         Interlocked.Increment(ref processed);
@@ -191,8 +183,6 @@ public class EspAuditTests
                                 {
                                     if (!EspMeshResolver.TryReadMaterial(mat, out var matBytes, out _))
                                     {
-                                        // Absolute/dev paths and missing BGEMs are soft — Fill/Outline
-                                        // already fall back to the embedded glow template.
                                         NoteSoft(softSkips, "bright_material_missing");
                                         continue;
                                     }
@@ -215,7 +205,6 @@ public class EspAuditTests
                             if (outcome.Skipped)
                             {
                                 string reason = outcome.SkipReason ?? "skipped";
-                                // Soft: effect-only / no lighting materials to convert.
                                 if (reason.Contains("no material", StringComparison.OrdinalIgnoreCase) ||
                                     reason.Contains("no shaders converted", StringComparison.OrdinalIgnoreCase) ||
                                     reason.Contains("no glow materials", StringComparison.OrdinalIgnoreCase))
@@ -252,14 +241,11 @@ public class EspAuditTests
 
                             if (lookMode is "outline" or "rim")
                             {
-                                // Actor Outline remaps to Rim-style copies.
                                 bool actorOutlineAsRim = lookMode == "outline" &&
                                     EspCatalogBuilder.IsActorWorldMesh(mesh);
                                 string prefix = (lookMode == "rim" || actorOutlineAsRim)
                                     ? "esp_rim" : "esp_outline";
                                 int named = EspNifWriter.CountNamedGeometry(outcome.Bytes, prefix);
-                                // Outline may drop tiny shapes; require at least one glow layer when
-                                // shaders were converted.
                                 if (outcome.ShadersConverted > 0 && named <= 0 &&
                                     (lookMode == "rim" || actorOutlineAsRim))
                                 {
@@ -276,8 +262,6 @@ public class EspAuditTests
                                         outcome.Bytes, out float tx, out float ty, out float tz,
                                         out _, out bool hasSpin))
                                 {
-                                    // Modular hosts skip the arrow when the connect-point
-                                    // chain cannot be resolved (intentional — see plan).
                                     if (mesh.Contains("/parts/", StringComparison.OrdinalIgnoreCase) ||
                                         outcome.Warnings.Any(w =>
                                             w.Contains("marker skipped", StringComparison.OrdinalIgnoreCase)))
@@ -298,7 +282,6 @@ public class EspAuditTests
                                         bool modularPart = mesh.Contains("/parts/", StringComparison.OrdinalIgnoreCase);
                                         if (modularPart)
                                         {
-                                            // Part-local node is inverse(frame)*upright — check actor-space up.
                                             bool MeshLoad(string path, out byte[] b) =>
                                                 EspMeshResolver.TryReadMesh(path, out b, out _);
                                             if (!EspNifWriter.TryReadEspMarkerNode(
@@ -320,7 +303,7 @@ public class EspAuditTests
                                                 };
                                                 var actor = EspAttachFrame.Mul(frame, nodeLocal);
                                                 float up = EspAttachFrame.UpDotWorldZ(actor);
-                                                if (up < 0.996f) // cos(5°)
+                                                if (up < 0.996f)
                                                 {
                                                     Record(failures, csvLock, csvPath, cats, mesh, lookMode, marker,
                                                         "arrow_not_upright",
@@ -339,7 +322,6 @@ public class EspAuditTests
                                         }
                                         else
                                         {
-                                            // Tip at visual top + gap (allow 4 unit slack for float / bone noise).
                                             if (tz < expectedArrowZ - 4f)
                                             {
                                                 Record(failures, csvLock, csvPath, cats, mesh, lookMode, marker,
@@ -372,7 +354,6 @@ public class EspAuditTests
                                     }
                                     else if (marker == "letter")
                                     {
-                                        // Node Z is AABB/visual center minus half glyph height (see EspNifWriter).
                                         float letterH = 34f * EspMarkerFactory.NormalizeMarkerScale(1.5f);
                                         float expectedLetterZ = skinned
                                             ? Math.Max(maxZ, posedTop) - letterH * 0.5f
@@ -397,7 +378,7 @@ public class EspAuditTests
                 },
                 local =>
                 {
-                    try { Directory.Delete(local.Work, true); } catch { /* best effort */ }
+                    try { Directory.Delete(local.Work, true); } catch {  }
                 });
         }
         finally
@@ -405,7 +386,6 @@ public class EspAuditTests
             try { Directory.Delete(workDirRoot, true); } catch { }
         }
 
-        // Actor coverage vs All Enemies BA2 (names only — never copy bytes into the repo).
         var coverageLines = new List<string>();
         string? ba2 = Directory.Exists(@"D:\Users\modded\Desktop\ESP")
             ? Directory.GetFiles(@"D:\Users\modded\Desktop\ESP", "Cr_Mrk_AiO.ba2", SearchOption.AllDirectories)

@@ -2,7 +2,6 @@ import { escapeAttr, escapeHtml } from '../utils/htmlSafe.js';
 
 const OVERLAY_ID = 'sound-replacer-overlay';
 const MAX_BROWSER_DECODE_SECONDS = 10 * 60;
-/** Volume range in percent. The host uses the same limits. */
 const MIN_VOLUME = 10;
 const MAX_VOLUME = 300;
 
@@ -12,7 +11,6 @@ const TEXT = {
     volume: { button: 'sound_replacer_volume_count', done: 'sound_replacer_volume_done' }
 };
 
-/** Sound types the host can convert to. */
 const REPLACEABLE_EXTENSIONS = new Set(['xwm', 'fuz', 'wav']);
 
 export function isReplaceableSound(path) {
@@ -33,7 +31,6 @@ function toBase64(bytes) {
     return btoa(binary);
 }
 
-/** Decodes a sound Windows cannot read (mainly OGG) with the browser and returns it as a WAV file. */
 async function decodeToWavBase64(url) {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -66,10 +63,6 @@ async function decodeToWavBase64(url) {
     return toBase64(new Uint8Array(view.buffer));
 }
 
-/**
- * The BA2 Studio sound replacer. Converts a sound, or silence, for the chosen BA2 entries, or
- * changes their volume, and hands the results to the bundle manager as normal replacements.
- */
 export class SoundReplacer {
     constructor(manager) {
         this.manager = manager;
@@ -77,7 +70,6 @@ export class SoundReplacer {
         this.running = false;
         this.prefs = { sampleRate: 44100, channels: 1, matchLength: false, volume: 100 };
         this.source = null;
-        /** Volume-changed file -> the file it was made from, or '' for the sound in the BA2 or folder. */
         this.volumeBases = new Map();
     }
 
@@ -103,10 +95,6 @@ export class SoundReplacer {
         this.archiveIsFolder = Boolean(this.manager.inspectedFolderPath);
     }
 
-    /**
-     * @param {{ scopes: { id: string, label: string, paths: string[] }[], mode?: 'silent'|'file'|'volume' }} options
-     * The first scope is the one selected when the dialog opens.
-     */
     open({ scopes, mode = 'silent' }) {
         const usable = (scopes || []).filter(scope => scope.paths.length > 0);
         if (this.running || usable.length === 0) return;
@@ -244,12 +232,10 @@ export class SoundReplacer {
         `;
     }
 
-    /** Paths in the current scope that have a replacement the user could undo. */
     replacedPaths() {
         return this.scope.paths.filter(path => this.manager.isReplacedFile(this.archiveKey, path));
     }
 
-    /** Paths in the current scope whose volume was already changed. */
     adjustedPaths() {
         return this.scope.paths.filter(path => this.volumeBases.has(this.manager.getReplacement(this.archiveKey, path)));
     }
@@ -335,7 +321,6 @@ export class SoundReplacer {
         else this.run(this.scope.paths);
     }
 
-    /** Silences sounds straight away, without showing the dialog. */
     silenceNow(paths) {
         if (this.running || paths.length === 0) return;
         this.rememberArchive();
@@ -343,7 +328,6 @@ export class SoundReplacer {
         this.run(paths);
     }
 
-    /** Puts sounds back to how they were before their volume was changed. */
     resetVolume() {
         const files = this.adjustedPaths().map(path => ({
             path,
@@ -356,11 +340,9 @@ export class SoundReplacer {
         this.manager.showStatus('success', window._t(TEXT.volume.done, files.length.toLocaleString()));
     }
 
-    /** The file a sound is read from, or '' to read it from the BA2 or folder. */
     sourceFor(path) {
         const current = this.manager.getReplacement(this.archiveKey, path);
         if (this.mode !== 'volume') return this.manager.isOverlayAddition(this.archiveKey, path) ? current : '';
-        // Start from the untouched sound each time, so changes do not add up and quality is not lost twice.
         return this.volumeBases.get(current) ?? current;
     }
 
@@ -437,7 +419,6 @@ export class SoundReplacer {
         try {
             wav = await decodeToWavBase64(`https://f76manager.app/${data.audioUrl}`);
         } catch (_) {
-            // An empty result tells the host the file is unreadable.
         }
         if (data.requestId !== this.sourceRequestId) return;
         this.post({ type: 'BUNDLE_SOUND_DECODED', requestId: data.requestId, name: data.name, wav });

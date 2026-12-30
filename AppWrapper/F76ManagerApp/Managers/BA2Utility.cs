@@ -227,10 +227,6 @@ namespace F76ManagerApp.Managers
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, CachedArchiveIndex> IndexCache =
             new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>
-        /// Parsed name → record map per archive, reused until the file changes.
-        /// Game archives hold tens of thousands of entries; reparsing per read is slow.
-        /// </summary>
         private static CachedArchiveIndex GetCachedIndex(string ba2Path, FileStream fs, BinaryReader br)
         {
             var info = new FileInfo(ba2Path);
@@ -251,9 +247,6 @@ namespace F76ManagerApp.Managers
             return fresh;
         }
 
-        /// <summary>
-        /// Ensures the archive index is cached and returns all normalized entry names.
-        /// </summary>
         public static IReadOnlyCollection<string> GetCachedEntryNames(string ba2Path)
         {
             if (string.IsNullOrWhiteSpace(ba2Path) || !File.Exists(ba2Path))
@@ -269,10 +262,6 @@ namespace F76ManagerApp.Managers
             return GetCachedIndex(ba2Path, fs, br).ByName.Keys;
         }
 
-        /// <summary>
-        /// Non-throwing fast path for reading an entry from a BA2 archive.
-        /// Checks the cached index before opening a FileStream when available.
-        /// </summary>
         public static bool TryReadEntryBytes(string ba2Path, string entryPath, out byte[] bytes, bool allowUnlimited = false, Action<string> logger = null)
         {
             bytes = Array.Empty<byte>();
@@ -416,7 +405,6 @@ namespace F76ManagerApp.Managers
             }
         }
 
-        /// <param name="stripPrefix">Lowercase "dir/" prefix removed from entry paths so selections land near the top of targetDir.</param>
         public static void Extract(string ba2Path, string targetDir, Action<string> logger, IReadOnlySet<string>? includePaths, string? stripPrefix = null)
         {
             try
@@ -745,10 +733,6 @@ namespace F76ManagerApp.Managers
         internal const string CompressionNone = "None";
         internal const string CompressionDefault = "Default";
 
-        /// <summary>
-        /// Turns the bundle page's compression choice into "None", "Default" or a level "1" to "9".
-        /// Archive2 only accepts None and Default, so a numbered level always uses the built-in packer.
-        /// </summary>
         internal static string NormalizeCompression(string compression)
         {
             string value = (compression ?? "").Trim();

@@ -30,7 +30,6 @@ namespace F76ManagerApp.Managers
                 return new BodyHit { Status = "not_found" };
             string lowerEntry = normalizedEntry.ToLowerInvariant();
             bool firstPerson = lowerEntry.Contains("/_1stperson/") || lowerEntry.Contains("/1stperson/");
-            // Clips in animations/military/ belong to turretmilitary.nif, and so on.
             string subRig = ClipSubRig(normalizedEntry);
 
             var skeletonNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -55,7 +54,6 @@ namespace F76ManagerApp.Managers
                 {
                     string file = System.IO.Path.GetFileNameWithoutExtension(c.Path).ToLowerInvariant();
                     int rank = c.Rank;
-                    // First-person clips animate the arms-only rig.
                     if (firstPerson) rank += file.StartsWith("1stperson", StringComparison.Ordinal) ? 150 : -150;
                     if (subRig.Length > 2 && file.Contains(subRig)) rank += 150;
                     return (Path: c.Path, Context: c.Context, Rank: rank);
@@ -76,7 +74,6 @@ namespace F76ManagerApp.Managers
 
                 int matched = CountSkeletonMatches(skinBones, skeletonNames);
                 float ratio = skinBones.Count == 0 ? 0f : matched / (float)skinBones.Count;
-                // Small rigs (turrets, drones) only have a handful of bones to match.
                 int needed = Math.Min(8, Math.Max(2, (skeletonNames.Count + 1) / 2));
                 if (matched >= needed && ratio >= 0.4f)
                 {
@@ -105,7 +102,6 @@ namespace F76ManagerApp.Managers
             return bestNoMatch ?? new BodyHit { Status = "not_found" };
         }
 
-        // Skinned meshes often bind to "Bone_skin" helpers that sit exactly on "Bone".
         private static int CountSkeletonMatches(List<string> skinBones, HashSet<string> skeletonNames)
         {
             int matched = 0;
@@ -219,15 +215,12 @@ namespace F76ManagerApp.Managers
             if (name.Contains("head", StringComparison.Ordinal) && !name.Contains("body", StringComparison.Ordinal)) rank -= 20;
             if (name.Contains("fx", StringComparison.Ordinal) || name.Contains("particle", StringComparison.Ordinal)) rank -= 50;
             if (name.StartsWith("1stperson", StringComparison.Ordinal)) rank -= 10;
-            // Power armor: the bare frame is the body; armor pieces live under mods/.
             if (name == "frame") rank += 100;
             if (lower.Contains("/mods/", StringComparison.Ordinal)) rank -= 40;
-            // Saddle packs, named characters, gore pieces and overlays are not the creature itself.
             if (name.Contains("pack", StringComparison.Ordinal)) rank -= 120;
             if (name.Contains("virgil", StringComparison.Ordinal)) rank -= 60;
             if (name.Contains("gore", StringComparison.Ordinal) || name.Contains("gib", StringComparison.Ordinal)) rank -= 60;
             if (name.Contains("bloody", StringComparison.Ordinal) || name.Contains("bubble", StringComparison.Ordinal)) rank -= 30;
-            // Destroyed-state skins replace the intact mesh only after death.
             if (name.Contains("dest", StringComparison.Ordinal)) rank -= 120;
             return rank;
         }
@@ -330,12 +323,6 @@ namespace F76ManagerApp.Managers
             return null;
         }
 
-        /// <summary>
-        /// Points each shape's skin weights at skeleton bones. When the NIF carries bind data and the
-        /// skeleton's inverse bind is known, vertices are moved from shape space into skeleton space so
-        /// meshes stored in their own local space (aliens, many creatures) line up with the bones.
-        /// "Foo_skin" helper bones fall back to "Foo". Returns the new bounds, or null when nothing moved.
-        /// </summary>
         public static float[] RemapSkinToSkeleton(NifMeshReader.Result mesh, IReadOnlyList<Bone> skeletonBones, float[] inverseBind = null)
         {
             if (mesh?.Shapes == null || skeletonBones == null) return null;
@@ -451,13 +438,11 @@ namespace F76ManagerApp.Managers
 
                     if (wsum > 1e-6f)
                     {
-                        // Keep the remaining weights summing to one so dropped bones don't shrink the vertex.
                         if (MathF.Abs(wsum - 1f) > 1e-4f)
                             for (int k = 0; k < 4; k++) shape.Weights[baseIndex + k] /= wsum;
                     }
                     else if (canBake)
                     {
-                        // Nothing left: ride the nearest bone so the vertex doesn't stay frozen in place.
                         shape.Joints[baseIndex] = (ushort)NearestBone(bindWorld, boneCount, x, y, z);
                         shape.Weights[baseIndex] = 1f;
                     }

@@ -38,9 +38,7 @@ namespace F76ManagerApp.Managers
             public List<QsTransform> ReferencePose { get; init; } = new List<QsTransform>();
             public List<string> TrackNames { get; init; } = new List<string>();
             public int[] TrackToBone { get; init; } = Array.Empty<int>();
-            /// <summary>Per-frame local transforms in skeleton bone order [frame][bone].</summary>
             public List<QsTransform[]> BoneFrames { get; init; } = new List<QsTransform[]>();
-            /// <summary>Per-frame local transforms in clip track order [frame][track].</summary>
             public List<QsTransform[]> TrackFrames { get; init; } = new List<QsTransform[]>();
         }
 
@@ -95,7 +93,6 @@ namespace F76ManagerApp.Managers
                         skeleton = ResolveExternalSkeleton(entryPath, contextArchiveOrFolder, logger);
                 }
 
-                // Also check sibling / parent folder for a local skeleton.hkx or skeleton.nif (e.g. extracted FO4 mod folder)
                 if ((skeleton == null || skeleton.Names.Count == 0) && !string.IsNullOrWhiteSpace(contextArchiveOrFolder) && Directory.Exists(contextArchiveOrFolder))
                 {
                     skeleton = TryFindNearbySkeleton(contextArchiveOrFolder, logger);
@@ -211,8 +208,6 @@ namespace F76ManagerApp.Managers
 
         private static int[] BuildTrackMapForEditable(ClipData clip, SkeletonData skeleton, bool preferTrackNames, bool isTagfile)
         {
-            // When importing a loose FO4/F76 HKX onto a fallback skeleton, annotationTracks track names
-            // (when present) are safer than raw bone indices if bone counts differ slightly!
             if (preferTrackNames && clip.TrackNames.Count > 0)
             {
                 var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -240,9 +235,6 @@ namespace F76ManagerApp.Managers
 
             int[] map = BuildTrackMap(clip, skeleton);
 
-            // Fallout 76's Character skeleton (97 bones) inserted 'AimSource' at 12, moved the 4 WeaponIKTarget
-            // bones from 82..85 to 30..33, and appended 'Jaw' at 96 compared to Fallout 4's 95-bone skeleton.
-            // When decoding a loose Fallout 4 Character packfile without a sibling FO4 skeleton.hkx, remap exact indices!
             if (preferTrackNames && !isTagfile && skeleton.Names.Count == 97
                 && string.Equals(skeleton.Names[12], "AimSource", StringComparison.OrdinalIgnoreCase)
                 && string.Equals(skeleton.Names[30], "WeaponIKTargetL", StringComparison.OrdinalIgnoreCase)
@@ -274,10 +266,6 @@ namespace F76ManagerApp.Managers
             86, 30, 31, 32, 33, 87, 88, 89, 90, 91, 92, 93, 94, 95
         };
 
-        /// <summary>
-        /// Evaluates world positions, matrices, and inverse bind pose directly from per-frame local bone transforms.
-        /// Used for live preview of newly imported, tweaked, or created animations before/after encoding.
-        /// </summary>
         public static Result BuildPreviewFromBoneFrames(
             IReadOnlyList<string> boneNames,
             IReadOnlyList<int> boneParents,

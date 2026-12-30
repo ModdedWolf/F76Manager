@@ -1,4 +1,3 @@
-// Canonical Huffman (VLC) decoder modelled on FFmpeg's vlc.c/get_bits.h.
 namespace WmaDecoder;
 
 internal sealed class Vlc
@@ -39,7 +38,6 @@ internal sealed class Vlc
         }
     }
 
-    /// <summary>Build from explicit codes/bits; symbol is the table index.</summary>
     public static Vlc FromCodes(uint[] codes, byte[] bits, int lutBits)
     {
         int max = 0;
@@ -50,16 +48,12 @@ internal sealed class Vlc
         return vlc;
     }
 
-    /// <summary>
-    /// Build from code lengths, assigning canonical codes in table order
-    /// exactly like FFmpeg's ff_vlc_init_from_lengths.
-    /// </summary>
     public static Vlc FromLengths(int[] lengths, int[] symbols, int symbolOffset, int lutBits)
     {
         int max = 0;
         for (int i = 0; i < lengths.Length; i++) if (lengths[i] > max) max = lengths[i];
         var vlc = new Vlc(lutBits, max);
-        ulong code = 0; // top-aligned (32-bit) accumulator, as in FFmpeg
+        ulong code = 0;
         for (int i = 0; i < lengths.Length; i++)
         {
             int len = lengths[i];
@@ -82,7 +76,6 @@ internal sealed class Vlc
             reader.SkipBits(len);
             return _lutSymbol[peek];
         }
-        // Slow path: walk bit by bit (also covers codes longer than the LUT).
         int code = 0;
         for (int length = 1; length <= MaxBits; length++)
         {

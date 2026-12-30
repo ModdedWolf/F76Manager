@@ -149,11 +149,11 @@ export class TweaksManager {
                         `).join('')}
                     </div>
                     <div class="tweaks-actions" style="display: flex; gap: 10px;">
-                        <button class="btn" id="btn-edit-ini">
-                            <i data-lucide="file-edit"></i> ${window._t('tweak_edit_ini_btn')}
+                        <button class="btn" id="btn-edit-ini" title="${window._t('tweak_edit_ini_btn')}">
+                            <i data-lucide="file-edit"></i> <span class="btn-label">${window._t('tweak_edit_ini_btn')}</span>
                         </button>
-                        <button class="btn primary" id="btn-save-tweaks">
-                            <i data-lucide="save"></i> ${window._t('tweak_save_btn')}
+                        <button class="btn primary" id="btn-save-tweaks" title="${window._t('tweak_save_btn')}">
+                            <i data-lucide="save"></i> <span class="btn-label">${window._t('tweak_save_btn')}</span>
                         </button>
                     </div>
                 </div>
@@ -426,7 +426,6 @@ export class TweaksManager {
                 pendingBeforeEdit = this.pendingChanges[id];
             });
 
-            // Typed values count right away, so Save works without pressing Enter first.
             box.addEventListener('input', () => {
                 const next = readBox();
                 if (next === null) {

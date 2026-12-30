@@ -382,9 +382,6 @@ namespace F76ManagerApp.Managers
                 bool last = mip == info.Mips - 1;
                 if (smallEnough || last)
                 {
-                    // No mip fits the preview size (e.g. a single 2048px mip):
-                    // decode the smallest mip anyway and downscale it in ToPng,
-                    // unless it is so large that decoding it would be unsafe.
                     if (!smallEnough && Math.Max(mw, mh) > MaxDecodeEdge) return false;
                     width = mw;
                     height = mh;

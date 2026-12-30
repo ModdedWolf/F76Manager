@@ -50,7 +50,6 @@ public static class ConfigFileMerger
             rel = rel.Substring("Disabled/".Length);
         if (rel.StartsWith("CoreIni/", StringComparison.OrdinalIgnoreCase))
             return IsLooseConfigExtension(Path.GetExtension(rel));
-        // Configs beside a game-folder DLL mod live next to Fallout76.exe, not in Data.
         if (rel.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase))
             return false;
 
@@ -233,7 +232,6 @@ public static class ConfigFileMerger
             return true;
         }
 
-        // Back up the original before overwriting it.
         if (!string.IsNullOrWhiteSpace(backupRoot))
         {
             string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
@@ -256,7 +254,6 @@ public static class ConfigFileMerger
         }
 
         string writeToken = TextFileEncoding.Normalize(token);
-        // Match the config editor: INI files are always written UTF-8 without BOM.
         if (string.Equals(ext, ".ini", StringComparison.OrdinalIgnoreCase) &&
             writeToken == TextFileEncoding.Utf8Bom)
         {
@@ -279,11 +276,6 @@ public static class ConfigFileMerger
         return Environment.NewLine;
     }
 
-    /// <summary>
-    /// Splits into lines without newline characters. A trailing newline is a
-    /// terminator, not an extra empty line, so it does not produce a final "".
-    /// Interior blank lines are preserved exactly.
-    /// </summary>
     private static List<string> SplitLines(string? text)
     {
         if (string.IsNullOrEmpty(text)) return new List<string>();
@@ -344,8 +336,6 @@ public static class ConfigFileMerger
             added++;
         }
 
-        // Nothing new: hand the original text back untouched so callers can
-        // tell the file does not need to be rewritten at all.
         mergedContent = added == 0 ? existing : JoinLines(lines, newline, trailingNewline: true);
 
         summary = added == 0 ? "No new INI keys" : $"Added {added} INI key{(added == 1 ? "" : "s")}";
@@ -370,8 +360,6 @@ public static class ConfigFileMerger
         summary = "";
 
         string newline = DetectNewline(existing);
-        // The user's existing lines are kept exactly as they are: no trimming,
-        // no deduplication, no removal of blank lines or comments.
         var lines = SplitLines(existing);
 
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -461,8 +449,6 @@ public static class ConfigFileMerger
                 }
             }
 
-            // Insert after the section's last non-blank line so blank separator
-            // lines before the next [section] header stay where they were.
             int insertAt = sectionStartIndex + 1;
             for (int i = sectionStartIndex + 1; i < sectionEndIndex; i++)
             {
@@ -604,13 +590,10 @@ public static class ConfigFileMerger
                 {
                     CollectJsonAdditions(existingChild, prop.Value, new List<object>(path) { prop.Key }, additions);
                 }
-                // Existing lists are left as the user has them: never append
-                // items back that they removed from a mod's default list.
             }
             return;
         }
 
-        // A top-level list is an existing value too: leave it untouched.
     }
 
     private static JsonNode? ParseJsonLenient(string text)
@@ -644,7 +627,6 @@ public static class ConfigFileMerger
                 {
                     result[prop.Key] = MergeJsonNodes(existingChild, prop.Value, ref addedCount);
                 }
-                // Existing lists keep the user's items only (no appends).
             }
             return result;
         }

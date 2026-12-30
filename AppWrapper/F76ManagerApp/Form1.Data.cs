@@ -47,11 +47,12 @@ public partial class Form1
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (root.TryGetProperty("windowWidth", out var ww)) windowWidth = ww.GetInt32();
+            if (root.TryGetProperty("windowWidth", out var ww)) { windowWidth = ww.GetInt32(); _windowSizeFromSettings = true; }
             if (root.TryGetProperty("windowHeight", out var wh)) windowHeight = wh.GetInt32();
             if (root.TryGetProperty("windowTop", out var wt)) windowTop = wt.GetInt32();
             if (root.TryGetProperty("windowLeft", out var wl)) windowLeft = wl.GetInt32();
             if (root.TryGetProperty("windowMaximized", out var wm)) windowMaximized = wm.GetBoolean();
+            if (root.TryGetProperty("windowDpi", out var wd) && wd.ValueKind == JsonValueKind.Number) windowDpi = wd.GetInt32();
             if (root.TryGetProperty("uiAnimations", out var ua)
                 && (ua.ValueKind == JsonValueKind.True || ua.ValueKind == JsonValueKind.False))
             {
@@ -178,6 +179,7 @@ public partial class Form1
         bool ptsActive = ActivePresetSlotIsPts;
         var ptsFolders = GetSteamBranchFolders(pts: true);
         var mainFolders = ptsActive ? GetSteamBranchFolders(pts: false) : (Game: gamePath, Strings: AppPaths.StringsPath);
+        var nxmProxy = NxmProxyConfig.Load();
         var data = new {
             type = "UPDATE_DATA",
             modsDeferred = deferModScan,
@@ -206,6 +208,7 @@ public partial class Form1
                 configEditorFontSize = configEditorFontSize,
                 configEditorFontFamily = configEditorFontFamily,
                 confirmBeforeDeleteMod = confirmBeforeDeleteMod,
+                useNexusPageNames = useNexusPageNames,
                 confirmBeforeRemoveOldModOnUpdate = confirmBeforeRemoveOldModOnUpdate,
                 updateModsInAllPresets = updateModsInAllPresets,
                 language = applicationLanguage,
@@ -216,7 +219,15 @@ public partial class Form1
                 importModPlacement = ModManager.NormalizeImportModPlacement(importModPlacement),
                 keybinds = ParseKeybindsForWeb(),
                 sevenZipPath = sevenZipPath,
-                rarExtractorPath = rarExtractorPath
+                rarExtractorPath = rarExtractorPath,
+                nxmProxyEnabled = nxmProxy.Enabled,
+                nxmProxy = new
+                {
+                    apps = nxmProxy.Apps.Select(a => new { id = a.Id, name = a.Name, location = a.Location }),
+                    games = nxmProxy.Games.Select(g => new { game = g.Game, name = g.Name, app = g.App }),
+                    everythingElse = nxmProxy.EverythingElse
+                },
+                nxmProxyMissing = nxmProxy.Apps.Where(a => !NxmProxy.IsUsable(a.Location)).Select(a => a.Id)
             },
             profiles = GetProfileList(),
             activeProfile = activeProfile,
@@ -251,13 +262,8 @@ public partial class Form1
         return JsonSerializer.Serialize(data, CamelCaseJsonOptions);
     }
 
-    /// <summary>The creation files behind the list the page has now.</summary>
     private volatile string? _creationFilesOnPage;
 
-    /// <summary>
-    /// Sends a new list when .ba2 files were added to or removed from the Bundles folder by hand,
-    /// so the creations tab shows them without a restart.
-    /// </summary>
     private void RefreshCreationsIfFilesChanged()
     {
         if (!_applicationReady || _modManager == null || _creationFilesOnPage == null) return;
@@ -298,7 +304,7 @@ public partial class Form1
             return;
         }
 
-        if (webView == null || webView.CoreWebView2 == null) return;
+        if (webView?.CoreWebView2 == null && _phoneSession == null) return;
         if (_modManager == null) return;
 
         try 
@@ -309,7 +315,7 @@ public partial class Form1
                 string? prewarmed = Interlocked.Exchange(ref _prewarmedInitialDataJson, null);
                 if (prewarmed != null)
                 {
-                    webView.CoreWebView2.PostWebMessageAsJson(prewarmed);
+                    PostToPages(prewarmed, everyone: true);
                     StartupTrace.Mark($"SendDataToWeb(prewarmed) total={swTotal.ElapsedMilliseconds}ms json={prewarmed.Length / 1024}KB modCount={_prewarmedInitialDataModCount}");
                     EnsureAppUpdateCheck();
                     return;
@@ -319,7 +325,7 @@ public partial class Form1
             _prewarmedInitialDataJson = null;
             string json = BuildUpdateDataJson(status, deferHeavyWork, deferModScan,
                 out int modCount, out long tIni, out long tMods, out long tStats, out long tRest);
-            webView.CoreWebView2.PostWebMessageAsJson(json);
+            PostToPages(json, everyone: true);
             StartupTrace.Mark($"SendDataToWeb(deferHeavy={deferHeavyWork}, deferMods={deferModScan}) total={swTotal.ElapsedMilliseconds}ms ini={tIni} mods={tMods} stats={tStats} rest={tRest} json={json.Length / 1024}KB modCount={modCount}");
             EnsureAppUpdateCheck();
         } catch (Exception ex) { LogError($"Failed to send data to web: {ex.Message}"); }
@@ -992,6 +998,7 @@ public partial class Form1
                 if (root.TryGetProperty("configEditorFontSize", out var cefs)) configEditorFontSize = NormalizeConfigEditorFontSize(cefs, configEditorFontSize);
                 if (root.TryGetProperty("configEditorFontFamily", out var ceff)) configEditorFontFamily = NormalizeConfigEditorFontFamily(ceff, configEditorFontFamily);
                 if (root.TryGetProperty("confirmBeforeDeleteMod", out var cbddm)) confirmBeforeDeleteMod = cbddm.GetBoolean();
+                if (root.TryGetProperty("useNexusPageNames", out var unpn)) useNexusPageNames = unpn.GetBoolean();
                 if (root.TryGetProperty("confirmBeforeRemoveOldModOnUpdate", out var cbroou)) confirmBeforeRemoveOldModOnUpdate = cbroou.GetBoolean();
                 if (root.TryGetProperty("updateModsInAllPresets", out var umiap)) updateModsInAllPresets = umiap.GetBoolean();
                 if (root.TryGetProperty("language", out var lang)) applicationLanguage = lang.GetString() ?? applicationLanguage;
@@ -1092,11 +1099,14 @@ public partial class Form1
                     }
                 }
 
-                if (root.TryGetProperty("windowWidth", out var ww)) windowWidth = ww.GetInt32();
-                if (root.TryGetProperty("windowHeight", out var wh)) windowHeight = wh.GetInt32();
-                if (root.TryGetProperty("windowTop", out var wt)) windowTop = wt.GetInt32();
-                if (root.TryGetProperty("windowLeft", out var wl)) windowLeft = wl.GetInt32();
-                if (root.TryGetProperty("windowMaximized", out var wm)) windowMaximized = wm.GetBoolean();
+                if (!_windowLayoutApplied)
+                {
+                    if (root.TryGetProperty("windowWidth", out var ww)) windowWidth = ww.GetInt32();
+                    if (root.TryGetProperty("windowHeight", out var wh)) windowHeight = wh.GetInt32();
+                    if (root.TryGetProperty("windowTop", out var wt)) windowTop = wt.GetInt32();
+                    if (root.TryGetProperty("windowLeft", out var wl)) windowLeft = wl.GetInt32();
+                    if (root.TryGetProperty("windowMaximized", out var wm)) windowMaximized = wm.GetBoolean();
+                }
 
                 if (root.TryGetProperty("steamGodrays", out var sgr)) steamGodrays = sgr.GetBoolean();
                 if (root.TryGetProperty("steamGrass", out var sgs)) steamGrass = sgs.GetBoolean();
@@ -1378,6 +1388,7 @@ public partial class Form1
             s["configEditorFontSize"] = configEditorFontSize;
             s["configEditorFontFamily"] = configEditorFontFamily;
             s["confirmBeforeDeleteMod"] = confirmBeforeDeleteMod;
+            s["useNexusPageNames"] = useNexusPageNames;
             s["confirmBeforeRemoveOldModOnUpdate"] = confirmBeforeRemoveOldModOnUpdate;
             s["updateModsInAllPresets"] = updateModsInAllPresets;
             s["language"] = applicationLanguage;
@@ -1484,6 +1495,7 @@ public partial class Form1
             s["windowTop"] = windowTop;
             s["windowLeft"] = windowLeft;
             s["windowMaximized"] = windowMaximized;
+            s["windowDpi"] = windowDpi > 0 ? windowDpi : DeviceDpi;
 
             if (_importedCollection != null && !string.IsNullOrWhiteSpace(_importedCollection.Slug))
             {

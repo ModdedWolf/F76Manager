@@ -304,7 +304,6 @@ public partial class ModManager
                     if (!VirtualModMode && normalizedPath.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
                     {
                         string sourcePath = GetFullPath(normalizedPath);
-                        // Stage into Data root so the game can load the bare filename from the INI.
                         string destPath = Path.Combine(AppPaths.DataPath, Path.GetFileName(normalizedPath));
                         
                         if (File.Exists(sourcePath))
@@ -324,7 +323,6 @@ public partial class ModManager
                                     _logger($"[DEPLOY] Staged bundle: {normalizedPath} -> {Path.GetFileName(normalizedPath)}");
                                 }
 
-                                // Remove stale Data\Bundles\ copy from older deploys.
                                 string staleSubfolder = Path.Combine(AppPaths.DataPath, "Bundles", Path.GetFileName(normalizedPath));
                                 if (File.Exists(staleSubfolder) &&
                                     !string.Equals(Path.GetFullPath(staleSubfolder), Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
@@ -737,9 +735,6 @@ public partial class ModManager
         return !HasSameContent(sourcePath, destinationPath);
     }
 
-    /// <summary>
-    /// Size alone is not enough: an uncompressed mod keeps its size when it is rebuilt with other settings.
-    /// </summary>
     private static bool HasSameContent(string a, string b)
     {
         try
@@ -747,7 +742,6 @@ public partial class ModManager
             var fa = new FileInfo(a);
             var fb = new FileInfo(b);
             if (!fa.Exists || !fb.Exists || fa.Length != fb.Length) return false;
-            // A copy keeps the original's date, so archives only have to be read when the dates differ.
             if (fa.LastWriteTimeUtc == fb.LastWriteTimeUtc && !ConfigFileMerger.IsLooseConfigExtension(fa.Extension))
                 return true;
 
@@ -785,7 +779,6 @@ public partial class ModManager
 
         if (normalizedPath.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase))
         {
-            // Game loads archives from Data root, not Data\Bundles.
             return Path.Combine(AppPaths.DataPath, Path.GetFileName(normalizedPath));
         }
 
@@ -841,7 +834,6 @@ public partial class ModManager
         if (string.IsNullOrEmpty(relativePath)) return false;
         if (relativePath.Replace("\\", "/").StartsWith("CoreIni/", StringComparison.OrdinalIgnoreCase))
             return false;
-        // Game-folder DLL mods (and their configs) tracked under GameRoot/ are always mod files.
         if (IsGameRootListEntry(relativePath))
             return false;
         string name = Path.GetFileName(relativePath);
@@ -851,8 +843,6 @@ public partial class ModManager
         if (name.Equals("Project76Custom.ini", StringComparison.OrdinalIgnoreCase)) return false;
         if (name.Equals("Project76Prefs.ini", StringComparison.OrdinalIgnoreCase)) return false;
 
-        // DLLs: only game-folder shipped libraries are vanilla. Injectors and plugin
-        // DLLs (including Fallout76_*.dll under XSCAL) are mod files.
         if (Path.GetExtension(name).Equals(".dll", StringComparison.OrdinalIgnoreCase))
             return IsVanillaGameRootDll(name);
 
@@ -874,10 +864,6 @@ public partial class ModManager
         return vanilla.Any(v => v.Equals(name, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>
-    /// True when <paramref name="fileName"/> is a DLL that ships beside Fallout76.exe
-    /// and is not a managed game-root injector (dxgi.dll / d3d11.dll).
-    /// </summary>
     private static bool IsVanillaGameRootDll(string? fileName)
     {
         string name = Path.GetFileName(fileName ?? "");
@@ -952,7 +938,6 @@ public partial class ModManager
         string n = path.Replace("\\", "/").Trim();
         if (n.StartsWith("Disabled/", StringComparison.OrdinalIgnoreCase))
             n = n.Substring("Disabled/".Length);
-        // Game Data only loads bare archive names (not Bundles/ subpaths).
         return Path.GetFileName(n);
     }
 
@@ -1213,7 +1198,6 @@ public partial class ModManager
             string stem = name.Substring(0, name.Length - " - Textures.ba2".Length);
             string[] mainCandidates = { stem + ".ba2", stem + " - Main.ba2" };
             if (mainCandidates.Any(seen.Contains)) continue;
-            // Textures-only mods have no main archive at all; only drop when the main one was disabled.
             bool mainIsDisabled = !string.IsNullOrWhiteSpace(AppPaths.DisabledModsPath) &&
                 mainCandidates.Any(m => File.Exists(Path.Combine(AppPaths.DisabledModsPath, m)));
             if (!mainIsDisabled) continue;

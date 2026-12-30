@@ -42,7 +42,6 @@ public partial class Form1
         }
         catch (Exception ex)
         {
-            // Windows cannot read OGG, but the WebView can.
             if (tryBrowser && TryGetFileSize(path) is > 0 and <= BA2Utility.MaxPreviewBytes)
             {
                 string audioUrl = _audioPreviewCache.Store(File.ReadAllBytes(path), "application/octet-stream");
@@ -97,11 +96,9 @@ public partial class Form1
         bool matchLength = root.TryGetProperty("matchLength", out var matchProp) && matchProp.ValueKind == JsonValueKind.True;
         double volume = root.TryGetProperty("volume", out var volumeProp) && volumeProp.ValueKind == JsonValueKind.Number ? volumeProp.GetDouble() : 1;
 
-        // After "Add to bundle" the sounds are in a workspace folder instead of a BA2.
         bool isFolder = root.TryGetProperty("isFolder", out var folderProp) && folderProp.ValueKind == JsonValueKind.True;
         bool volumeOnly = root.TryGetProperty("volumeOnly", out var onlyProp) && onlyProp.ValueKind == JsonValueKind.True;
 
-        // Sounds that were added or already replaced are not inside the BA2 or folder yet, so they are read from disk.
         var readFrom = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var paths = new List<string>();
         if (TryGetArray(root, "files", out var filesArr, required: false))
@@ -170,7 +167,6 @@ public partial class Form1
         });
     }
 
-    // Emptied with the rest of the Bundle Workspace when the app starts.
     private static string NewSoundStagingDir() =>
         Path.Combine(AppPaths.BundleIsolatePath, "_sounds", Guid.NewGuid().ToString("N")[..12]);
 }

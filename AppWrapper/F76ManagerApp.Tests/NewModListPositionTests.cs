@@ -11,7 +11,6 @@ using Meta = F76ManagerApp.Managers.ModManager.ModMetadata;
 
 namespace F76ManagerApp.Tests;
 
-/// <summary>Settings → "New Mod List Position": Top, Bottom and Random.</summary>
 [Collection("Game paths")]
 public class NewModListPositionTests : IDisposable
 {
@@ -35,7 +34,6 @@ public class NewModListPositionTests : IDisposable
         _mods = new ModManager(new GameConfigManager(_ => { }, (_, _) => { }), _ => { }, (_, _) => { });
         _before = _mods.LoadMetadataPublic();
 
-        // The window itself is not opened; only its placement and preset code runs.
         _app = (Form1)RuntimeHelpers.GetUninitializedObject(typeof(Form1));
         GC.SuppressFinalize(_app);
         Set("_modManager", _mods);
@@ -72,7 +70,6 @@ public class NewModListPositionTests : IDisposable
         typeof(Form1).GetMethod("PlaceImportedModsWithSetting", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(_app, new object[] { new[] { key }, addedToList });
 
-    /// <summary>What the app does when a creation is turned on in the creations tab.</summary>
     private void TurnOnCreation()
     {
         bool added = !_mods.IsCreationInList(Creation);
@@ -85,7 +82,7 @@ public class NewModListPositionTests : IDisposable
     private void AssertSpot(string setting, string key)
     {
         var order = Order();
-        Assert.Equal(Listed, order.Where(k => Listed.Contains(k)));      // nobody else is shuffled
+        Assert.Equal(Listed, order.Where(k => Listed.Contains(k)));
         if (setting == "top") Assert.Equal(key, order[0]);
         if (setting == "bottom") Assert.Equal(key, order[^1]);
         Assert.Contains(key, order);
@@ -137,15 +134,14 @@ public class NewModListPositionTests : IDisposable
         all[Creation].IsEnabled = true;
         _mods.SaveMetadataPublic(all);
 
-        TurnOnCreation();       // already on
-        Place("C.ba2");         // imported over itself
+        TurnOnCreation();
+        Place("C.ba2");
         Assert.Equal(order, Order());
     }
 
     [Theory, InlineData("top"), InlineData("bottom"), InlineData("random")]
     public void Applying_the_preset_again_keeps_the_new_spot(string setting)
     {
-        // The preset remembers the creation at the opposite end.
         var old = setting == "top" ? Listed.Append(Creation).ToArray() : Listed.Prepend(Creation).ToArray();
         Start(setting, old, old);
         TurnOnCreation();

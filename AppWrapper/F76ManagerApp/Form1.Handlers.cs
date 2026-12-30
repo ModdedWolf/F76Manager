@@ -230,7 +230,6 @@ public partial class Form1
     {
         if (!_modManager.PlaceImportedMods(keys, importModPlacement, addedToList)) return;
 
-        // Applying the preset again must not undo the new spot.
         var presets = LoadModPresetsDictionary();
         string active = string.IsNullOrWhiteSpace(activeModPreset) ? DefaultModPresetName : activeModPreset;
         if (presets.TryGetValue(active, out var preset) && preset?.LoadOrder?.Count > 0)
@@ -638,6 +637,13 @@ public partial class Form1
         var readyDeadline = DateTime.UtcNow.AddSeconds(60);
         while ((!_applicationReady || _nexusManager == null) && !IsDisposed && DateTime.UtcNow < readyDeadline)
             await Task.Delay(100);
+
+        if (NxmProxy.IsOtherGameLink(url))
+        {
+            LogActivity("[NEXUS] Link is for another game and the NXM Proxy had no mod manager for it.");
+            SendStatusMessage("warning", "This Nexus download is for another game. Pick a mod manager for it in Settings > NXM Proxy.", "nxm_no_manager");
+            return;
+        }
 
         if (_nexusManager == null)
         {
@@ -1183,9 +1189,15 @@ public partial class Form1
 
     private async void OnWebMessageReceived(object? sender, Microsoft.Web.WebView2.Core.CoreWebView2WebMessageReceivedEventArgs e)
     {
+        _pageOrigin.Value = PageOrigin.Window;
+        await HandlePageMessageAsync(e.WebMessageAsJson, () => e.AdditionalObjects);
+    }
+
+    private async Task HandlePageMessageAsync(string json, Func<IReadOnlyList<object>?>? additionalObjects)
+    {
         try 
         {
-            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("type", out var typeProp))
             {
@@ -1215,7 +1227,9 @@ public partial class Form1
                     case "OPEN_LOGS_FOLDER": HandleOpenLogsFolder(); break;
                     case "OPEN_LOGS_POPOUT": HandleOpenLogsPopout(); break;
                     case "GET_LOGS":
-                        if (webView?.CoreWebView2 != null) HandleGetLogs(webView.CoreWebView2);
+                        if (_pageOrigin.Value == PageOrigin.Phone)
+                            SendMessageToWeb(JsonSerializer.Serialize(new { type = "LOGS_DATA", logs = SafeGetRealLogs() }));
+                        else if (webView?.CoreWebView2 != null) HandleGetLogs(webView.CoreWebView2);
                         break;
                     case "DEPLOY_MODS": HandleDeploy(root); break;
                     case "ADD_MOD":
@@ -1617,7 +1631,7 @@ public partial class Form1
                                     dropSources.Add((kind.Trim().ToLowerInvariant(), srcRef));
                                 }
                             }
-                            HandleBundleDroppedFiles(e.AdditionalObjects, dropSources);
+                            HandleBundleDroppedFiles(additionalObjects?.Invoke(), dropSources);
                         }
                         break;
                     case "BUNDLE_PREVIEW_FILE":
@@ -2150,6 +2164,9 @@ public partial class Form1
                     case "BULK_UPDATE_MODS":
                         HandleBulkUpdateMods();
                         break;
+                    case "GET_NEXUS_GAMES":
+                        _ = HandleGetNexusGamesAsync();
+                        break;
                     case "LIST_BACKUPS":
                         HandleListBackups();
                         break;
@@ -2375,8 +2392,6 @@ public partial class Form1
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    // dxgi.dll / d3d11.dll in the game folder are often installed by other tools (ReShade, overlays),
-    // so presets only disable them when the preset actually lists them.
     private static bool IsUnlistedGameRootInjector(string key, HashSet<string> presetMembers)
     {
         if (!key.StartsWith("GameRoot/", StringComparison.OrdinalIgnoreCase)) return false;
@@ -3015,8 +3030,6 @@ public partial class Form1
             string previousLocalPath = localAppDataPath;
             string previousStringsPath = stringsPath;
 
-            // Settings lists Live and PTS side by side. The active one goes through the normal path
-            // change below; for the other one only the saved folders change.
             bool ptsActive = ActivePresetSlotIsPts;
             bool foldersUsable = true;
 
@@ -3087,6 +3100,7 @@ public partial class Form1
             if (settings.TryGetProperty("configEditorFontSize", out var cefs)) configEditorFontSize = NormalizeConfigEditorFontSize(cefs, configEditorFontSize);
             if (settings.TryGetProperty("configEditorFontFamily", out var ceff)) configEditorFontFamily = NormalizeConfigEditorFontFamily(ceff, configEditorFontFamily);
             if (settings.TryGetProperty("confirmBeforeDeleteMod", out var cbddm)) confirmBeforeDeleteMod = cbddm.GetBoolean();
+            if (settings.TryGetProperty("useNexusPageNames", out var unpn)) SetUseNexusPageNames(unpn.GetBoolean());
             if (settings.TryGetProperty("confirmBeforeRemoveOldModOnUpdate", out var cbroou)) confirmBeforeRemoveOldModOnUpdate = cbroou.GetBoolean();
             if (settings.TryGetProperty("updateModsInAllPresets", out var umiap)) updateModsInAllPresets = umiap.GetBoolean();
             if (settings.TryGetProperty("language", out var lang)) applicationLanguage = lang.GetString() ?? applicationLanguage;
@@ -3099,6 +3113,7 @@ public partial class Form1
                 importModPlacement = ModManager.NormalizeImportModPlacement(imp.GetString());
             if (settings.TryGetProperty("sevenZipPath", out var szp)) sevenZipPath = szp.GetString() ?? sevenZipPath;
             if (settings.TryGetProperty("rarExtractorPath", out var rep)) rarExtractorPath = rep.GetString() ?? rarExtractorPath;
+            SaveNxmProxySettings(settings);
             if (settings.TryGetProperty("keybinds", out var kb) && kb.ValueKind == JsonValueKind.Object)
                 keybindsJson = kb.GetRawText();
             
@@ -3423,29 +3438,12 @@ public partial class Form1
         AddImportedKeysToActivePreset(keys, markEnabled: false);
     }
 
-    private void HandleAddMod() { 
-        this.Invoke(() => { 
-            var result = _modManager.ImportMod();
-            if (result != null && result.Count > 0 && activeProfile != "Default Profile")
-            {
-                var p = profiles.FirstOrDefault(x => x.Name == activeProfile);
-                if (p != null) {
-                    foreach(var f in result) {
-                        string key = f.Replace("\\", "/");
-                        if (!p.ProfileMods.Contains(key, StringComparer.OrdinalIgnoreCase)) 
-                            p.ProfileMods.Add(key);
-                    }
-                    SaveProfiles();
-                }
-            }
-            if (result != null && result.Count > 0)
-            {
-                AddImportedKeysToActivePreset(result);
-                PlaceImportedModsWithSetting(result);
-            }
-        }); 
-        RefreshConflictCount(false, sendDataUpdate: false); 
-        SendDataToWeb(); 
+    private void HandleAddMod() {
+        this.Invoke(() => {
+            var picked = _modManager.PickModFiles();
+            if (picked.Count > 0)
+                HandleAddModFiles(picked);
+        });
     }
     private void SendImportProgressBanner(ModManager.ImportProgress progress)
     {
@@ -3998,9 +3996,6 @@ public partial class Form1
                 return;
             }
 
-            // Add to Mod List keeps IsBundle + Bundles/ file. Trash on Mods should
-            // return it to Creations. Move to Mods clears IsBundle, so that path
-            // still permanently deletes.
             if (TryReturnCreationToBa2Studio(name))
             {
                 SendDataToWeb();
@@ -4119,10 +4114,6 @@ public partial class Form1
         }
     }
 
-    /// <summary>
-    /// If this Mods-tab delete target is still a BA2 Studio creation, disable it,
-    /// clear staged Data copies, and leave the Bundles archive for Creations.
-    /// </summary>
     private bool TryReturnCreationToBa2Studio(string name)
     {
         string norm = (name ?? "").Replace("\\", "/").Trim();
@@ -4799,7 +4790,6 @@ public partial class Form1
             || ext.Equals(".f76preset", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        // Renamed packs (e.g. .zip / .ba2 masquerading) that contain preset.json
         if (LooksLikeZipFile(path) && ZipContainsPresetPackManifest(path))
             return true;
 
@@ -4852,9 +4842,6 @@ public partial class Form1
         }
     }
 
-    /// <summary>
-    /// Imports any preset files in the list and returns the remaining paths for the mod importer.
-    /// </summary>
     private List<string> ImportDroppedModPresets(List<string> files)
     {
         var presetFiles = files.Where(f => IsModPresetFile(f) && File.Exists(f)).ToList();
@@ -5035,7 +5022,6 @@ public partial class Form1
             string gameInstallSrc = Path.Combine(extractRoot, "GameInstall");
             if (Directory.Exists(gameInstallSrc))
             {
-                // Game-folder files land in Disabled Mods; applying the preset enables the ones it wants.
                 foreach (string file in Directory.GetFiles(gameInstallSrc, "*", SearchOption.TopDirectoryOnly))
                 {
                     string dest = ModManager.GetDisabledGameRootFilePath(Path.GetFileName(file));
@@ -5171,7 +5157,6 @@ public partial class Form1
 
             File.Copy(file, destFile, true);
 
-            // Prevent active+disabled duplicates (disabled mod bleeding) by removing any opposite-side copy.
             if (!string.IsNullOrWhiteSpace(oppositeDestDir) &&
                 !relKey.StartsWith("Loose/", StringComparison.OrdinalIgnoreCase) &&
                 !relKey.StartsWith("Strings/", StringComparison.OrdinalIgnoreCase))
@@ -5228,7 +5213,6 @@ public partial class Form1
         catch { return false; }
     }
 
-    /// <summary>Data-relative paths of every mod file shipped in an extracted pack, keyed case-insensitively.</summary>
     private static Dictionary<string, string> GetPresetPackModFiles(string extractRoot)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -5246,10 +5230,6 @@ public partial class Form1
         return result;
     }
 
-    /// <summary>
-    /// The entry's files that the pack actually contains, as their real pack paths. Entries whose files
-    /// were not shipped must not be imported, or they would claim same-named files the receiver already owns.
-    /// </summary>
     private static List<string> GetShippedPresetPackFiles(
         string key, ModManager.ModMetadata meta, Dictionary<string, string> packFiles)
     {
@@ -5700,8 +5680,6 @@ public partial class Form1
             var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
             var meta = JsonSerializer.Deserialize<F76ManagerApp.Managers.ModManager.ModMetadata>(metadata.GetRawText(), options);
             if (meta != null) {
-                // Partial updates (e.g. Add to List) omit loadOrder. Deserialization fills 0,
-                // which would pin the mod to the top and skip New Mod List Position.
                 if (!JsonElementHasPropertyIgnoreCase(metadata, "loadOrder"))
                     meta.LoadOrder = ModManager.UnassignedLoadOrder;
 
@@ -5741,9 +5719,6 @@ public partial class Form1
                         AddImportedKeysToActivePreset(bundleKeys, markEnabled: true);
                         PlaceImportedModsWithSetting(bundleKeys, addedToList);
                     }
-                    // Creations only live in the shared Bundles folder until deploy copies
-                    // them into the current platform Data and writes the archive list.
-                    // RedeployDirect no-ops in Virtual Mod Mode (applied at manager launch).
                     if (bundleKeys.Count > 0)
                     {
                         try { _modManager.RedeployDirect(); }
@@ -6293,7 +6268,6 @@ public partial class Form1
         });
     }
 
-    /// <summary>Longest shared "dir/" prefix of the entry paths, or null when they share no folder.</summary>
     private static string? GetCommonEntryFolder(IEnumerable<string> entryPaths)
     {
         string[]? common = null;
@@ -6636,7 +6610,6 @@ public partial class Form1
                     long before = PreviewFileStamp(full);
                     bytes = ReadPreviewFolderFile(folderPath, relative);
                     long after = PreviewFileStamp(full);
-                    // A write that lands during the read must not stick as the cached preview.
                     ArmPreviewFolderWatch(full, folderPath, relative, before == after ? after : 0);
                 }
                 else
@@ -7032,7 +7005,7 @@ public partial class Form1
                     string.Equals(Path.GetExtension(source), ".ba2", StringComparison.OrdinalIgnoreCase))
                     resolveContext = ResolveBundleBa2Path(source);
             }
-            catch { /* keep source */ }
+            catch {  }
 
             HkxAnimationReader.ActorModel model = HkxAnimationReader.LoadActorModel(entryPath, resolveContext, anim, LogActivity);
             modelStatus = model.Status ?? "not_found";
@@ -8016,14 +7989,53 @@ public partial class Form1
         }
     }
 
+    private void SetUseNexusPageNames(bool value)
+    {
+        if (useNexusPageNames == value) return;
+        useNexusPageNames = value;
+        _modManager.UseNexusPageNames = value;
+        _modManager.ApplyNexusNameSetting();
+    }
+
+    private const string NxmAppTarget = "nxmApp";
+
+    private void SaveNxmProxySettings(JsonElement settings)
+    {
+        bool hasSetup = settings.TryGetProperty("nxmProxy", out var setup);
+        bool hasToggle = settings.TryGetProperty("nxmProxyEnabled", out var enabled);
+        if (!hasSetup && !hasToggle) return;
+
+        var config = NxmProxyConfig.Load();
+        bool isOn = hasToggle ? enabled.GetBoolean() : config.Enabled;
+        if (hasSetup) config = setup.Deserialize<NxmProxyConfig>(NxmProxyConfig.Json)!.Clean();
+        config.Enabled = isOn;
+        config.Save();
+    }
+
+    private async Task HandleGetNexusGamesAsync()
+    {
+        try
+        {
+            string games = await NexusGameList.GetJsonAsync().ConfigureAwait(false);
+            RunOnUiThreadSafe(() => SendMessageToWeb($"{{\"type\":\"NEXUS_GAMES\",\"games\":{games}}}"));
+        }
+        catch (Exception ex)
+        {
+            LogError($"[NEXUS] Could not get the list of games: {ex.Message}");
+        }
+    }
+
     private void HandleBrowseExecutable(string target, string? requestedPath)
     {
         using var ofd = new OpenFileDialog
         {
             Filter = "Executable (*.exe)|*.exe|All files (*.*)|*.*",
-            Title = target == "rarToolExe"
-                ? "Select WinRAR (WinRAR.exe) or UnRAR.exe / Rar.exe / 7z.exe"
-                : "Select 7-Zip (7z.exe)"
+            Title = target switch
+            {
+                "rarToolExe" => "Select WinRAR (WinRAR.exe) or UnRAR.exe / Rar.exe / 7z.exe",
+                NxmAppTarget => "Select a mod manager (Vortex.exe, ModOrganizer.exe, ...)",
+                _ => "Select 7-Zip (7z.exe)"
+            }
         };
         string? hint = !string.IsNullOrWhiteSpace(requestedPath) ? requestedPath.Trim() : null;
         if (!string.IsNullOrEmpty(hint))
@@ -8046,6 +8058,11 @@ public partial class Form1
         if (ofd.ShowDialog() != DialogResult.OK) return;
 
         string selected = ofd.FileName;
+        if (target == NxmAppTarget)
+        {
+            SendMessageToWeb(JsonSerializer.Serialize(new { type = "NXM_APP_PICKED", location = selected, name = NxmProxy.NameFor(selected) }));
+            return;
+        }
         if (target == "sevenZipExe")
             sevenZipPath = selected;
         else if (target == "rarToolExe")
@@ -8884,7 +8901,6 @@ public partial class Form1
             string normalizedKey = modKey.Trim().Replace('\\', '/');
             string dstLabel = GetInstallLabel(targetId);
 
-            // Creation / Bundle key between Steam Live and Steam PTS
             if (normalizedKey.StartsWith("Bundles/", StringComparison.OrdinalIgnoreCase) &&
                 ((sourceId == InstallLive && targetId == InstallPts) || (sourceId == InstallPts && targetId == InstallLive)))
             {
@@ -9029,7 +9045,6 @@ public partial class Form1
             if (!copiedKeys.Any(k => string.Equals(k, normalizedKey, StringComparison.OrdinalIgnoreCase)))
                 copiedKeys.Add(normalizedKey);
 
-            // Clean up any stale disabled copy in the target's Disabled Mods folder for files we just copied into Data.
             string dstDisabledDir = targetId == InstallPts ? AppPaths.PtsDisabledModsPath : AppPaths.LiveDisabledModsPath;
             if (!string.IsNullOrWhiteSpace(dstDisabledDir) && Directory.Exists(dstDisabledDir))
             {
@@ -9145,8 +9160,6 @@ public partial class Form1
                 return;
             }
 
-            // Remove stale disabled copies in the target's Disabled Mods folder for any files we just copied into Data
-            // so the same mod doesn't appear twice (once enabled in Data and once in Disabled Mods).
             if (!configsOnly && copiedKeys.Count > 0)
             {
                 string dstDisabled = targetId == InstallPts ? AppPaths.PtsDisabledModsPath : AppPaths.LiveDisabledModsPath;
@@ -9517,6 +9530,7 @@ public partial class Form1
             case "configEditorFontSize": configEditorFontSize = NormalizeConfigEditorFontSize(val, configEditorFontSize); break;
             case "configEditorFontFamily": configEditorFontFamily = NormalizeConfigEditorFontFamily(val, configEditorFontFamily); break;
             case "confirmBeforeDeleteMod": confirmBeforeDeleteMod = val.GetBoolean(); break;
+            case "useNexusPageNames": SetUseNexusPageNames(val.GetBoolean()); break;
             case "confirmBeforeRemoveOldModOnUpdate": confirmBeforeRemoveOldModOnUpdate = val.GetBoolean(); break;
             case "updateModsInAllPresets": updateModsInAllPresets = val.GetBoolean(); break;
             case "ignoreArchiveIniFiles":

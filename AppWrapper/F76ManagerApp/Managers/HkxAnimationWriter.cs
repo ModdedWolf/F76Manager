@@ -5,20 +5,11 @@ using System.Text;
 
 namespace F76ManagerApp.Managers
 {
-    /// <summary>
-    /// Encodes local bone/track keyframes into a native Fallout 76 Havok TAG0 (.hkx) file
-    /// using hkaSplineCompressedAnimation while preserving the original container, type table,
-    /// skeleton bindings, annotations, and PTCH relocation table intact.
-    /// </summary>
     public static class HkxAnimationWriter
     {
         public const int MaxFramesPerBlock = 256;
         public const float DefaultFps = 30f;
 
-        /// <summary>
-        /// Rewrites a Fallout 76 TAG0 .hkx animation using new per-frame skeleton bone poses.
-        /// Maps bone frames back onto the template clip's transform tracks automatically.
-        /// </summary>
         public static byte[] EncodeFromBoneFrames(
             byte[] templateTagfile,
             HkxAnimationReader.EditableClip templateClip,
@@ -64,7 +55,6 @@ namespace F76ManagerApp.Managers
                 trackFrames.Add(tracks);
             }
 
-            // Havok spline clips need at least 2 frames for a valid non-degenerate knot span.
             float finalDuration = duration;
             if (trackFrames.Count == 1)
             {
@@ -77,9 +67,6 @@ namespace F76ManagerApp.Managers
             return EncodeFromTrackFrames(templateTagfile, trackFrames, finalDuration, preserveRootMotion);
         }
 
-        /// <summary>
-        /// Rewrites a Fallout 76 TAG0 .hkx animation using per-frame clip track transforms.
-        /// </summary>
         public static byte[] EncodeFromTrackFrames(
             byte[] templateTagfile,
             IReadOnlyList<HkxAnimationReader.QsTransform[]> trackFrames,
@@ -175,8 +162,8 @@ namespace F76ManagerApp.Managers
             var ms = new MemoryStream();
             var bw = new BinaryWriter(ms);
 
-            var posTypes = new int[numTracks, 3]; // 0=identity, 1=static, 2=spline
-            var rotTypes = new int[numTracks];    // 0=identity, 1=static, 2=spline
+            var posTypes = new int[numTracks, 3];
+            var rotTypes = new int[numTracks];
             var scaleTypes = new int[numTracks, 3];
             var posMin = new float[numTracks, 3];
             var posMax = new float[numTracks, 3];
@@ -279,7 +266,6 @@ namespace F76ManagerApp.Managers
                     }
                 }
 
-                // PosQuant = 1 (16-bit), RotQuant = 1 (40-bit), ScaleQuant = 1 (16-bit)
                 byte b0 = (byte)((1 & 0x03) | ((1 & 0x0F) << 2) | ((1 & 0x03) << 6));
                 bw.Write(b0);
                 bw.Write(posFlags);
@@ -291,7 +277,6 @@ namespace F76ManagerApp.Managers
 
             for (int t = 0; t < numTracks; t++)
             {
-                // --- Position ---
                 bool anyPosSpline = posTypes[t, 0] == 2 || posTypes[t, 1] == 2 || posTypes[t, 2] == 2;
                 if (anyPosSpline)
                 {
@@ -332,7 +317,6 @@ namespace F76ManagerApp.Managers
                     AlignWriter(bw, 4);
                 }
 
-                // --- Rotation (40-bit quats, alignment = 1) ---
                 if (rotTypes[t] == 2)
                 {
                     WriteDegree1Knots(bw, framesInBlock);
@@ -351,7 +335,6 @@ namespace F76ManagerApp.Managers
                     AlignWriter(bw, 4);
                 }
 
-                // --- Scale ---
                 bool anyScaleSpline = scaleTypes[t, 0] == 2 || scaleTypes[t, 1] == 2 || scaleTypes[t, 2] == 2;
                 if (anyScaleSpline)
                 {
@@ -403,7 +386,6 @@ namespace F76ManagerApp.Managers
             int numItems = framesInBlock - 1;
             bw.Write((ushort)numItems);
             bw.Write((byte)degree);
-            // Clamped linear knot vector: [0, 0, 1, 2, ..., framesInBlock-2, framesInBlock-1, framesInBlock-1]
             bw.Write((byte)0);
             for (int f = 0; f < framesInBlock; f++)
                 bw.Write((byte)Math.Clamp(f, 0, 255));
@@ -447,13 +429,6 @@ namespace F76ManagerApp.Managers
             if (m < 1e-10f) return new[] { 0f, 0f, 0f, 1f };
             return new[] { q[0] / m, q[1] / m, q[2] / m, q[3] / m };
         }
-
-        // =========================================================================
-        // TAG0 Container Patcher
-        // Preserves TYPE, PTCH, and all existing DATA object offsets untouched.
-        // New spline/offset arrays are appended at the end of DATA (16-byte aligned)
-        // and only their ITEM entries + scalar animation header fields are updated.
-        // =========================================================================
 
         private sealed class SimpleTagType
         {
@@ -547,7 +522,6 @@ namespace F76ManagerApp.Managers
 
             int animOff = (int)itemOffsets[animItemIdx];
 
-            // Helper to write scalars into the mutable initialData region (in-place inside DATA)
             void WriteF32Field(SimpleTagType typ, int objOff, string field, float val)
             {
                 if (!typ.TryGetMemberOffset(field, out int mOff)) return;
@@ -583,7 +557,6 @@ namespace F76ManagerApp.Managers
             WriteF32Field(animType, animOff, "blockInverseDuration", blockInvDuration);
             WriteF32Field(animType, animOff, "frameDuration", frameDuration);
 
-            // Rewrite initialData into a new MemoryStream, then append resized arrays at the end (16-byte aligned).
             var newData = new MemoryStream(initialData.Length + splineData.Length + 4096);
             newData.Write(initialData, 0, initialData.Length);
 
@@ -595,14 +568,12 @@ namespace F76ManagerApp.Managers
                 return offset;
             }
 
-            // Update `data` array item
             int dataArrIdx = ReadItemIndexField(animType, animOff, "data");
             if (dataArrIdx <= 0 || dataArrIdx >= itemCount)
                 throw new InvalidDataException("Animation data array item reference is missing.");
             itemOffsets[dataArrIdx] = AppendBytes(splineData);
             itemCounts[dataArrIdx] = (uint)splineData.Length;
 
-            // Update `blockOffsets` array item
             int blockOffArrIdx = ReadItemIndexField(animType, animOff, "blockOffsets");
             if (blockOffArrIdx > 0 && blockOffArrIdx < itemCount)
             {
@@ -612,7 +583,6 @@ namespace F76ManagerApp.Managers
                 itemCounts[blockOffArrIdx] = (uint)blockOffsets.Length;
             }
 
-            // Update `floatBlockOffsets` array item
             int floatBlockOffArrIdx = ReadItemIndexField(animType, animOff, "floatBlockOffsets");
             if (floatBlockOffArrIdx > 0 && floatBlockOffArrIdx < itemCount)
             {
@@ -622,7 +592,6 @@ namespace F76ManagerApp.Managers
                 itemCounts[floatBlockOffArrIdx] = (uint)floatBlockOffsets.Length;
             }
 
-            // Update `extractedMotion` (hkaDefaultAnimatedReferenceFrame) if present so duration & sample count match.
             int extMotionIdx = ReadItemIndexField(animType, animOff, "extractedMotion");
             if (extMotionIdx > 0 && extMotionIdx < itemCount)
             {
@@ -657,7 +626,6 @@ namespace F76ManagerApp.Managers
             AlignStream(newData, 16);
             byte[] finalDataPayload = newData.ToArray();
 
-            // Rebuild ITEM section payload
             byte[] newItemPayload = new byte[itemSec.PayloadSize];
             for (int i = 0; i < itemCount; i++)
             {
@@ -667,7 +635,6 @@ namespace F76ManagerApp.Managers
                 Buffer.BlockCopy(BitConverter.GetBytes(itemCounts[i]), 0, newItemPayload, o + 8, 4);
             }
 
-            // Assemble final TAG0 binary
             int newDataSecSize = 8 + finalDataPayload.Length;
             int totalSize = 8 + sdkvSec.Size + newDataSecSize + typeSec.Size + indxSec.Size;
 
@@ -689,7 +656,7 @@ namespace F76ManagerApp.Managers
         {
             byte[] outBytes = new byte[newCount * 16];
             if (!preserveRootMotion || oldCount <= 0 || oldOffset < 0 || oldOffset + oldCount * 16 > data.Length)
-                return outBytes; // zeroed stationary root motion
+                return outBytes;
 
             for (int f = 0; f < newCount; f++)
             {
@@ -761,9 +728,9 @@ namespace F76ManagerApp.Managers
                     for (int m = 0; m < memberCount; m++)
                     {
                         string name = fieldStrings[ReadPacked(data, ref p)];
-                        ReadPacked(data, ref p); // member flags
+                        ReadPacked(data, ref p);
                         int byteOffset = ReadPacked(data, ref p);
-                        ReadPacked(data, ref p); // member type
+                        ReadPacked(data, ref p);
                         typ.MemberOffsets[name] = byteOffset;
                     }
                 }

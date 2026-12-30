@@ -10,46 +10,33 @@ namespace F76ManagerApp.Managers.Esp
 {
     public sealed class EspLook
     {
-        public string Mode { get; set; } = "fill"; // fill | outline | rim | hologram | bright | none | original
+        public string Mode { get; set; } = "fill";
         public float R { get; set; } = 0.1f;
         public float G { get; set; } = 1f;
         public float B { get; set; } = 0.25f;
         public float Alpha { get; set; } = 0.55f;
         public float Strength { get; set; } = 1f;
         public bool ThroughWalls { get; set; } = true;
-        /// <summary>How fast a hologram moves and flickers. 1 is the speed of the game's own holograms.</summary>
         public float HologramSpeed { get; set; } = EspNifWriter.DefaultHologramSpeed;
-        public string Marker { get; set; } = "none"; // none | beam | arrow | icon | letter | original
-        /// <summary>Marker size scale (0.5–4). Values under 0.5 are treated as the default 1.5 (legacy gap fractions).</summary>
+        public string Marker { get; set; } = "none";
         public float MarkerHeight { get; set; } = 1.5f;
-        /// <summary>Gap from body top to arrow tip in game units (0–512, default 32).</summary>
         public float MarkerGap { get; set; } = 32f;
-        /// <summary>Text drawn for the Letter marker (A–Z, 0–9, spaces).</summary>
         public string? MarkerText { get; set; }
-        /// <summary>Spin the marker node around Z (Player Vendors Rotating Marker).</summary>
         public bool MarkerSpin { get; set; } = true;
-        /// <summary>Letter marker faces the player via NiBillboardNode (mutually exclusive with spin).</summary>
         public bool MarkerFaceCamera { get; set; }
-        /// <summary>Center the letter on the item AABB / posed skin / assembled mid (letters only).</summary>
         public bool MarkerCenter { get; set; }
-        /// <summary>Letter stroke style: block (default), rounded, or thin.</summary>
         public string? MarkerFont { get; set; }
-        /// <summary>User offset from the default upright placement (actor space).</summary>
         public float MarkerOffsetX { get; set; }
         public float MarkerOffsetY { get; set; }
         public float MarkerOffsetZ { get; set; }
-        /// <summary>User rotation in degrees (pitch/roll/yaw) applied in actor space.</summary>
         public float MarkerRotPitch { get; set; }
         public float MarkerRotRoll { get; set; }
         public float MarkerRotYaw { get; set; }
         public string? Icon { get; set; }
-        /// <summary>Marker color. Empty uses the glow color, or the mod's own colors for an imported marker.</summary>
         public float? MarkerR { get; set; }
         public float? MarkerG { get; set; }
         public float? MarkerB { get; set; }
-        /// <summary>Which saved import the "original" glow and marker come from.</summary>
         public string? MarkerSource { get; set; }
-        /// <summary>What the import brought along, so the editor knows what to offer.</summary>
         public bool OriginalGlow { get; set; }
         public bool OriginalMarker { get; set; }
 
@@ -86,11 +73,9 @@ namespace F76ManagerApp.Managers.Esp
         public List<string> MissingMeshes { get; set; } = new();
         public string ArchiveKind { get; set; } = EspBuilder.ImportKindMeshes;
         public string? DetectedColor { get; set; }
-        /// <summary>Entries and looks found in an imported BA2.</summary>
         public List<EspImportedPick> Picks { get; set; } = new();
     }
 
-    /// <summary>Per-mesh outcome from <see cref="EspBuilder.ProcessMesh"/> (build + audit).</summary>
     public sealed class EspMeshOutcome
     {
         public bool Ok { get; set; }
@@ -125,10 +110,8 @@ namespace F76ManagerApp.Managers.Esp
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
         };
 
-        /// <summary>Test hook. When set, mesh bytes come from here instead of the game archives.</summary>
         internal static Func<string, byte[]?>? MeshBytesForTests;
 
-        /// <summary>Test hook. When set, material bytes come from here instead of the game archives.</summary>
         internal static Func<string, byte[]?>? MaterialBytesForTests;
 
         public static EspBuildResult Build(EspCatalog catalog, EspBuildRequest request, Action<string>? log = null)
@@ -177,8 +160,6 @@ namespace F76ManagerApp.Managers.Esp
                             }
                             else if (hasExplicitLook || !job.HasExplicitLook)
                             {
-                                // Explicit per-item look wins over an uncustomized entry sharing the same mesh;
-                                // between two explicit looks (or two defaults), the later selection wins.
                                 job.Look = look;
                                 job.HasExplicitLook = hasExplicitLook;
                             }
@@ -199,8 +180,6 @@ namespace F76ManagerApp.Managers.Esp
 
                     EnsureMeshUsers(catalog);
 
-                    // Fill converts safe shaders in place. Outline keeps lighting
-                    // and adds a rim copy (including skinned). Bright only tints.
                     var tintLooks = new Dictionary<string, (EspLook Look, bool ThroughWalls, bool Explicit)>(StringComparer.OrdinalIgnoreCase);
                     var writtenGlow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     bool anyGlow = false;
@@ -306,7 +285,6 @@ namespace F76ManagerApp.Managers.Esp
                     }
 
 
-                    // Land with other BA2 Studio creations (storage-only until Add to list).
                     string outDir = AppPaths.LiveBundlesPath;
                     Directory.CreateDirectory(outDir);
                     string ba2Path = Path.Combine(outDir, modFileName);
@@ -513,10 +491,6 @@ namespace F76ManagerApp.Managers.Esp
             tintLooks[key] = (look, throughWalls, hasExplicitLook);
         }
 
-        /// <summary>
-        /// Shared mesh edit pipeline used by <see cref="Build"/> and the audit harness.
-        /// Caller supplies already-read nif bytes. Glow materials are written under <paramref name="work"/>.
-        /// </summary>
         internal static EspMeshOutcome ProcessMesh(
             string meshPath,
             byte[] nifBytes,
@@ -567,7 +541,6 @@ namespace F76ManagerApp.Managers.Esp
                 imported = import?.ForMesh(meshPath);
                 if (import == null)
                     outcome.Warnings.Add($"{meshPath}: the imported look is gone. Edit the original mod again to bring it back.");
-                // This mesh was not in the mod, so there is nothing to keep.
                 if (keepGlow && imported == null) keepGlow = markerOnly = false;
                 if (keepGlow && imported!.Glow.Count == 0) keepGlow = false;
                 if (marker == EspModReader.Original && imported is not { Groups.Count: > 0 }) marker = "none";
@@ -582,9 +555,6 @@ namespace F76ManagerApp.Managers.Esp
             bool rim = string.Equals(outcome.Mode, "rim", StringComparison.OrdinalIgnoreCase);
             bool hologram = outcome.Mode == "hologram";
 
-            // Actor meshes: Outline edge strips crash Fallout 76 on skinned /
-            // BSSubIndexTriShape bodies. All Enemies uses Rim-style byte copies —
-            // remapping Outline → Rim for meshes/actors keeps the look safe.
             EspLook paintLook = look;
             bool actorMesh = EspCatalogBuilder.IsActorWorldMesh(meshPath);
             if (outline && actorMesh)
@@ -597,8 +567,6 @@ namespace F76ManagerApp.Managers.Esp
                     $"{meshPath}: actor Outline uses Rim-style copies (All Enemies recipe).");
             }
 
-            // Modular robot limbs/armor must not grow an esp_marker — only the
-            // head/torso host carries the arrow.
             if (marker is not ("none" or EspModReader.Original) && actorMesh &&
                 !EspCatalogBuilder.IsActorMarkerHostMesh(meshPath))
             {
@@ -619,10 +587,8 @@ namespace F76ManagerApp.Managers.Esp
                         meshPath, nifBytes, skeletonMesh, siblingMeshes, MeshLoad,
                         out attachFrame, out var frameWarn))
                 {
-                    // Attachable part with unresolved chain — skip marker, keep glow.
                     if (marker == EspModReader.Original)
                     {
-                        // Its place is already relative to this part.
                         attachFrame = EspAttachFrame.Xform.Identity;
                     }
                     else if (!string.IsNullOrWhiteSpace(frameWarn) &&
@@ -640,7 +606,6 @@ namespace F76ManagerApp.Managers.Esp
                 }
                 else if (!attachFrame.IsIdentity)
                 {
-                    // Assembled visual top / torso XY across siblings + host.
                     TryMeasureAssembledBounds(
                         meshPath, nifBytes, attachFrame, skeletonMesh, siblingMeshes,
                         out assembledTopZ, out assembledMinZ, out assembledAnchorX, out assembledAnchorY);
@@ -803,10 +768,6 @@ namespace F76ManagerApp.Managers.Esp
         private static float HologramScale(EspLook look) =>
             Math.Clamp(EspMaterialWriter.HologramColorScale * (look.Strength <= 0 ? 1f : look.Strength), 0.3f, 8f);
 
-        /// <summary>
-        /// Opacity an item keeps on surfaces that face the player. Without it a flat item,
-        /// like a plant seen from above, has no edge left to glow and disappears up close.
-        /// </summary>
         internal const float ItemFacingOpacity = 0.35f;
 
         private static bool TryWriteGlowMaterial(
@@ -825,7 +786,6 @@ namespace F76ManagerApp.Managers.Esp
             bool outline = string.Equals(look.Mode, "outline", StringComparison.OrdinalIgnoreCase);
             bool rim = string.Equals(look.Mode, "rim", StringComparison.OrdinalIgnoreCase);
             bool hologram = string.Equals(look.Mode, "hologram", StringComparison.OrdinalIgnoreCase);
-            // Creature bodies always show an edge, so their rim keeps its clear center.
             float facingOpacity = hologram || (rim && !actorMesh) ? ItemFacingOpacity : 0f;
             byte[]? source = null;
             if (TryReadJobMaterial(sourceMaterial, out var sourceBytes))
@@ -833,9 +793,6 @@ namespace F76ManagerApp.Managers.Esp
             else
                 fellBack = true;
 
-            // Outline uses shared/flatwhite01_d.dds so every strip samples solid
-            // white (chosen color × scale). The glass template UVs speckled yellow/red.
-            // Rim keeps the source diffuse (Player Vendors / All Enemies style).
             string textureKey = sourceMaterial;
             if (outline)
             {
@@ -844,7 +801,7 @@ namespace F76ManagerApp.Managers.Esp
             else if (hologram)
             {
                 textureKey = EspMaterialWriter.HologramDiffuse;
-                fellBack = false; // the item's own textures are not used
+                fellBack = false;
             }
             else if (source != null && EspMaterialWriter.TryReadSourceTextures(source, out var slots, out _))
             {
@@ -865,7 +822,6 @@ namespace F76ManagerApp.Managers.Esp
                     : hologram ? "hologram|diffuse-only|falloff|twosided"
                     : "full");
             uint crc = Crc32.Compute(Encoding.UTF8.GetBytes(lookKey));
-            // Rim uses r_ prefix so packs never collide with Solid g_ materials.
             string prefix = rim ? "r_" : hologram ? "h_" : "g_";
             string rel = "materials/f76manager/esp/" + prefix + crc.ToString("x8") + ".bgem";
             nifPath = rel.Replace('/', '\\');
@@ -877,9 +833,6 @@ namespace F76ManagerApp.Managers.Esp
                 : rim ? Math.Clamp(look.Alpha, 0.3f, 1f)
                 : Math.Clamp(look.Alpha, 0.05f, 1f);
             float strength = look.Strength <= 0 ? 1f : look.Strength;
-            // Outline: solid white diffuse, diffuse-only, normal blend, alpha 1.
-            // Rim: source diffuse, opacity falloff, additive (reference vendor mods).
-            // Solid: full texture copy into a glow BGEM (NifSkope method).
             var opt = new EspMaterialWriter.GlowOptions
             {
                 R = look.R,
@@ -923,10 +876,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Write the materials another mod's shapes use. Only what the user changed
-        /// is touched; a null value keeps the mod's own setting.
-        /// </summary>
         private static List<EspNifWriter.MarkerShape> WriteImportedMaterials(
             string work, EspImportedMarkers import, List<EspImportedShape> source, HashSet<string> written,
             (float R, float G, float B)? color, bool? throughWalls, float? alpha = null, float? strength = null)
@@ -985,7 +934,6 @@ namespace F76ManagerApp.Managers.Esp
         {
             nifPath = "";
             error = null;
-            // PintSize blue.bgem recipe: unlit additive RGB. Strength stays on the body look.
             var (r, g, b) = look.MarkerColor ?? (look.R, look.G, look.B);
             string lookKey = string.Join("|",
                 "marker-add",
@@ -1020,10 +968,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// MeshUsers is rebuilt on catalog load, but test catalogs and odd caches
-        /// may ship empty. Rebuild from entry parts when needed.
-        /// </summary>
         private static void EnsureMeshUsers(EspCatalog catalog)
         {
             if (catalog.MeshUsers != null && catalog.MeshUsers.Count > 0)
@@ -1044,9 +988,6 @@ namespace F76ManagerApp.Managers.Esp
             catalog.MeshUsers = meshUsers;
         }
 
-        /// <summary>
-        /// Never edit the naked player body — those meshes tint every survivor.
-        /// </summary>
         private static EspLook CloneLook(EspLook look) => new()
         {
             Mode = look.Mode,
@@ -1080,10 +1021,6 @@ namespace F76ManagerApp.Managers.Esp
             OriginalMarker = look.OriginalMarker
         };
 
-        /// <summary>
-        /// Highest actor-space Z and torso XY across the host + sibling parts after
-        /// each part is posed by its attach frame.
-        /// </summary>
         private static void TryMeasureAssembledBounds(
             string hostPath,
             byte[] hostNif,
@@ -1114,9 +1051,6 @@ namespace F76ManagerApp.Managers.Esp
                     cx = lx; cy = ly;
                     localTop = Math.Max(localTop, posedTop);
                 }
-                // Rotated part roots: local +Z is not world up — use AABB corners.
-                // Bind-pose robot heads can fold under Chest, so also estimate
-                // crown height as attachZ + mesh height.
                 float half = Math.Max(extent * 0.5f, 1f);
                 float cornerTop = EspAttachFrame.MaxCornerZ(frame,
                     cx - half, cy - half, minZ,
@@ -1129,7 +1063,6 @@ namespace F76ManagerApp.Managers.Esp
                 float azMin = Math.Min(cornerMin, frame.Tz);
                 if (bestTop == null || az > bestTop) bestTop = az;
                 if (bestMin == null || azMin < bestMin) bestMin = azMin;
-                // Prefer head/torso hosts for XY (actor-space part root).
                 if (EspCatalogBuilder.IsActorMarkerHostMesh(path) || bestAx == null)
                 {
                     bestAx = frame.Tx;
@@ -1182,10 +1115,6 @@ namespace F76ManagerApp.Managers.Esp
             return false;
         }
 
-        /// <summary>
-        /// Warn when an actor body mesh is shared with NPCs outside this selection.
-        /// The mesh still builds — race bodies are intentionally shared.
-        /// </summary>
         private static bool TryDescribeActorSharedMesh(
             EspCatalog catalog,
             Dictionary<string, EspEntry> entryMap,
@@ -1223,10 +1152,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// A BA2 mesh replace hits every instance in Appalachia. Skip meshes that
-        /// a non-player-vendor record also uses (e.g. a world Nuka-Cola machine).
-        /// </summary>
         private static bool TryDescribeWorldSharedMesh(
             EspCatalog catalog,
             Dictionary<string, EspEntry> entryMap,
@@ -1240,8 +1165,6 @@ namespace F76ManagerApp.Managers.Esp
                 users.Count == 0)
                 return false;
 
-            // Only refuse when a player vendor and a world object share the mesh.
-            // Two vendors sharing is fine. Two bobbleheads sharing is fine.
             EspEntry? world = null;
             bool anyVendor = false;
             foreach (var userId in users)
@@ -1255,8 +1178,6 @@ namespace F76ManagerApp.Managers.Esp
                     anyVendor = true;
                     continue;
                 }
-                // ATX_Workshop_* CAMP buildables share meshes with stash vendors
-                // (e.g. Slocum's Joe). Editing them only hits player CAMPs.
                 if (EspCatalogBuilder.IsCampBuildableEditorId(entry.EditorId))
                     continue;
                 world ??= entry;
@@ -1281,10 +1202,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Prefer a NoGlow albedo already listed on the material, or the common
-        /// Foo_d → Foo_NoGlow_d sibling used by vendor outline packs.
-        /// </summary>
         private static string? PreferNoGlowDiffuse(List<string> slots)
         {
             if (slots == null || slots.Count == 0) return null;
@@ -1300,7 +1217,6 @@ namespace F76ManagerApp.Managers.Esp
                 diffuse.Contains("noglow", StringComparison.OrdinalIgnoreCase))
                 return null;
 
-            // ATX_Foo_d.dds → ATX_Foo_NoGlow_d.dds
             int d = diffuse.LastIndexOf("_d.", StringComparison.OrdinalIgnoreCase);
             if (d <= 0) return null;
             return diffuse.Substring(0, d) + "_NoGlow" + diffuse.Substring(d);

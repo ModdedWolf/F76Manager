@@ -51,7 +51,7 @@ public class CreationFolderRefreshTests : IDisposable
         Assert.Equal(_mods.ListedCreationFiles, ModManager.CurrentCreationFiles());
 
         File.WriteAllText(Dropped, "BTDX");
-        Assert.False(Listed()); // the cached list is still the old one
+        Assert.False(Listed());
         Assert.NotEqual(_mods.ListedCreationFiles, ModManager.CurrentCreationFiles());
 
         _mods.InvalidateModsListCache();

@@ -54,7 +54,6 @@ public class ReplacedShadersTests : IDisposable
         Assert.Equal("original shaders", File.ReadAllText(Live));
         Assert.DoesNotContain(Tag, _mods.LoadMetadataPublic()[Key].Details);
 
-        // Whatever is put there on purpose afterwards stays.
         File.WriteAllText(Live, "changed shaders");
         _mods.SyncArchiveListToCustomIni();
         Assert.Equal("changed shaders", File.ReadAllText(Live));

@@ -27,10 +27,6 @@ namespace F76ManagerApp.Managers
             "rear", "statue", "glow", "fx", "armor", "armour", "mask", "ao"
         };
 
-        /// <summary>
-        /// Loads the creature model for an animation preview: the body plus its separate head and hands,
-        /// without gore caps, effect shells or dirt overlays the game only shows on demand.
-        /// </summary>
         public static ActorModel LoadActorModel(string entryPath, string context, Result anim, Action<string> logger = null, bool vanillaOnly = false)
         {
             var model = new ActorModel();
@@ -39,13 +35,11 @@ namespace F76ManagerApp.Managers
             string[] robotParts = RobotAssembly(entryPath);
             if (robotParts.Length > 0)
             {
-                // Robots are put together from shared part files; there is no single body mesh.
                 var available = new List<(string Path, string Context, int Rank)>();
                 foreach (string root in robotParts.Select(p => p.Substring(0, p.IndexOf('/', "meshes/actors/".Length) + 1)).Distinct())
                     CollectBodyCandidates(root, context, available, vanillaOnly);
                 foreach (string spec in robotParts)
                 {
-                    // "part.nif@2" mounts a part on the third arm slot: its "|0" bones become "|2".
                     int at = spec.IndexOf('@');
                     string part = at < 0 ? spec : spec.Substring(0, at);
                     int slot = at < 0 ? 0 : int.Parse(spec.Substring(at + 1));
@@ -122,8 +116,6 @@ namespace F76ManagerApp.Managers
             if (minX <= maxX)
             {
                 model.Bounds = new[] { minX, minY, minZ, maxX, maxY, maxZ };
-                // Hovering robots and lunging creatures leave their bind-pose box: frame the moving skeleton too,
-                // unless far-off helper bones would shrink the creature to a speck.
                 if (anim.MaxX >= anim.MinX)
                 {
                     float[] u =
@@ -140,7 +132,6 @@ namespace F76ManagerApp.Managers
 
         private const string RobotParts = "meshes/actors/robot/parts/";
 
-        // Stock loadouts for each robot rig, picked from the folder its animation lives in.
         private static string[] RobotAssembly(string entryPath)
         {
             string lower = (entryPath ?? "").Replace('\\', '/').ToLowerInvariant();
@@ -176,9 +167,7 @@ namespace F76ManagerApp.Managers
             string lower = name.ToLowerInvariant();
             if (lower == "esp_outline" || lower == "esp_rim") return false;
             if (shape.Hidden) return false;
-            // Glow shells, blur planes and blood splats without a texture of their own.
             if (shape.IsEffect && shape.TextureStatus != "ok") return false;
-            // Dismemberment caps, cripple wounds and dirt overlays.
             if (DismemberCapName.IsMatch(name)) return false;
             if (lower.Contains("stump") || lower.Contains("cripple") || lower.Contains("gore") || lower.Contains("dirt")) return false;
             string material = System.IO.Path.GetFileName((shape.Material ?? "").Replace('\\', '/')).ToLowerInvariant();
@@ -186,7 +175,6 @@ namespace F76ManagerApp.Managers
             return true;
         }
 
-        // Heads and hands that ship as their own NIF next to the body (humans, ghouls, scorched, super mutants).
         private static List<(byte[] Bytes, string Context)> ResolveCompanionParts(
             string entryPath, string context, string bodyPath, IReadOnlyList<Bone> skeletonBones, Action<string> logger, bool vanillaOnly)
         {

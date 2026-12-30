@@ -7,11 +7,6 @@ using System.Text;
 
 namespace F76ManagerApp.Managers
 {
-    /// <summary>
-    /// Unreal Engine animations exported by FModel / UEFormat (.ueanim).
-    /// The file holds local bone tracks only (no skeleton), so the Unreal mannequin hierarchy is
-    /// rebuilt from bone names and the first frame stands in for the missing rest pose.
-    /// </summary>
     public static partial class AnimationImporter
     {
         private sealed class UeTrack
@@ -35,7 +30,6 @@ namespace F76ManagerApp.Managers
             var byName = new Dictionary<string, UeTrack>(StringComparer.OrdinalIgnoreCase);
             foreach (UeTrack t in tracks) byName.TryAdd(t.Name, t);
 
-            // Build the source skeleton from known mannequin bones that exist in the file.
             var names = new List<string>();
             var parents = new List<int>();
             var trackOf = new List<UeTrack>();
@@ -59,8 +53,6 @@ namespace F76ManagerApp.Managers
             if (!indexOf.ContainsKey("pelvis"))
                 return Fail("This Unreal animation doesn't use a humanoid (mannequin) skeleton, so it can't be mapped yet.");
 
-            // Sample every frame. Unreal is left-handed: mirror X (and the matching quaternion parts)
-            // to land in Fallout's right-handed, Z-up, +Y-forward space.
             int n = names.Count;
             var srcFrames = new List<HkxAnimationReader.QsTransform[]>(frameCount);
             for (int f = 0; f < frameCount; f++)
@@ -90,12 +82,10 @@ namespace F76ManagerApp.Managers
                 srcFrames = resampled;
             }
 
-            // Name the bones the way the target skeleton does so matching is exact.
             bool falloutHuman = target.BoneNames.Contains("LArm_UpperArm") && target.BoneNames.Contains("COM");
             var srcNames = names.Select(ue => falloutHuman ? (UeToFalloutHuman(ue) ?? ue) : ue).ToList();
             if (falloutHuman && indexOf.TryGetValue("pelvis", out int pelvisIdx))
             {
-                // Fallout splits the hips: COM carries the spine, Pelvis carries the legs. Both follow Unreal's pelvis.
                 srcNames[pelvisIdx] = "COM";
                 srcNames.Add("Pelvis");
                 parents.Add(pelvisIdx);
@@ -108,7 +98,6 @@ namespace F76ManagerApp.Managers
                 }
             }
 
-            // Scale Unreal centimetres to the target's size using hip height.
             var src0 = FkWorld(srcFrames[0], parents);
             var dstRestLocals = target.ReferencePose.Select(q => q.Clone()).ToList();
             var dst0 = FkWorld(dstRestLocals, target.BoneParents);
@@ -122,7 +111,6 @@ namespace F76ManagerApp.Managers
             src0 = FkWorld(srcFrames[0], parents);
 
             var srcRest = BuildAimedRest(srcNames, parents, src0, target, dst0);
-            // Root motion is measured from the first frame.
             for (int b = 0; b < srcRest.Count; b++)
             {
                 srcRest[b].Tx = srcFrames[0][b].Tx; srcRest[b].Ty = srcFrames[0][b].Ty; srcRest[b].Tz = srcFrames[0][b].Tz;
@@ -131,10 +119,6 @@ namespace F76ManagerApp.Managers
             return RetargetClip(srcNames, parents, srcRest, srcFrames, duration, target, "Unreal Engine (UEFormat)", yUpToZUp: false, sameEngineRig: false);
         }
 
-        // ---------------------------------------------------------------------
-        // Rest pose synthesis: start from the first frame and swing each bone so it points
-        // where the matching target bone points in the target's rest pose.
-        // ---------------------------------------------------------------------
         private static List<HkxAnimationReader.QsTransform> BuildAimedRest(
             List<string> srcNames, List<int> srcParents, (float[][] Pos, float[][] Rot) src0,
             HkxAnimationReader.EditableClip target, (float[][] Pos, float[][] Rot) dst0)
@@ -169,7 +153,6 @@ namespace F76ManagerApp.Managers
                 int t = srcToTgt[s];
                 if (t >= 0)
                 {
-                    // Pick the child to aim at: unsided first, then the busiest branch, then closest to the average.
                     var kids = new List<int>();
                     for (int c = 0; c < tc; c++)
                         if (c < target.BoneParents.Count && target.BoneParents[c] == t && tgtToSrc[c] >= 0 && IsDescendant(tgtToSrc[c], s))
@@ -255,7 +238,6 @@ namespace F76ManagerApp.Managers
 
         private static float Len3(float[] v) => MathF.Sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 
-        // Shortest rotation taking unit vector a onto unit vector b.
         private static float[] ArcQuat(float[] a, float[] b)
         {
             float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -269,9 +251,6 @@ namespace F76ManagerApp.Managers
             return NormalizeQuat(new[] { cx, cy, cz, 1f + dot });
         }
 
-        // ---------------------------------------------------------------------
-        // Unreal mannequin hierarchy and Fallout 76 human bone names
-        // ---------------------------------------------------------------------
         private static string UeParent(string bone)
         {
             string b = bone.ToLowerInvariant();
@@ -369,9 +348,6 @@ namespace F76ManagerApp.Managers
             return null;
         }
 
-        // ---------------------------------------------------------------------
-        // UEFormat container
-        // ---------------------------------------------------------------------
         private static byte[] ReadUeFormatPayload(byte[] file, out string error)
         {
             error = "";
@@ -389,10 +365,9 @@ namespace F76ManagerApp.Managers
                     : $"This UEFormat file holds '{identifier}', not an animation.";
                 return null;
             }
-            o++; // version
-            ReadUeString(file, ref o); // object name
+            o++;
+            ReadUeString(file, ref o);
 
-            // Newer files store the object path next; older ones go straight to the compression flag.
             int save = o;
             if (o + 4 <= file.Length)
             {
@@ -448,12 +423,11 @@ namespace F76ManagerApp.Managers
                 return name is "METADATA" or "TRACKS" or "CURVES";
             }
 
-            bool sized; // newer files: section name, byte size, then contents (with their own counts)
+            bool sized;
             if (IsSection(0)) sized = true;
             else if (IsSection(4)) { o = 4; sized = true; }
             else
             {
-                // Oldest layout: frame count and fps up front, then "name, count, byte size" sections.
                 frameCount = BitConverter.ToInt32(d, 0);
                 fps = BitConverter.ToSingle(d, 4);
                 o = 8;
@@ -553,7 +527,6 @@ namespace F76ManagerApp.Managers
             return Slerp(Key(i), Key(i + 1), u);
         }
 
-        // Last key at or before frame f; -1 when f is before the first key.
         private static int UeKeyIndex(int[] frames, int f)
         {
             if (f < frames[0]) return -1;

@@ -2,10 +2,6 @@ namespace F76ManagerApp.Managers;
 
 public partial class ModManager
 {
-    /// <summary>
-    /// Gives every archive the game cannot load by name a safe file name and keeps its old name as the display
-    /// name. Returns the mod keys that changed so presets and profiles can follow.
-    /// </summary>
     public List<(string From, string To)> RepairUnsafeArchiveNames()
     {
         var renamedKeys = new List<(string From, string To)>();
@@ -133,7 +129,6 @@ public partial class ModManager
         }
     }
 
-    /// <summary>True when the archive already sits in one of the manager's own mod folders.</summary>
     private static bool IsStoredModArchive(string path)
     {
         string folder = Path.GetFullPath(Path.GetDirectoryName(Path.GetFullPath(path)) ?? "");
@@ -156,7 +151,6 @@ public partial class ModManager
         };
     }
 
-    /// <summary>Changes only the name shown in the list; the archive keeps its file name.</summary>
     private void SetArchiveDisplayName(Dictionary<string, ModMetadata> metadata, string key, string displayName, string details)
     {
         if (!metadata.TryGetValue(key, out var meta) || meta == null)
@@ -170,6 +164,7 @@ public partial class ModManager
             };
             metadata[key] = meta;
         }
+        if (displayName != meta.Name) meta.NexusPageName = "";
         meta.Name = displayName;
         meta.Details = details ?? "";
         SaveMetadata(metadata);

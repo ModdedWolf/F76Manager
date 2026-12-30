@@ -6,11 +6,6 @@ using System.Text;
 
 namespace F76ManagerApp.Managers.Esp
 {
-    /// <summary>
-    /// Fallout 76 shader blocks are 12 bytes. The look lives in the BGSM/BGEM
-    /// named by the block. Solid converts lighting shaders in place to effect
-    /// shaders (NifSkope method). Outline keeps lighting and adds hard-edge lines.
-    /// </summary>
     public static partial class EspNifWriter
     {
         private static readonly HashSet<string> GeometryTypes = new(StringComparer.Ordinal)
@@ -22,10 +17,6 @@ namespace F76ManagerApp.Managers.Esp
         {
             public byte[] Bytes { get; init; } = Array.Empty<byte>();
             public List<string> OriginalMaterials { get; init; } = new();
-            /// <summary>
-            /// Materials whose lighting shaders were left alone. Bright tints these;
-            /// Solid and Outline no longer queue tint through this list.
-            /// </summary>
             public List<string> KeptLightingMaterials { get; init; } = new();
             public bool UsedFillFallback { get; init; }
             public bool BeamAttached { get; init; }
@@ -46,14 +37,6 @@ namespace F76ManagerApp.Managers.Esp
             public string? Error { get; init; }
         }
 
-        /// <summary>
-        /// Solid: retarget each mapped shape's shader to BSEffectShaderProperty and
-        /// a glow BGEM (including skinned shapes). Outline: keep lighting shaders
-        /// and append a through-wall effect copy of each lit mesh.
-        /// Hologram: Solid plus scan lines and a flicker (<paramref name="hologramScale"/> is its brightness,
-        /// <paramref name="hologramSpeed"/> its speed compared to the game's).
-        /// Optional beam / arrow / icon / letter sits above the mesh center.
-        /// </summary>
         public static EditResult ApplyItemGlow(
             byte[] nif,
             IReadOnlyDictionary<string, string> materialMap,
@@ -233,9 +216,6 @@ namespace F76ManagerApp.Managers.Esp
             };
         }
 
-        /// <summary>
-        /// Effect shader we created or converted for a glow BGEM (controller -1).
-        /// </summary>
         private static int FindFirstConvertedGlowShader(
             List<ushort> rawList, List<string> typeList, List<byte[]> blockBytes,
             List<string> strings, Dictionary<string, string> mapped)
@@ -287,11 +267,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Solid (NifSkope method): retype each mapped shape's 12-byte lighting
-        /// shader to BSEffectShaderProperty and point its name at the glow BGEM.
-        /// Skin refs stay untouched so skinned meshes keep bone weights.
-        /// </summary>
         private static int TryConvertShadersInPlace(
             byte[] nif, uint bsVersion, int blockCount, string[] types, ushort[] rawTypeIndex,
             int[] sizes, int[] offsets, string[] strings,
@@ -302,8 +277,7 @@ namespace F76ManagerApp.Managers.Esp
             if (blockBytes.Count == 0)
                 return 0;
 
-            // Collect every geometry that should convert, keyed by shader block.
-            var convertShaders = new Dictionary<int, string>(); // shaderBlock -> glow path
+            var convertShaders = new Dictionary<int, string>();
             var stringUsage = new Dictionary<int, List<(int ShaderBlock, string Glow)>>();
 
             for (int shapeIndex = 0; shapeIndex < blockCount; shapeIndex++)
@@ -329,7 +303,6 @@ namespace F76ManagerApp.Managers.Esp
 
                 if (sizes[shaderRef] != 12)
                 {
-                    // Non-standard shader block — skip; do not tint-fallback.
                     keptLighting.Add(old);
                     continue;
                 }
@@ -344,10 +317,8 @@ namespace F76ManagerApp.Managers.Esp
             if (convertShaders.Count == 0)
                 return 0;
 
-            // Replace a string-table entry when every shader that names it converts
-            // to the same glow path. Otherwise append a new string per shader.
             var stringRewrites = new Dictionary<int, string>();
-            var appendGlow = new Dictionary<int, int>(); // shaderBlock -> new string index
+            var appendGlow = new Dictionary<int, int>();
             foreach (var (nameIdx, users) in stringUsage)
             {
                 if (nameIdx < 0 || nameIdx >= newStrings.Count)
@@ -404,8 +375,6 @@ namespace F76ManagerApp.Managers.Esp
                 }
                 else
                 {
-                    // String was rewritten in place; keep the existing name index
-                    // unless it somehow does not match the glow path.
                     int nameIdx = BitConverter.ToInt32(block, 0);
                     if (nameIdx < 0 || nameIdx >= newStrings.Count ||
                         !string.Equals(MatKey(newStrings[nameIdx]), MatKey(glow), StringComparison.OrdinalIgnoreCase))
@@ -420,7 +389,7 @@ namespace F76ManagerApp.Managers.Esp
                     }
                 }
 
-                BitConverter.TryWriteBytes(block.AsSpan(8, 4), -1); // clear lighting controller
+                BitConverter.TryWriteBytes(block.AsSpan(8, 4), -1);
                 rawList[shaderRef] = (ushort)((rawList[shaderRef] & 0x8000) | (ushort)effectTypeIndex);
                 converted++;
             }
@@ -434,12 +403,6 @@ namespace F76ManagerApp.Managers.Esp
             return converted;
         }
 
-        /// <summary>
-        /// When a BSLightingShaderProperty is retyped in place to BSEffectShaderProperty,
-        /// any BSLightingShaderProperty*Controller targeting it — and any NiControllerSequence
-        /// ControlledBlock referencing it — must be detached, or Fallout 76 crashes writing
-        /// into a null lighting shader constant buffer when loading the mesh.
-        /// </summary>
         private static void DetachConvertedLightingControllers(
             uint bsVersion,
             int blockCount,
@@ -587,12 +550,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Outline: keep the body lighting and add thin hard-edge strips on each
-        /// lit shape (open edges + creases steeper than ~35°). Strips stay in the
-        /// source vertex format so skinned vendors keep bone weights; each copy
-        /// gets its own skin instance + bone data.
-        /// </summary>
         private static int TryAddOutlineEdgeLines(
             byte[] nif, uint bsVersion, int blockCount, string[] types, ushort[] rawTypeIndex,
             int[] sizes, int[] offsets, string[] strings,
@@ -612,7 +569,6 @@ namespace F76ManagerApp.Managers.Esp
                 newStrings.Add("esp_outline");
             }
 
-            // Largest lit body extent — tiny detail shapes (buttons, screws) skip strips.
             float maxLitExtent = 0f;
             for (int shapeIndex = 0; shapeIndex < blockCount; shapeIndex++)
             {
@@ -698,7 +654,6 @@ namespace F76ManagerApp.Managers.Esp
                 blockBytes.Add(stripShape);
                 rawList.Add((ushort)shapeTypeIndex);
 
-                // Real skins need a private Instance + BoneData; sharing stretches the mesh.
                 if (TryCloneSkinPair(blockBytes, rawList, typeList, skinRef,
                         out _, out byte[] skinInst, out ushort skinInstType,
                         out byte[] boneData, out ushort boneDataType))
@@ -720,12 +675,6 @@ namespace F76ManagerApp.Managers.Esp
             return added;
         }
 
-        /// <summary>
-        /// Rim (Player Vendors / All Enemies style): keep lighting, append a
-        /// byte-for-byte copy of each mapped lit shape with a falloff effect
-        /// material. Skinned copies get a private skin pair. BSSubIndexTriShape
-        /// segment tails stay intact.
-        /// </summary>
         private static int TryAddRimCopies(
             byte[] nif, uint bsVersion, int blockCount, string[] types, ushort[] rawTypeIndex,
             int[] sizes, int[] offsets, string[] strings,
@@ -786,7 +735,6 @@ namespace F76ManagerApp.Managers.Esp
                     continue;
                 }
                 BitConverter.TryWriteBytes(copy.AsSpan(copyShaderOff, 4), shaderBlockIndex);
-                // Keep source alpha and skin until the clone below rewrites skin.
 
                 int copyBlockIndex = blockBytes.Count;
                 if (!TryExtendNodeChildren(blockBytes[parentIndex], copyBlockIndex, out var extendedParent))
@@ -829,9 +777,6 @@ namespace F76ManagerApp.Managers.Esp
             return added;
         }
 
-        /// <summary>
-        /// Lit shape that maps to an outline glow material, with its mesh extent.
-        /// </summary>
         private static bool TryGetOutlineLitShape(
             List<byte[]> blockBytes, ushort[] rawTypeIndex, string[] types,
             int[] sizes, int[] offsets, string[] strings, byte[] nif,
@@ -882,10 +827,6 @@ namespace F76ManagerApp.Managers.Esp
             return extent < 1e-6f ? 0f : extent;
         }
 
-        /// <summary>
-        /// Build an esp_outline shape of thin hard-edge strips in the source
-        /// vertex format (open edges + creases). Caps at 65k verts / 20k tris.
-        /// </summary>
         private static bool TryBuildHardEdgeStripShape(
             byte[] source, uint bsVersion, int nameIndex, int shaderBlockIndex, int skinRef,
             float vendorExtent, out byte[] shape, out int triCount)
@@ -949,7 +890,6 @@ namespace F76ManagerApp.Managers.Esp
                     if (dLen < 1e-8f) continue;
                     dx /= dLen; dy /= dLen; dz /= dLen;
 
-                    // Sideways in the face plane, perpendicular to the edge.
                     float sx = ny * dz - nz * dy;
                     float sy = nz * dx - nx * dz;
                     float sz = nx * dy - ny * dx;
@@ -993,7 +933,6 @@ namespace F76ManagerApp.Managers.Esp
             outTris = triWrite / 3;
             if (outVerts > 65535 || outTris > 20000) return false;
 
-            // Trim buffers if some edges were skipped after the strip count estimate.
             if (outVerts * stride < vertBytes.Length)
                 Array.Resize(ref vertBytes, outVerts * stride);
             if (triWrite < outIndices.Length)
@@ -1052,16 +991,12 @@ namespace F76ManagerApp.Managers.Esp
             }
         }
 
-        // Tunable stroke filters (picture-check may adjust these).
-        private const float StrokeJoinDot = 0.8192f;      // cos(35°) — gentle curves stay one stroke
-        private const float StrokeMinPartFrac = 0.12f;     // ≥ 12% of this part's extent
-        private const float StrokeMinVendorFrac = 0.05f;   // or ≥ 5% of the vendor's largest part
-        private const float StrokeOuterFrac = 0.08f;       // tip/mid near AABB face = outer form
-        private const float StrokeAlwaysKeepFrac = 0.35f;  // very long strokes keep even if inset
+        private const float StrokeJoinDot = 0.8192f;
+        private const float StrokeMinPartFrac = 0.12f;
+        private const float StrokeMinVendorFrac = 0.05f;
+        private const float StrokeOuterFrac = 0.08f;
+        private const float StrokeAlwaysKeepFrac = 0.35f;
 
-        /// <summary>
-        /// Count outline hard edges for tests (after stroke filter).
-        /// </summary>
         internal static bool TryCountOutlineHardEdges(
             float[] positions, uint[] indices, out int edgeCount)
         {
@@ -1078,9 +1013,6 @@ namespace F76ManagerApp.Managers.Esp
             return edgeCount > 0;
         }
 
-        /// <summary>
-        /// Kept outline segments for tests — each is a real mesh edge.
-        /// </summary>
         internal static bool TryGetOutlineHardEdges(
             float[] positions, uint[] indices, float vendorExtent,
             out List<(int A, int B)> segments)
@@ -1093,10 +1025,6 @@ namespace F76ManagerApp.Managers.Esp
             return segments.Count > 0;
         }
 
-        /// <summary>
-        /// Real mesh creases joined into strokes; short detail dropped.
-        /// Box → 12, pyramid → 8, cylinder rims kept.
-        /// </summary>
         private static bool TryCollectHardEdges(
             float[] positions, uint[] indices, float vendorExtent,
             out List<HardEdge> edges, out float[] faceNormals, out float extent)
@@ -1115,9 +1043,6 @@ namespace F76ManagerApp.Managers.Esp
             return edges.Count > 0;
         }
 
-        /// <summary>
-        /// Open edges + creases where abs(dot(n0,n1)) &lt; 0.6 (~53°).
-        /// </summary>
         private static bool TryCollectCreaseHardEdges(
             float[] positions, uint[] indices,
             out List<HardEdge> edges, out float[] faceNormals, out int[] weld)
@@ -1163,7 +1088,7 @@ namespace F76ManagerApp.Managers.Esp
                 AddEdgeFace(edgeMap, weld[i2], weld[i0], t, i2, i0);
             }
 
-            const float creaseDot = 0.5f; // ~60° — drop soft bevels, keep real corners
+            const float creaseDot = 0.5f;
             foreach (var kv in edgeMap)
             {
                 var (face0, face1, origA, origB) = kv.Value;
@@ -1189,10 +1114,6 @@ namespace F76ManagerApp.Managers.Esp
             public float Length;
         }
 
-        /// <summary>
-        /// Join crease segments into strokes (bend under ~35°). Keep loops.
-        /// Drop short detail. Emit every original segment (no tip-to-tip chords).
-        /// </summary>
         private static List<HardEdge> FilterMainLineEdges(
             float[] positions, List<HardEdge> raw, int[] weld, float partExtent, float vendorExtent)
         {
@@ -1276,8 +1197,6 @@ namespace F76ManagerApp.Managers.Esp
             foreach (var c in chains)
             {
                 if (c.Length < minLen) continue;
-                // Drop interior clutter (grates / panel seams) unless the stroke
-                // is a major length or touches the outer AABB surface.
                 if (c.Length < alwaysKeep)
                 {
                     int first = c.SegIndices[0];
@@ -1291,7 +1210,6 @@ namespace F76ManagerApp.Managers.Esp
                         outer = NearOuter(tips[t]);
                     if (!outer) continue;
                 }
-                // Every original segment — never a tip-to-tip shortcut.
                 for (int s = 0; s < c.SegIndices.Count; s++)
                     result.Add(raw[c.SegIndices[s]]);
             }
@@ -1408,7 +1326,6 @@ namespace F76ManagerApp.Managers.Esp
             if (wa == wb) return;
             int a = wa < wb ? wa : wb;
             int b = wa < wb ? wb : wa;
-            // Keep original endpoint order matching the smaller weld index side.
             int oa = wa < wb ? origA : origB;
             int ob = wa < wb ? origB : origA;
             var key = (a, b);
@@ -1446,10 +1363,6 @@ namespace F76ManagerApp.Managers.Esp
             return vertexCount > 0 && triCount > 0;
         }
 
-        /// <summary>
-        /// Assemble an outline strip shape: source header (name/transform/desc),
-        /// new verts/tris, cleared controller/collision/alpha/extras.
-        /// </summary>
         private static bool TryAssembleOutlineStripShape(
             byte[] source, uint bsVersion, int nameIndex, int shaderBlockIndex, int skinRef,
             ulong desc, int stride, byte[] vertBytes, ushort[] indices,
@@ -1464,21 +1377,20 @@ namespace F76ManagerApp.Managers.Esp
             if (!TryGetShaderRefOffset(source, bsVersion, out int srcShaderOff))
                 return false;
 
-            // Header through alpha property (skin + shader + alpha).
             int headerEnd = srcShaderOff + 8;
             if (headerEnd > source.Length) return false;
 
             using var ms = new MemoryStream();
             using var bw = new BinaryWriter(ms);
             bw.Write(nameIndex);
-            bw.Write(0u); // drop extras
+            bw.Write(0u);
             bw.Write(source, controllerOffset, headerEnd - controllerOffset);
 
             shape = ms.ToArray();
             if (!TryGetShaderRefOffset(shape, bsVersion, out int shaderOff))
                 return false;
 
-            BitConverter.TryWriteBytes(shape.AsSpan(8, 4), -1); // controller
+            BitConverter.TryWriteBytes(shape.AsSpan(8, 4), -1);
             int collisionOff = 8 + 4 + 4 + 12 + 36 + 4;
             if (collisionOff + 20 > shape.Length) return false;
             BitConverter.TryWriteBytes(shape.AsSpan(collisionOff, 4), -1);
@@ -1489,7 +1401,7 @@ namespace F76ManagerApp.Managers.Esp
 
             BitConverter.TryWriteBytes(shape.AsSpan(shaderOff - 4, 4), skinRef);
             BitConverter.TryWriteBytes(shape.AsSpan(shaderOff, 4), shaderBlockIndex);
-            BitConverter.TryWriteBytes(shape.AsSpan(shaderOff + 4, 4), -1); // alpha
+            BitConverter.TryWriteBytes(shape.AsSpan(shaderOff + 4, 4), -1);
 
             uint dataSize = (uint)(vertCount * stride + triCount * 6);
             using var body = new MemoryStream();
@@ -1507,10 +1419,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Copy a BSSkin::Instance and its BoneData. Fails when the skin ref is
-        /// not a real skin instance (fixture tests use a fake index).
-        /// </summary>
         private static bool TryCloneSkinPair(
             List<byte[]> blockBytes, List<ushort> rawList, List<string> typeList,
             int skinRef,
@@ -1557,7 +1465,7 @@ namespace F76ManagerApp.Managers.Esp
             boneData = (byte[])blockBytes[boneDataRef].Clone();
             skinInstType = (ushort)instTypeIndex;
             boneDataType = (ushort)boneTypeIndex;
-            newSkinRef = -1; // caller assigns after append
+            newSkinRef = -1;
             return true;
         }
 
@@ -1581,9 +1489,6 @@ namespace F76ManagerApp.Managers.Esp
             return TryGetShapeTransform(shape, out tx, out ty, out tz, out _, out _);
         }
 
-        /// <summary>
-        /// NiAVObject translation, row-major 3x3 rotation, and scale.
-        /// </summary>
         private static bool TryGetShapeTransform(
             byte[] shape,
             out float tx, out float ty, out float tz,
@@ -1594,7 +1499,7 @@ namespace F76ManagerApp.Managers.Esp
             scale = 1f;
             if (!TrySkipObjectNetPrefixToController(shape, out int controllerOffset))
                 return false;
-            int p = controllerOffset + 4 + 4; // past controller + flags
+            int p = controllerOffset + 4 + 4;
             if (p + 12 + 36 + 4 > shape.Length) return false;
             tx = BitConverter.ToSingle(shape, p);
             ty = BitConverter.ToSingle(shape, p + 4);
@@ -1609,7 +1514,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>Patch scale on a shape block (tests / fixtures).</summary>
         public static bool TrySetShapeScale(byte[] shape, float scale)
         {
             if (!TrySkipObjectNetPrefixToController(shape, out int controllerOffset))
@@ -1620,7 +1524,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>Read the NiAVObject scale from a shape block.</summary>
         public static bool TryReadShapeScale(byte[] shape, out float scale)
         {
             scale = 1f;
@@ -1629,9 +1532,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Node whose child list already contains <paramref name="childIndex"/>.
-        /// </summary>
         private static bool TryFindParentNodeIndex(
             List<byte[]> blockBytes, List<ushort> rawList, List<string> typeList, int childIndex, out int parentIndex)
         {
@@ -1668,19 +1568,19 @@ namespace F76ManagerApp.Managers.Esp
             childCount = 0;
             if (nodeBlock == null || nodeBlock.Length < 16) return false;
 
-            int p = 4; // name
+            int p = 4;
             uint extraCount = BitConverter.ToUInt32(nodeBlock, p);
             p += 4;
             if (extraCount > 10000) return false;
             long need = (long)p + extraCount * 4L + 4 + 4 + 12 + 36 + 4 + 4 + 4;
             if (need > nodeBlock.Length) return false;
-            p += (int)extraCount * 4; // extras
-            p += 4; // controller
-            p += 4; // flags
-            p += 12; // translation
-            p += 36; // rotation
-            p += 4; // scale
-            p += 4; // collision
+            p += (int)extraCount * 4;
+            p += 4;
+            p += 4;
+            p += 12;
+            p += 36;
+            p += 4;
+            p += 4;
             if (p + 4 > nodeBlock.Length) return false;
 
             childCount = BitConverter.ToUInt32(nodeBlock, p);
@@ -1753,10 +1653,6 @@ namespace F76ManagerApp.Managers.Esp
             return links;
         }
 
-        /// <summary>
-        /// Re-parse an edited nif and confirm block sizes meet the footer and
-        /// footer root refs are valid block indexes.
-        /// </summary>
         public static bool TryValidate(byte[] nif, out string? error)
         {
             error = null;
@@ -1816,11 +1712,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Geometry with a shader must point at a valid shader block (lighting or
-        /// effect). Solid converts in place; Outline keeps lighting on the body
-        /// and adds an effect shell. A shape with no shader (ref -1) is left alone.
-        /// </summary>
         public static bool TryValidateGeometryShaderRefs(byte[] nif, out string? error)
         {
             error = null;
@@ -1857,7 +1748,6 @@ namespace F76ManagerApp.Managers.Esp
 
                 int shaderTi = rawTypeIndex[shaderRef] & 0x7FFF;
                 string shaderType = shaderTi >= 0 && shaderTi < types.Length ? types[shaderTi] : "";
-                // Vanilla water / sky shaders are valid; only a non-shader block is a broken link.
                 if (!shaderType.EndsWith("ShaderProperty", StringComparison.Ordinal))
                 {
                     error = $"Geometry block {i} ({t}): shader ref {shaderRef} is {shaderType}.";
@@ -1873,9 +1763,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Child block indexes of a NiNode / BSFadeNode / BSLeafAnimNode.
-        /// </summary>
         public static List<int> ListNodeChildren(byte[] nif, int nodeBlock)
         {
             var result = new List<int>();
@@ -1917,21 +1804,17 @@ namespace F76ManagerApp.Managers.Esp
             return result;
         }
 
-        /// <summary>
-        /// Shader ref sits after AV object + bound (+ FO76 min/max) + skin ref.
-        /// </summary>
         private static bool TryGetShaderRefOffset(byte[] shape, uint bsVersion, out int shaderOffset)
         {
             shaderOffset = -1;
             if (!TrySkipObjectNetPrefixToController(shape, out int controllerOffset))
                 return false;
-            int p = controllerOffset + 4; // past controller
-            // flags(4) + translation(12) + rotation(36) + scale(4) + collision(4)
+            int p = controllerOffset + 4;
             p += 4 + 12 + 36 + 4 + 4;
-            p += 16; // bounding sphere
+            p += 16;
             if (bsVersion >= 155)
-                p += 24; // FO76 min/max
-            p += 4; // skin ref
+                p += 24;
+            p += 4;
             if (p + 4 > shape.Length) return false;
             shaderOffset = p;
             return true;
@@ -1941,7 +1824,7 @@ namespace F76ManagerApp.Managers.Esp
         {
             controllerOffset = -1;
             if (block == null || block.Length < 12) return false;
-            int p = 4; // name
+            int p = 4;
             uint extraCount = BitConverter.ToUInt32(block, p);
             p += 4;
             if (extraCount > 10000) return false;
@@ -1952,13 +1835,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Parent a beam, arrow, icon, or letter on the same node as a mesh,
-        /// tip at visual top + gap. MarkerHeight is a size scale (0.5–4).
-        /// When <paramref name="attachFrame"/> is non-identity (modular robot part),
-        /// the node transform is written in part-local space so the glyph is upright
-        /// in actor space after the game attaches the part.
-        /// </summary>
         private static bool TryAppendMarkerShape(
             List<byte[]> blocks,
             List<ushort> rawTypeIndex,
@@ -1996,14 +1872,12 @@ namespace F76ManagerApp.Managers.Esp
 
             if (blocks.Count == 0) return false;
 
-            // Markers hang under the root like PintSize Arrow / Rotating Marker.
             int rootIndex = 0;
             int rootTi = rawTypeIndex[rootIndex] & 0x7FFF;
             string rootType = rootTi >= 0 && rootTi < typeList.Count ? typeList[rootTi] : "";
             if (rootType is not ("NiNode" or "BSFadeNode" or "BSLeafAnimNode" or "BSOrderedNode" or "BSMultiBoundNode"))
                 return false;
 
-            // Face-camera only applies to letter markers (NiBillboardNode).
             bool useBillboard = markerFaceCamera
                 && string.Equals(kind, "letter", StringComparison.OrdinalIgnoreCase);
             bool useCenter = markerCenter
@@ -2021,7 +1895,6 @@ namespace F76ManagerApp.Managers.Esp
                     markerCenter: useCenter))
                 return false;
 
-            // PintSize Arrow / EspGlow use alpha ref -1; the BGEM blends.
             const int alphaRef = -1;
 
             int billboardType = IndexOfType(typeList, "NiBillboardNode");
@@ -2083,7 +1956,6 @@ namespace F76ManagerApp.Managers.Esp
             if (singleShape == null || singleShape.Length == 0)
                 return false;
 
-            // Billboard and spin are mutually exclusive. PintSize arrows never spin.
             bool allowSpin = !useBillboard
                 && markerSpin
                 && !string.Equals(kind, "arrow", StringComparison.OrdinalIgnoreCase);
@@ -2092,8 +1964,6 @@ namespace F76ManagerApp.Managers.Esp
             if (!TryExtendNodeChildren(blocks[rootIndex], markerNodeIndex, out var extendedRootSingle))
                 return false;
 
-            // Spin lives on an identity esp_spin child so XYZ rotation keys cannot
-            // overwrite esp_marker's placement / attach-frame rotation.
             if (allowSpin)
             {
                 int spinNameIndex = IndexOfString(strings, "esp_spin");
@@ -2146,10 +2016,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Compute the <c>esp_marker</c> node transform in part-local space so the
-        /// glyph is upright in actor space after attach-frame composition.
-        /// </summary>
         internal static bool TryComputeMarkerPlacement(
             byte[] nif,
             string kind,
@@ -2220,7 +2086,6 @@ namespace F76ManagerApp.Managers.Esp
                     markerCenter: centerLetter))
                 return false;
 
-            // Actor-space tip = frame * nodeLocal (identity rotation for default arrow).
             var nodeLocal = new EspAttachFrame.Xform
             {
                 R0 = nodeRot[0], R1 = nodeRot[1], R2 = nodeRot[2],
@@ -2294,7 +2159,6 @@ namespace F76ManagerApp.Managers.Esp
             meshH = Math.Max(maxZ - minZ, 1f);
             float visualTop = skinnedAnchor ? Math.Max(maxZ, posedSkinTop) : maxZ;
 
-            // Part-local default placement (pre-frame).
             float localTx = cx, localTy = cy, localTz;
             if (kind == "beam")
             {
@@ -2324,7 +2188,6 @@ namespace F76ManagerApp.Managers.Esp
                 localTz = visualTop + tipClearance;
             }
 
-            // Lift into actor space via attach frame; override with assembled bounds when known.
             EspAttachFrame.TransformPoint(attachFrame, localTx, localTy, localTz,
                 out float actorTx, out float actorTy, out float actorTz);
             EspAttachFrame.TransformPoint(attachFrame, cx, cy, visualTop,
@@ -2339,7 +2202,6 @@ namespace F76ManagerApp.Managers.Esp
 
             if (kind == "beam")
             {
-                // Keep beam base; only XY from assembled anchors.
                 actorTx = anchorX;
                 actorTy = anchorY;
             }
@@ -2348,7 +2210,6 @@ namespace F76ManagerApp.Managers.Esp
                 float letterH = 34f * markerScale;
                 if (markerCenter)
                 {
-                    // Center on each item's middle. Height (gapOffset) and Move offsets still apply.
                     float midZActor;
                     if (assembledTopZ.HasValue && assembledMinZ.HasValue)
                     {
@@ -2366,15 +2227,11 @@ namespace F76ManagerApp.Managers.Esp
                         EspAttachFrame.TransformPoint(attachFrame, localX, localY, localMidZ,
                             out actorTx, out actorTy, out midZActor);
                     }
-                    // Upright letters sit on their bottom; billboard nodes sit at text center.
                     float gapOffset = tipClearance - EspMarkerFactory.DefaultMarkerGap;
                     actorTz = (billboardLetter ? midZActor : midZActor - letterH * 0.5f) + gapOffset;
                 }
                 else
                 {
-                    // Skinned: near visual top. Static: AABB mid. Then lift through the frame.
-                    // Height slider (markerGap) shifts from the default center via gapOffset so
-                    // DefaultMarkerGap keeps the existing mid placement for saved projects.
                     float gapOffset = tipClearance - EspMarkerFactory.DefaultMarkerGap;
                     float localLetterZ = skinnedAnchor
                         ? visualTop - letterH * 0.5f
@@ -2384,14 +2241,12 @@ namespace F76ManagerApp.Managers.Esp
                     EspAttachFrame.TransformPoint(attachFrame, localLetterX, localLetterY, localLetterZ,
                         out actorTx, out actorTy, out actorTz);
                     actorTz += gapOffset;
-                    // Billboard glyphs are centered on Z; lift the node so the pivot is the text center.
                     if (billboardLetter)
                         actorTz += letterH * 0.5f;
                 }
             }
             else
             {
-                // Arrow / icon tip above assembled top.
                 actorTx = anchorX;
                 actorTy = anchorY;
                 actorTz = topZ + tipClearance;
@@ -2401,8 +2256,6 @@ namespace F76ManagerApp.Managers.Esp
             actorTy += markerOffsetY;
             actorTz += markerOffsetZ;
 
-            // Billboard nodes keep the same rotation as static letters — FO76 ignores
-            // extra Rx on NiBillboardNode (prior +90/-90 attempts left letters flat or stuck).
             var actorRot = EspAttachFrame.FromEulerDegrees(markerRotPitch, markerRotRoll, markerRotYaw);
             var actorPlacement = new EspAttachFrame.Xform
             {
@@ -2439,10 +2292,6 @@ namespace F76ManagerApp.Managers.Esp
             return oy;
         }
 
-        /// <summary>
-        /// Build a NiNode with one child (PintSize Arrow style: 80 bytes).
-        /// Optional row-major 3x3 rotation; identity when null.
-        /// </summary>
         private static byte[] BuildMarkerNiNode(
             int nameIndex, float tx, float ty, float tz, float[]? rotation, int childIndex, int controller)
         {
@@ -2452,7 +2301,7 @@ namespace F76ManagerApp.Managers.Esp
             using var ms = new MemoryStream(80);
             using var bw = new BinaryWriter(ms);
             bw.Write(nameIndex);
-            bw.Write(0u); // extras
+            bw.Write(0u);
             bw.Write(controller);
             bw.Write(EspMarkerFactory.Fo76AvObjectFlags);
             bw.Write(tx);
@@ -2460,18 +2309,13 @@ namespace F76ManagerApp.Managers.Esp
             bw.Write(tz);
             for (int i = 0; i < 9; i++)
                 bw.Write(rot[i]);
-            bw.Write(1f); // scale
-            bw.Write(-1); // collision
-            bw.Write(1u); // children
+            bw.Write(1f);
+            bw.Write(-1);
+            bw.Write(1u);
             bw.Write(childIndex);
             return ms.ToArray();
         }
 
-        /// <summary>
-        /// FO76 NiBillboardNode = NiNode + ushort BillboardMode.
-        /// Mode 4 (RIGID_FACE_CENTER) is the default face-player mode.
-        /// Size 82 for one child.
-        /// </summary>
         private const ushort Fo76BillboardModeRigidFaceCenter = 4;
 
         private static byte[] BuildMarkerBillboardNode(
@@ -2484,7 +2328,7 @@ namespace F76ManagerApp.Managers.Esp
             using var ms = new MemoryStream(82);
             using var bw = new BinaryWriter(ms);
             bw.Write(nameIndex);
-            bw.Write(0u); // extras
+            bw.Write(0u);
             bw.Write(controller);
             bw.Write(EspMarkerFactory.Fo76AvObjectFlags);
             bw.Write(tx);
@@ -2492,18 +2336,14 @@ namespace F76ManagerApp.Managers.Esp
             bw.Write(tz);
             for (int i = 0; i < 9; i++)
                 bw.Write(rot[i]);
-            bw.Write(1f); // scale
-            bw.Write(-1); // collision
-            bw.Write(1u); // children
+            bw.Write(1f);
+            bw.Write(-1);
+            bw.Write(1u);
             bw.Write(childIndex);
             bw.Write(billboardMode);
             return ms.ToArray();
         }
 
-        /// <summary>
-        /// Attach a Z-axis spin to <paramref name="spinNodeIndex"/> (the identity
-        /// <c>esp_spin</c> child under <c>esp_marker</c>). A negative time turns the other way.
-        /// </summary>
         private static bool TryAttachMarkerSpin(
             List<byte[]> blocks, List<ushort> rawList, List<string> typeList, int spinNodeIndex,
             float seconds = MarkerSpinSeconds)
@@ -2524,12 +2364,11 @@ namespace F76ManagerApp.Managers.Esp
             int interpIndex = ctrlIndex + 1;
             int dataIndex = ctrlIndex + 2;
 
-            // NiTransformController (30): next i32, flags u16, freq/phase/start/stop f32, target i32, interpolator i32
             using (var cms = new MemoryStream(30))
             using (var cbw = new BinaryWriter(cms))
             {
                 cbw.Write(-1);
-                cbw.Write((ushort)0x48); // cycle + active
+                cbw.Write((ushort)0x48);
                 cbw.Write(1f);
                 cbw.Write(0f);
                 cbw.Write(0f);
@@ -2540,31 +2379,26 @@ namespace F76ManagerApp.Managers.Esp
             }
             rawList.Add((ushort)ctrlType);
 
-            // NiTransformInterpolator (36): vanilla uses -FLT_MAX for unset
-            // translation/rotation and scale=1 (deskfanoffice01 / flaregun).
-            // +FLT_MAX is treated as a real value and teleports the node to infinity.
             var interp = new byte[36];
             for (int i = 0; i < 7; i++)
                 BitConverter.TryWriteBytes(interp.AsSpan(i * 4, 4), -float.MaxValue);
-            BitConverter.TryWriteBytes(interp.AsSpan(28, 4), 1f); // scale
+            BitConverter.TryWriteBytes(interp.AsSpan(28, 4), 1f);
             BitConverter.TryWriteBytes(interp.AsSpan(32, 4), dataIndex);
             blocks.Add(interp);
             rawList.Add((ushort)interpType);
 
-            // NiTransformData: XYZ rotation, Z spins 0→2π over period
             using var ms = new MemoryStream();
             using var bw = new BinaryWriter(ms);
-            bw.Write(1u); // numRotationKeys (present)
-            bw.Write(4u); // XYZ_ROTATION_KEY
-            WriteQuadraticAxis(bw, period, 0f, 0f); // X
-            WriteQuadraticAxis(bw, period, 0f, 0f); // Y
-            WriteQuadraticAxis(bw, period, 0f, fullTurn); // Z
-            bw.Write(0u); // translations
-            bw.Write(0u); // scales
+            bw.Write(1u);
+            bw.Write(4u);
+            WriteQuadraticAxis(bw, period, 0f, 0f);
+            WriteQuadraticAxis(bw, period, 0f, 0f);
+            WriteQuadraticAxis(bw, period, 0f, fullTurn);
+            bw.Write(0u);
+            bw.Write(0u);
             blocks.Add(ms.ToArray());
             rawList.Add((ushort)dataType);
 
-            // Patch esp_spin controller ref (offset 8 after name+extras).
             var node = blocks[spinNodeIndex];
             if (node.Length < 12) return false;
             BitConverter.TryWriteBytes(node.AsSpan(8, 4), ctrlIndex);
@@ -2573,17 +2407,12 @@ namespace F76ManagerApp.Managers.Esp
 
         private static void WriteQuadraticAxis(BinaryWriter bw, float period, float start, float end)
         {
-            bw.Write(2u); // numKeys
-            bw.Write(2u); // QUADRATIC_KEY
+            bw.Write(2u);
+            bw.Write(2u);
             bw.Write(0f); bw.Write(start); bw.Write(0f); bw.Write(0f);
             bw.Write(period); bw.Write(end); bw.Write(0f); bw.Write(0f);
         }
 
-        /// <summary>
-        /// World-space AABB of every original geometry shape (local AABB + translation).
-        /// Skinned shapes often store a bind-pose sphere near the origin; expand those
-        /// with the world positions of the skin's bone nodes so markers sit above the posed mesh.
-        /// </summary>
         private static bool TryGetCombinedMeshBounds(
             List<byte[]> blocks, List<ushort> rawList, List<string> typeList, uint bsVersion, int originalCount,
             out int meshIndex, out float cx, out float cy, out float minZ, out float maxZ, out float extent)
@@ -2619,7 +2448,6 @@ namespace F76ManagerApp.Managers.Esp
                         out float bmaxX, out float bmaxY, out float bmaxZ))
                 {
                     float localExtent = Math.Max(wmaxX - wminX, Math.Max(wmaxY - wminY, wmaxZ - wminZ));
-                    // Bind-pose spheres on skinned vendors are often empty; prefer bone AABB then.
                     if (localExtent < 1f)
                     {
                         wminX = bminX; wminY = bminY; wminZ = bminZ;
@@ -2659,10 +2487,6 @@ namespace F76ManagerApp.Managers.Esp
             return skinRef >= 0;
         }
 
-        /// <summary>
-        /// World position of the highest torso bone on any skinned shape.
-        /// Always uses bones when a skin exists — bind-pose AABBs bury markers inside robots.
-        /// </summary>
         private static bool TryGetHighestSkinBoneWorld(
             List<byte[]> blocks, List<ushort> rawList, List<string> typeList, List<string> strings,
             uint bsVersion, int originalCount,
@@ -2749,8 +2573,6 @@ namespace F76ManagerApp.Managers.Esp
             }
             if (bones.Count == 0) return false;
 
-            // Z is the absolute highest bone so the tip clears antennae / heads.
-            // XY stays on the torso so hands do not drag the marker sideways.
             var torso = bones.Where(b => b.Rank > 0).ToList();
             if (torso.Count > 0)
             {
@@ -2780,7 +2602,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>Higher = better torso anchor for markers (chest/head over hands).</summary>
         private static int TorsoBoneRank(List<string> strings, byte[] nodeBlock)
         {
             if (nodeBlock == null || nodeBlock.Length < 4 || strings == null) return 0;
@@ -2801,10 +2622,6 @@ namespace F76ManagerApp.Managers.Esp
             return 0;
         }
 
-        /// <summary>
-        /// Highest world Z of skinned vertices after applying the NIF pose.
-        /// Bind-pose vertex AABBs collapse near the feet on vendor bots.
-        /// </summary>
         private static bool TryGetPosedSkinMaxZ(
             List<byte[]> blocks, List<ushort> rawList, List<string> typeList,
             uint bsVersion, int originalCount, out float maxZ)
@@ -2840,9 +2657,6 @@ namespace F76ManagerApp.Managers.Esp
             return any;
         }
 
-        /// <summary>
-        /// Test hook: torso XY, highest joint Z, and posed skin top for a skinned mesh.
-        /// </summary>
         internal static bool TryMeasureSkinnedArrowAnchor(
             byte[] nif, out float torsoX, out float torsoY, out float boneZ, out float posedTop)
         {
@@ -2869,7 +2683,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>Test/audit hook: combined world AABB of geometry in a NIF.</summary>
         internal static bool TryMeasureMeshBounds(
             byte[] nif, out float cx, out float cy, out float minZ, out float maxZ, out float extent)
         {
@@ -2890,18 +2703,12 @@ namespace F76ManagerApp.Managers.Esp
                 out _, out cx, out cy, out minZ, out maxZ, out extent);
         }
 
-        /// <summary>
-        /// Test/audit hook: find the root <c>esp_marker</c> NiNode translation and whether it spins.
-        /// </summary>
         internal static bool TryReadEspMarkerNode(
             byte[] nif, out float tx, out float ty, out float tz, out int markerNode, out bool hasSpin)
         {
             return TryReadEspMarkerNode(nif, out tx, out ty, out tz, out _, out markerNode, out hasSpin);
         }
 
-        /// <summary>
-        /// Test/audit hook: marker node translation + row-major 3x3 rotation.
-        /// </summary>
         internal static bool TryReadEspMarkerNode(
             byte[] nif, out float tx, out float ty, out float tz, out float[] rotation,
             out int markerNode, out bool hasSpin)
@@ -2941,10 +2748,8 @@ namespace F76ManagerApp.Managers.Esp
                 int blockName = BitConverter.ToInt32(block, 0);
                 if (blockName != nameIndex) continue;
                 markerNode = child;
-                // FO76 NiAVObject: name@0, extra@4, controller@8, flags@12, translation@16, rotation@28.
                 int controller = BitConverter.ToInt32(block, 8);
                 hasSpin = controller >= 0;
-                // Spin may live on an identity esp_spin child (keeps placement on esp_marker).
                 if (!hasSpin)
                 {
                     var kids = ListNodeChildren(nif, child);
@@ -2980,7 +2785,6 @@ namespace F76ManagerApp.Managers.Esp
             return false;
         }
 
-        /// <summary>Count geometry blocks whose name starts with <paramref name="prefix"/> (e.g. esp_rim).</summary>
         internal static int CountNamedGeometry(byte[] nif, string prefix)
         {
             if (nif == null || nif.Length < 64 || string.IsNullOrEmpty(prefix)) return 0;
@@ -3041,7 +2845,6 @@ namespace F76ManagerApp.Managers.Esp
                 return false;
 
             byte[] boneData = blocks[boneDataRef];
-            // numBones(u32) + 68 bytes per bone (bound 16 + NiTransform 52).
             if (boneData.Length < 4 + (int)numBones * 68) return false;
             uint declared = BitConverter.ToUInt32(boneData, 0);
             if (declared != numBones) return false;
@@ -3075,8 +2878,8 @@ namespace F76ManagerApp.Managers.Esp
                     return false;
                 if (!TryInvertXform(bind, out WorldXform invBind))
                     return false;
-                skinMatsA[i] = MulXform(world, invBind); // boneWorld * inverse(bind)
-                skinMatsB[i] = MulXform(world, bind);    // boneWorld * bind (alt convention)
+                skinMatsA[i] = MulXform(world, invBind);
+                skinMatsB[i] = MulXform(world, bind);
                 if (!anyBone || world.Tz > boneMaxZ)
                 {
                     boneMaxZ = world.Tz;
@@ -3143,14 +2946,12 @@ namespace F76ManagerApp.Managers.Esp
                 if (szb < minB) minB = szb;
             }
 
-            // Prefer the convention that lifts the shell up to the skeleton.
             float liftA = maxA - Math.Max(bindMax, 0f);
             float liftB = maxB - Math.Max(bindMax, 0f);
             bool preferA = liftA >= liftB;
             float pick = preferA ? maxA : maxB;
             float pickMin = preferA ? minA : minB;
             if (!float.IsFinite(pick) || !float.IsFinite(pickMin)) return false;
-            // Must clear the collapsed bind AABB and sit near/above the joint cloud.
             if (pick < bindMax + 8f && anyBone && pick + 4f < boneMaxZ)
                 return false;
             maxZ = pick;
@@ -3191,7 +2992,7 @@ namespace F76ManagerApp.Managers.Esp
         private static bool TryReadBoneDataBind(byte[] boneData, int boneIndex, out WorldXform bind)
         {
             bind = default;
-            int off = 4 + boneIndex * 68 + 16; // skip numBones + bound
+            int off = 4 + boneIndex * 68 + 16;
             if (off + 52 > boneData.Length) return false;
             bind.R0 = BitConverter.ToSingle(boneData, off);
             bind.R1 = BitConverter.ToSingle(boneData, off + 4);
@@ -3222,7 +3023,6 @@ namespace F76ManagerApp.Managers.Esp
 
         private static WorldXform MulXform(in WorldXform a, in WorldXform b)
         {
-            // Apply b first, then a: out = a * b
             float s = a.Scale * b.Scale;
             float r0 = a.R0 * b.R0 + a.R1 * b.R3 + a.R2 * b.R6;
             float r1 = a.R0 * b.R1 + a.R1 * b.R4 + a.R2 * b.R7;
@@ -3246,12 +3046,10 @@ namespace F76ManagerApp.Managers.Esp
             inv = default;
             if (!float.IsFinite(m.Scale) || Math.Abs(m.Scale) < 1e-8f) return false;
             float sInv = 1f / m.Scale;
-            // Assume rotation is orthonormal (Bethesda bone/node mats).
             inv.R0 = m.R0; inv.R1 = m.R3; inv.R2 = m.R6;
             inv.R3 = m.R1; inv.R4 = m.R4; inv.R5 = m.R7;
             inv.R6 = m.R2; inv.R7 = m.R5; inv.R8 = m.R8;
             inv.Scale = sInv;
-            // p = R^T * (out - T) / s  → translation of inverse applied to 0
             float nx = -m.Tx, ny = -m.Ty, nz = -m.Tz;
             inv.Tx = (inv.R0 * nx + inv.R1 * ny + inv.R2 * nz) * sInv;
             inv.Ty = (inv.R3 * nx + inv.R4 * ny + inv.R5 * nz) * sInv;
@@ -3306,9 +3104,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// World AABB of bone NiNodes referenced by a BSSkin::Instance.
-        /// </summary>
         private static bool TryGetSkinBoneWorldAabb(
             List<byte[]> blocks, List<ushort> rawList, List<string> typeList, int skinRef,
             ref Dictionary<int, int>? parents,
@@ -3325,7 +3120,6 @@ namespace F76ManagerApp.Managers.Esp
                 return false;
 
             byte[] inst = blocks[skinRef];
-            // skeleton(i32) + boneData(i32) + numBones(u32) + bone refs
             if (inst.Length < 12) return false;
             uint numBones = BitConverter.ToUInt32(inst, 8);
             if (numBones == 0 || numBones > 512) return false;
@@ -3399,7 +3193,6 @@ namespace F76ManagerApp.Managers.Esp
                 or "NiBillboardNode" or "NiSwitchNode" or "BSValueNode"))
                 return false;
 
-            // Walk ancestors root→leaf, then multiply local transforms into world space.
             var chain = new List<int>();
             int walk = index;
             var seen = new HashSet<int>();
@@ -3471,10 +3264,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// Read full-precision or half-float position triangles from a BSTriShape.
-        /// Unreadable shapes are skipped by the caller.
-        /// </summary>
         private static bool TryReadShapeTriangles(
             byte[] shape, uint bsVersion, out float[] positions, out uint[] indices)
         {
@@ -3533,7 +3322,7 @@ namespace F76ManagerApp.Managers.Esp
             if (!TryGetNodeChildren(nodeBlock, out int childrenStart, out uint childCount))
                 return false;
 
-            int p = childrenStart - 4; // child-count field
+            int p = childrenStart - 4;
             int afterChildren = childrenStart + (int)childCount * 4;
             int trailing = nodeBlock.Length - afterChildren;
             if (trailing < 0) return false;
@@ -3551,11 +3340,6 @@ namespace F76ManagerApp.Managers.Esp
             return true;
         }
 
-        /// <summary>
-        /// FO76 only updates NiBillboardNode / controllers when the root BSXFlags has
-        /// the Animated bit (0x1). Vanilla billboard meshes set it; bobbleheads (0xC2) do not.
-        /// Patches an existing BSXFlags or appends one to the root extra-data list.
-        /// </summary>
         private static bool TryEnsureRootAnimatedFlag(
             List<byte[]> blocks, List<ushort> rawTypeIndex, List<string> typeList, List<string> strings)
         {
@@ -3752,7 +3536,6 @@ namespace F76ManagerApp.Managers.Esp
                     cursor = blockOffset[blockCount - 1] + blockSizes[blockCount - 1];
                 }
 
-                // Everything after the last block is the footer (root count + roots).
                 int footerLen = file.Length - cursor;
                 if (footerLen < 0) return false;
                 footer = new byte[footerLen];
@@ -3772,16 +3555,15 @@ namespace F76ManagerApp.Managers.Esp
             while (pos < headerPrefix.Length && headerPrefix[pos] != 10) pos++;
             if (pos < headerPrefix.Length) pos++;
             if (pos + 13 > headerPrefix.Length) return;
-            pos += 4; // version
-            pos += 1; // endian
-            pos += 4; // user
+            pos += 4;
+            pos += 1;
+            pos += 4;
             if (pos + 4 > headerPrefix.Length) return;
             BitConverter.TryWriteBytes(headerPrefix.AsSpan(pos, 4), (uint)blockCount);
         }
 
         private static void WriteSizedString(BinaryWriter bw, string text)
         {
-            // Vanilla / reference NIFs store length-prefixed strings with no trailing NUL.
             byte[] bytes = Encoding.Latin1.GetBytes(text ?? "");
             bw.Write((uint)bytes.Length);
             bw.Write(bytes);

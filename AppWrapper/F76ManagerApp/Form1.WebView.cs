@@ -7,10 +7,6 @@ namespace F76ManagerApp;
 
 public partial class Form1
 {
-    // Playable audio built for the bundle preview pane (decoded WAVs and
-    // pass-through files), served at preview-audio/<token> instead of being
-    // pushed through the message bridge as base64. Keeps the newest few so
-    // switching back and forth between files still works.
     private sealed class AudioPreviewCache
     {
         private sealed class Entry
@@ -82,8 +78,6 @@ public partial class Form1
     {
         try { Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WebView2_Cache_v2")); } catch { }
 
-        // --no-sandbox only sticks when it is on the first CreateAsync in the
-        // process. A failed sandboxed browser cannot adopt it later.
         if (Program.WebViewNoSandbox)
         {
             return new List<WebViewAttempt>
@@ -334,8 +328,6 @@ public partial class Form1
                     && IsMainFrameAffectedByProcessFailure(e));
             bool browserGone = e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited;
 
-            // Sandbox could not create the renderer. GPU profile switches in
-            // this process cannot fix that — relaunch with --no-sandbox.
             if (!_webViewPageLoaded && (launchFailed || browserGone || renderer))
             {
                 HandleWebViewStartupFailure($"{e.ProcessFailedKind} {_lastWebViewFailReason} exit={_lastWebViewExitCode}");
@@ -359,7 +351,6 @@ public partial class Form1
         webView.CoreWebView2.NavigationCompleted += CoreWebView2_NavigationCompleted;
         webView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
 
-        // This profile is live. A failure while navigating may start the next one.
         _webViewRestartQueued = false;
         webView.Source = new Uri("https://f76manager.app/index.html");
         LogActivity("[WEBVIEW] Navigating to https://f76manager.app/index.html");
@@ -469,10 +460,6 @@ public partial class Form1
         catch { return false; }
     }
 
-    /// <summary>
-    /// Sandbox launch failure (exit 18) cannot be fixed inside this process.
-    /// Relaunch once with --webview-no-sandbox so the first CreateAsync has the flag.
-    /// </summary>
     private void HandleWebViewStartupFailure(string why)
     {
         if (_webViewFailureShown || _webViewRestartQueued) return;
@@ -603,7 +590,6 @@ public partial class Form1
             LogActivity("[WEBVIEW] Navigation FAILED (exception while logging status).");
         }
 
-        // Empty black window: the control came up but the page never loaded.
         if (!_webViewPageLoaded)
             HandleWebViewStartupFailure($"Navigation FAILED Status={status}");
     }

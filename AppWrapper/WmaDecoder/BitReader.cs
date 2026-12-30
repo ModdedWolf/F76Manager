@@ -1,5 +1,3 @@
-// Bit reader modelled on FFmpeg's GetBitContext (big-endian bit order,
-// zero padding past the end of the buffer).
 namespace WmaDecoder;
 
 internal sealed class BitReader
@@ -12,7 +10,6 @@ internal sealed class BitReader
 
     public void Init(byte[] data, int offset, int lengthBits)
     {
-        // lengthBits is a bit count over data starting at byte offset.
         int byteLen = (lengthBits + 7) / 8;
         _data = new byte[byteLen];
         if (byteLen > 0 && offset < data.Length)

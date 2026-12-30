@@ -13,7 +13,6 @@ public class EspNamesTests
         if (!File.Exists(Path.Combine(DataPath, EspCatalogBuilder.LocalizationArchiveName))) return;
         var strings = EspCatalogBuilder.LoadStrings(DataPath);
         Assert.NotEmpty(strings);
-        // Ghost Boy is newer than the stale loose strings file; it only resolves from the archive.
         Assert.Contains(strings.Values, v => v.Contains("Ghost Boy"));
     }
 

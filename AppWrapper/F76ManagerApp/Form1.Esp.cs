@@ -624,13 +624,9 @@ public partial class Form1
                     maxX = maxY = maxZ = 1;
                 }
 
-                // Zero-offset base placements per kind so the viewer can switch markers,
-                // apply gap/offset/rotation, and stay in sync with the build without a reload.
                 var markers = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
                 if (EspCatalogBuilder.IsActorMarkerHostMesh(mesh))
                 {
-                    // Preview placements measure from letter bottom (face/center off).
-                    // letterCenter is a second placement used when Center on Item is pressed.
                     var baseLook = new EspLook
                     {
                         Mode = look.Mode,
@@ -715,7 +711,6 @@ public partial class Form1
                 if (importedMesh is { Groups.Count: > 0 })
                     markers[EspModReader.Original] = ImportedMarkerPreview(importedMesh, frame);
 
-                // Keep a single "marker" for the current kind so older preview clients still work.
                 string markerKind = (look.Marker ?? "none").Trim().ToLowerInvariant();
                 object? markerBlock = markers.TryGetValue(markerKind, out var curMarker) ? curMarker : null;
 
@@ -754,7 +749,6 @@ public partial class Form1
         });
     }
 
-    /// <summary>Marker shapes from another mod, measured from their shared pivot in actor space.</summary>
     internal static object ImportedMarkerPreview(EspImportedMesh mesh, in EspAttachFrame.Xform frame)
     {
         var untouched = new EspLook { MarkerHeight = 1f };
@@ -801,7 +795,6 @@ public partial class Form1
         };
     }
 
-    /// <summary>The glow another mod laid over the item, in actor space.</summary>
     internal static object ImportedGlowPreview(EspImportedMesh mesh, in EspAttachFrame.Xform frame)
     {
         var shapes = new List<object>();
@@ -838,8 +831,6 @@ public partial class Form1
 
     private void HandleEspBuild(JsonElement root)
     {
-        // Copy request JSON before Task.Run — the caller's JsonDocument is disposed
-        // when OnWebMessageReceived returns.
         string requestJson;
         if (root.TryGetProperty("request", out var reqEl) && reqEl.ValueKind == JsonValueKind.Object)
             requestJson = reqEl.GetRawText();
@@ -893,7 +884,6 @@ public partial class Form1
                 void FinishOnUi()
                 {
                     RegisterEspAsStorageCreation(bundleKey, fileName, displayName);
-                    // Same path as Create Bundle: profile + preset, left Storage Only.
                     AddNewBundleToActiveProfileAndPreset(new List<string> { fileName });
                     EnsureEspCreationsVisible();
                     SendDataToWeb(deferHeavyWork: true);
@@ -936,7 +926,6 @@ public partial class Form1
         var meta = _modManager.LoadMetadataPublic();
         if (meta == null) return;
 
-        // Prefer Bundles/ key; drop any legacy Data-root ESP key for the same file.
         if (meta.ContainsKey(fileName))
             meta.Remove(fileName);
 
@@ -959,7 +948,6 @@ public partial class Form1
         }
         else
         {
-            // Keep IsEnabled: Add to list may have turned this creation on.
             entry.IsBundle = true;
             if (!string.IsNullOrWhiteSpace(displayName))
                 entry.Name = displayName.Trim();
@@ -1006,11 +994,6 @@ public partial class Form1
         }
     }
 
-    /// <summary>
-    /// Move leftover Settings/esp/output archives into Bundles, register them as
-    /// storage-only creations, and attach them to the active profile/preset the
-    /// same way Create Bundle does so BA2 Studio Creations can show them.
-    /// </summary>
     private void EnsureEspCreationsVisible(bool force = true)
     {
         if (_modManager == null) return;
@@ -1124,9 +1107,6 @@ public partial class Form1
         }
     }
 
-    /// <summary>
-    /// Keep ESP creations visible in BA2 Studio Creations (profile + preset, Storage Only).
-    /// </summary>
     private void TrySweepOrphanEspModsIntoActivePreset()
     {
         EnsureEspCreationsVisible(force: false);
@@ -1187,7 +1167,7 @@ public partial class Form1
         if (!File.Exists(resolvedPath) && _modManager != null)
         {
             try { resolvedPath = _modManager.ResolveArchiveOnDisk(resolvedPath); }
-            catch { /* fall through so ImportBa2Selection reports a clean error */ }
+            catch {  }
         }
         Task.Run(() =>
         {
